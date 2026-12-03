@@ -5,7 +5,7 @@ Portable across standalone project folders (`plain`) and Obsidian-style vaults (
   1. Cleanroom & privacy firewall: blocks writing syntheses inside `20_wiki/`; enforces
      `privacy: private` -> `30_work/life/` when inside a Hub vault.
   2. Human authorship lock + SHA-256 optimistic CAS (`exit 49` on 409 Conflict): preserves
-     `## 我的直觉、困惑与主线草稿 (Juan Lock)` or `## 我的判断 (My Take)` byte-for-byte.
+     `## 我的直觉、困惑与主线草稿 (Author Lock)` or `## 我的判断 (My Take)` byte-for-byte.
   3. Multi-format source anchor verification:
      - PDF wikilinks `[[.../<slug>.pdf#page=K&selection=...&color=...\\|...]]` -> PDF exists,
        `1 <= K <= page_count`, valid PDF++ `selection` / `rect` / `search` syntax, and exact
@@ -35,13 +35,16 @@ from pdf_highlight import dump_pdfjs_pages, parse_pdf_plus_anchor, verify_select
 from workbench import detect_workbench  # noqa: E402
 
 LOCK_PATTERNS = (
-    r"(## 我的直觉、困惑与主线草稿 \(Juan Lock\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
+    r"(## 我的直觉、困惑与主线草稿 \(Author Lock\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
     r"(## 我的判断 \(My Take\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
     r"(## My Take\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
 )
 
 WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]|#\\]+)(?:#([^\]|\\]+))?(?:\\?\|[^\]]*)?\]\]")
 MD_PDF_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s#]+\.pdf)(?:#([^)\s]+))?\)")
+
+
+from file_cas import atomic_write, render_revision
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -74,7 +77,7 @@ def extract_lock_section(text: str) -> tuple[str | None, str | None]:
     for pat in LOCK_PATTERNS:
         m = re.search(pat, norm)
         if m:
-            return pat, m.group(1).strip()
+            return pat, m.group(1)
     return None, None
 
 
@@ -156,7 +159,7 @@ def verify_content(
 
     _, lock_txt = extract_lock_section(norm)
     if lock_txt is None:
-        errors.append("Missing mandatory human-lock section (`## 我的直觉、困惑与主线草稿 (Juan Lock)` or `## 我的判断 (My Take)`).")
+        errors.append("Missing mandatory human-lock section (`## 我的直觉、困惑与主线草稿 (Author Lock)` or `## 我的判断 (My Take)`).")
     if not allow_missing_changelog and not re.search(r"^## Changelog\b", norm, re.M):
         errors.append("Missing mandatory `## Changelog` section.")
 
@@ -258,19 +261,33 @@ def verify_content(
 
     checked_quotes = 0
     if check_quotes:
-        for m_q in re.finditer(r"<!--\s*quote-check:\s*([^|#\s]+)(?:#p=(\d+))?\s*\|\s*([\s\S]*?)\s*-->", norm):
-            q_rel, q_page, q_snip = m_q.group(1).strip(), m_q.group(2), m_q.group(3).strip()
-            q_file = vault_root / q_rel
+        for directive in re.finditer(r"<!--\s*quote-check\s*:(.*?)(?:-->|\Z)", norm, re.S):
+            m_q = re.fullmatch(r"\s*([^|#\s]+)#(p|sec)=([^|\s]+)\s*\|\s*(.*?)\s*", directive[1], re.S)
+            if not m_q or not normalize_ws(m_q[4]).strip("- "):
+                errors.append("Malformed quote-check: require source, page or section, and quotation.")
+                continue
+            q_rel, kind, locator, q_snip = m_q.groups()
+            q_file = (vault_root / q_rel).resolve()
+            if not q_file.is_relative_to(vault_root.resolve()):
+                errors.append("Quote-check source outside vault.")
+                continue
             if not q_file.exists():
                 errors.append(f"Quote-check source file missing: `{q_rel}`.")
                 continue
             src_txt = q_file.read_text(encoding="utf-8", errors="replace")
-            if q_page:
-                pno = int(q_page)
+            if kind == "p":
+                pno = int(locator) if locator.isascii() and locator.isdigit() and len(locator) <= 8 else 0
                 m_sec = re.search(rf"<!-- pdf-p{pno:04d} -->([\s\S]*?)(?=<!-- pdf-p\d{{4}} -->|## Page \d+|\Z)", src_txt)
-                haystack = m_sec.group(1) if m_sec else src_txt
+                if pno < 1 or m_sec is None:
+                    errors.append(f"unverified_page: {q_rel}#p={pno}")
+                    continue
+                haystack = m_sec.group(1)
             else:
-                haystack = src_txt
+                section = re.search(r"<!--\s*jats-sec:" + re.escape(locator) + r"\s*-->([\s\S]*?)(?=<!--\s*jats-sec:|\Z)", src_txt)
+                if not section:
+                    errors.append(f"unverified_section: {q_rel}#sec={locator}")
+                    continue
+                haystack = section[1]
             checked_quotes += 1
             if normalize_ws(q_snip) not in normalize_ws(haystack):
                 errors.append(f"Quote mismatch in `{q_rel}`: snippet `{q_snip[:60]}...` not found.")
@@ -358,14 +375,17 @@ def main(argv: list[str] | None = None) -> int:
         target = args.target.resolve()
         vroot = args.hub_root.resolve() if args.hub_root else default_vault_root(target)
 
+        original = b""
+        disk_sha = "missing"
         if target.exists():
-            disk_sha = sha256_file(target)
+            original = target.read_bytes()
+            disk_sha = sha256_bytes(original)
             if args.expected_sha256 and args.expected_sha256.lower() != disk_sha.lower():
                 msg = {"ok": False, "status": 409, "error": f"CAS 409 Conflict: `{target}` changed on disk."}
                 print(json.dumps(msg, ensure_ascii=False) if args.json else msg["error"], file=sys.stderr)
                 return 49
 
-            orig_text = target.read_text(encoding="utf-8")
+            orig_text = original.decode("utf-8-sig")
             _, orig_lock = extract_lock_section(orig_text)
             if orig_lock is not None:
                 if args.preserve_lock:
@@ -380,6 +400,9 @@ def main(argv: list[str] | None = None) -> int:
                         print(json.dumps(msg, ensure_ascii=False) if args.json else msg["error"], file=sys.stderr)
                         return 43
 
+        if args.expected_sha256 and args.expected_sha256.lower() != disk_sha:
+            print("CAS 409 Conflict: target no longer matches snapshot", file=sys.stderr)
+            return 49
         dump = load_dump(draft_text, vroot)
         res = verify_content(draft_text, target, vroot, check_quotes=args.check_quotes, pdfjs_dump=dump)
         run_claims_gate(vroot, res)
@@ -388,11 +411,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(target.suffix + ".tmp")
-        tmp.write_text(draft_text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        try:
+            digest = atomic_write(target, render_revision(original, draft_text), disk_sha)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 49
         res["written"] = True
-        res["sha256"] = sha256_file(target)
+        res["sha256"] = digest
         print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else f"[OK] Wrote & verified {target} (sha256={res['sha256'][:12]})")
         return 0
 

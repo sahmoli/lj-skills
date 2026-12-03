@@ -1,25 +1,34 @@
 cff-version: 1.2.0
-title: "lj-skills: Epistemically Grounded Agent Skills & Workflows for Scientific Research"
-message: "If you use or adapt lj-skills in your research, teaching, or agent workflows, please cite it using this metadata."
+title: "lj-skills: Epistemically Grounded Agent Skills and Workflows for Scientific Research and Interactive Teaching"
+message: "If you use lj-skills in your research, coursework, or tool development, please cite it as below."
 type: software
 authors:
   - family-names: Li
     given-names: Juan
+    affiliation: "Department of Health and Environmental Sciences, Xi'an Jiaotong-Liverpool University (XJTLU)"
     orcid: "https://orcid.org/0000-0003-1147-2188"
-    affiliation: "Xi'an Jiaotong-Liverpool University (XJTLU)"
-    website: "https://juanli.me"
 repository-code: "https://github.com/sahmoli/lj-skills"
 url: "https://juanli.me/resources/skills/"
+abstract: >-
+  An open-source suite of 15 orthogonal, epistemically grounded AI agent skills,
+  5 stage-gated research and teaching workflows, and deterministic verification
+  scripts for scientific discovery, legal OA corpus acquisition, accountable deep
+  reading, cluster-deduplicated synthesis, statistical ledger auditing, publication
+  figures, zero-drift prose, citation verification, peer review, concept/axiom
+  mapping, dual-engine teaching slides (interactive HTML & editable PPTX), and
+  editorial visual web notes. Compatible with Google Antigravity, OpenAI Codex,
+  Anthropic Claude Code, and OpenCode.
+keywords:
+  - AI agents
+  - scientific workflows
+  - literature synthesis
+  - citation verification
+  - reproducible research
+  - interactive teaching
+  - ecology
+  - conservation biology
 license:
   - MIT
   - CC-BY-4.0
-version: "3.0.0"
-date-released: "2026-11-25"
-keywords:
-  - scientific-research
-  - ecology
-  - conservation-biology
-  - agent-skills
-  - research-methodology
-  - reproducibility
-  - open-science
+version: "4.0.0"
+date-released: "2026-12-03"

@@ -1,0 +1,13 @@
+#!/bin/sh
+# lj-skills pre-commit gate. Offline, stdlib-only (PyYAML used if present).
+# Blocks a commit only on the FAIL lane (guardrail stripped / bad-fixture-passes /
+# missing provenance / schema / un-filled template). WARN advisories never block.
+# Install:  make hook   (or: ln -sf ../../hooks/pre-commit .git/hooks/pre-commit)
+# Bypass once (not recommended):  git commit --no-verify
+ROOT="$(git rev-parse --show-toplevel)"
+python3 "$ROOT/lint/run_checks.py" || {
+  echo ""
+  echo "pre-commit: FAIL gate tripped — fix the items above or commit with --no-verify."
+  exit 1
+}
+exit 0

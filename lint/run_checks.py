@@ -1,26 +1,23 @@
 #!/usr/bin/env python3
 """lj skill-suite check runner — stdlib + (optional) PyYAML, offline.
 
-Runs three gates, in order, and exits non-zero if any FAILs:
-  1. legacy phrase audit  — advisory migration signal only; behavior fixtures are the gate
-  2. test-your-test        — the bad fixtures MUST fail and the good fixtures MUST pass
-                             (proves the linters are not vacuously green)
-  3. content lint          — every journal card + every concept page, two-tier
+Runs four gates, in order, and exits non-zero if any FAILs:
+  1. structure & routing   — SKILL.md schema + routing-cases contract
+  2. public hygiene gate   — blocks hardcoded Windows drive paths, private/unreleased
+                             model codenames, and personal lock strings
+  3. legacy phrase audit   — advisory migration signal only; behavior fixtures are the gate
+  4. test-your-test + lint — bad fixtures MUST fail, good fixtures MUST pass, plus content lint
 
 Usage:
   python3 lint/run_checks.py                 # FAILs + a one-line WARN summary
   python3 lint/run_checks.py --strict        # also print every WARN + the re-verify ranking
-  python3 lint/run_checks.py --selftest-only # gates 1+2 only (fast pre-commit on skill edits)
+  python3 lint/run_checks.py --selftest-only # fast pre-commit on skill edits
   python3 lint/run_checks.py --concepts DIR  # override the concept-pages directory
-
-NECESSARY, NOT SUFFICIENT. A green run means: no debunked default is asserted in a
-Key-Claims bullet, every claim carries a provenance marker, the schema is intact, and the
-skills still state their own guardrails. It does NOT verify that a cited source actually
-supports the claim, that a number is correct, or that my_notes is genuinely first-hand —
-those need the source text or Juan. See lint/README.md.
 """
 import glob
 import os
+import pathlib
+import re
 import sys
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -36,14 +33,13 @@ from lint_concept import lint_concept   # noqa: E402
 from lint_journal import lint_journal   # noqa: E402
 from lint_skills import validate_routing_contracts, validate_skills  # noqa: E402
 
-DEFAULT_CONCEPTS = os.environ.get("LJ_WIKI_NOTES_DIR", "wiki/notes")
+DEFAULT_CONCEPTS = os.environ.get("LJ_WIKI_NOTES_DIR", "notes")
 FIXTURES = os.path.join(SUITE, "tests", "fixtures")
 
-# Advisory phrase audit across the 18 active public skills. Missing phrases emit WARN only;
-# structural checks, routing contracts, and behavior fixtures remain the blocking gate.
+# Advisory phrase audit across the 16 active repo directories (15 atomic skills + lj-workflow).
 GUARDRAILS = {
     "lj-question/SKILL.md": [
-        "Explore", "Select", "Explain", "Constraints",
+        "Reframe", "Explore", "Select", "Explain", "Constraints",
         "roam-engine.md", "question-engine.md", "dig-engine.md", "constraint-lenses.md",
         "precedent check", "Proxy-Circularity",
     ],
@@ -52,8 +48,8 @@ GUARDRAILS = {
         "work_cluster_id", "privacy: private", "manifest.json",
     ],
     "lj-fetch/SKILL.md": [
-        "fetch_oa.py", "verify_pdf.py", "pdf_to_md.py", "ingest_local.py",
-        "Sci-Hub", "fetch-state.json", "_provenance.jsonl",
+        "fetch_oa.py", "verify_pdf.py", "pdf_to_md.py", "ingest_local.py", "fetch_audio.py",
+        "Sci-Hub", "fetch-state.json", "_provenance.jsonl", "asr_unproofread",
     ],
     "lj-read/SKILL.md": [
         "partial coverage", "paper-engine.md", "coverage-map.md",
@@ -87,57 +83,76 @@ GUARDRAILS = {
     ],
     "lj-review/SKILL.md": [
         "distinguish defects from preferences", "smallest honest repair",
-        "lj-cite", "lj-write",
+        "lj-cite", "lj-write", "multi-model-panel.md",
         "Grant-review material remains strictly out of scope", "validate_report.py",
-    ],
-    "lj-concept/SKILL.md": [
-        "define, distinguish, predict, and intervene",
-        "exclusions.md", "domain-ecology.md", "⚠待核",
-    ],
-    "lj-foundations/SKILL.md": [
-        "foundations-schema.md", "validate_foundations.py",
-        "Counterexample search exposes invalid derivations",
-        "never write an unchecked DOI",
-    ],
-    "lj-reframe/SKILL.md": [
-        "Quick", "Standard", "Research",
-        "workflow-and-modes.md", "lens-library.md", "quality-gates.md",
     ],
     "lj-journal/SKILL.md": [
         "my_notes", "⚠待核", "landscape-workflow.md", "biodiversity-entry-map.md",
         "check_guideline_pdf.py", "Do not predict acceptance", "Do not mix JIF",
     ],
-    "lj-pptx/SKILL.md": [
-        "Medium Scope Guard", "editable `.pptx`",
-        "deck-plan.md", "teaching-handoff.md", "deck-acceptance.md",
-        "Preserve scientific claims",
+    "lj-concept/SKILL.md": [
+        "define, distinguish, predict, and intervene", "foundations-schema.md",
+        "validate_foundations.py", "exclusions.md", "domain-ecology.md", "⚠待核",
     ],
-    "lj-panel/SKILL.md": [
-        "independent baseline", "run-panel.ps1", "run-multi-check.mjs",
-        "Confidentiality Gate", "Anti-Sycophancy",
+    "lj-slides/SKILL.md": [
+        "Whole-System Map", "Process Before Formula", "Lock the Invariant",
+        "verify_scene.py", "motion-and-visual-craft.md", "1280 × 720",
+        "editable `.pptx`", "deck-plan.md", "deck-acceptance.md",
     ],
-    "lj-sync/SKILL.md": [
-        "sync_workbench.py", "STATUS.md", "TASKS.md",
-        "409 Conflict", "adapter-hub.md",
-    ],
-    "lj-transcribe/SKILL.md": [
-        "fetch_audio.py", "faster-whisper", "asr_unproofread",
-        "<!-- audio-tHH:MM:SS -->", "_provenance.jsonl",
+    "lj-web/SKILL.md": [
+        "表图合一", "editorial-and-portal-craft.md", "verify_web_layout.py",
+        "#FBF9F6", "prefers-reduced-motion",
     ],
     "lj-workflow/SKILL.md": [
         "01-spark-to-proposal.md", "02-wide-search-to-synthesis.md",
         "03-data-to-manuscript.md", "04-review-to-submission.md",
         "05-knowledge-to-teaching-and-web.md", "Human Gate",
     ],
-    "lj-slides/SKILL.md": [
-        "Whole-System Map", "Process Before Formula", "Lock the Invariant",
-        "verify_scene.py", "motion-and-visual-craft.md", "1280 × 720",
-    ],
-    "lj-web/SKILL.md": [
-        "表图合一", "editorial-and-portal-craft.md", "verify_web_layout.py",
-        "#FBF9F6", "prefers-reduced-motion",
-    ],
 }
+
+# Blocking public-portability hygiene rules (generic structural checks only;
+# optional extra regexes may be supplied via local $LJ_HYGIENE_DENYLIST outside the repo).
+PUBLIC_HYGIENE_PATTERNS = [
+    ("hygiene.win_drive_path", re.compile(r"(?<![A-Za-z])[A-Za-z]:[/\\](?:Users|workspaces|tools|hub|Program Files)", re.I)),
+    ("hygiene.unix_home_path", re.compile(r"(?:/Users/|/home/)[A-Za-z0-9._-]+/")),
+    ("hygiene.dotdir_bin", re.compile(r"~/\.[a-z0-9_-]+/bin/", re.I)),
+    ("hygiene.local_venv", re.compile(r"\blint-venv\b")),
+]
+
+
+def _load_extra_hygiene_patterns():
+    extra = []
+    deny_path = os.environ.get("LJ_HYGIENE_DENYLIST", "").strip()
+    if deny_path and os.path.isfile(deny_path):
+        with open(deny_path, encoding="utf-8") as fh:
+            for idx, line in enumerate(fh, 1):
+                pat = line.strip()
+                if pat and not pat.startswith("#"):
+                    extra.append((f"hygiene.custom_{idx}", re.compile(pat)))
+    return extra
+
+
+def public_hygiene_gate():
+    """Fail if any public skill, workflow, shared script, or doc leaks local paths."""
+    out = []
+    root = pathlib.Path(SUITE)
+    patterns = list(PUBLIC_HYGIENE_PATTERNS) + _load_extra_hygiene_patterns()
+    skip_dirs = {".git", "__pycache__", "LICENSES", ".mplconfig"}
+    skip_files = {pathlib.Path(__file__).resolve()}
+    for p in sorted(root.rglob("*")):
+        if p.is_dir() or any(sd in p.parts for sd in skip_dirs):
+            continue
+        if p.resolve() in skip_files:
+            continue
+        if p.suffix.lower() in {".png", ".jpg", ".pdf", ".pyc", ".zip", ".woff2"}:
+            continue
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        rel = p.relative_to(root).as_posix()
+        for code, rx in patterns:
+            m = rx.search(txt)
+            if m:
+                out.append(Finding(FAIL, code, rel, f"disallowed local binding found: {m.group(0)!r}"))
+    return out
 
 
 def guardrail_regression():
@@ -152,8 +167,6 @@ def guardrail_regression():
         for ph in phrases:
             if ph.lower() not in low:
                 out.append(Finding(WARN, "guardrail.legacy_phrase", rel, f"legacy phrase absent: {ph!r}"))
-    # inventory tripwire: every on-disk skill must have a GUARDRAILS entry, so a new skill
-    # can't be added without declaring its soul phrases (caught at pre-commit). Empty diff today.
     on_disk = {os.path.relpath(p, SUITE).replace("\\", "/") for p in glob.glob(os.path.join(SUITE, "lj-*", "SKILL.md"))}
     for rel in sorted(on_disk - set(GUARDRAILS)):
         out.append(Finding(WARN, "guardrail.uncovered", rel, "on-disk skill has no legacy phrase audit entry"))
@@ -183,8 +196,6 @@ def test_your_test():
 
 
 def _managed_concept_slugs():
-    """Slugs lj-concept governs (lint/concept_pages.txt). The wiki concepts/ dir also
-    holds many non-lj pages with other conventions — those are out of this skill's scope."""
     f = os.path.join(HERE, "concept_pages.txt")
     if not os.path.exists(f):
         return []
@@ -223,6 +234,7 @@ def main(argv):
     findings = []
     findings += validate_skills(SUITE)
     findings += validate_routing_contracts(SUITE)
+    findings += public_hygiene_gate()
     findings += guardrail_regression()
     findings += test_your_test()
     if not selftest_only:
@@ -242,17 +254,13 @@ def main(argv):
         print(f"\nWARN advisory ({len(warns)}):")
         for f in sorted(warns, key=lambda x: x.code):
             print("  " + str(f))
-        # re-verify ranking: journal cards with the most live-check/unknown debt
         backlog = [f for f in warns if f.code == "journal.verify_backlog"]
         if backlog:
             print("\nRe-verify worklist (cards by honesty debt):")
             for f in backlog:
                 print("  " + f.target + " — " + f.msg)
     else:
-        print(f"WARN advisory: {len(warns)} (run with --strict to list + rank the re-verify worklist)")
-
-    print("\nNECESSARY-NOT-SUFFICIENT: a green gate does NOT certify the facts are correct,")
-    print("only that the honesty scaffolding is intact. See lint/README.md.")
+        print(f"WARN advisory: {len(warns)} (run with --strict for details)")
 
     return 1 if fails else 0
 

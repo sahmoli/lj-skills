@@ -9,7 +9,7 @@ Replaces fragile pure-lexical regex triage with Deep-Research-grade semantic scr
   - Assigns a clean semantic facet (`meta_theory`, `monograph`, `master_interview`,
     `empirical_scisci`, `ai_frontier`, `zh_context`, `off_topic`) and a <=16-char Chinese rationale.
   - Uses `_shared/cli_runner.py` (temp-file IO + Windows Job Object kill + strict read-only
-    permissions) with batch-ID isolation and an automatic OpenCode circuit breaker to `agy`.
+    permissions) with batch-ID isolation and an automatic OpenCode circuit breaker to headless agent CLI.
 """
 from __future__ import annotations
 
@@ -44,10 +44,10 @@ def _resolve_agy_bin() -> str | None:
     if env_bin and Path(env_bin).is_file():
         return env_bin
     if os.name == "nt":
-        cand = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        cand = Path(os.environ.get("LJ_AGENT_BIN", ""))
         if cand.is_file():
             return str(cand)
-    return shutil.which("agy.exe") or shutil.which("agy")
+    return shutil.which(os.environ.get("LJ_AGENT_CLI_NAME", "claude"))
 
 
 def _extract_json_payload(raw_text: str) -> dict[str, Any] | None:
@@ -147,14 +147,14 @@ def _run_llm_batch(prompt: str, model: str, backend: str, timeout: int) -> tuple
 
     agy = _resolve_agy_bin()
     if not agy:
-        return None, "agy binary not found"
+        return None, "agent CLI binary not found"
     cmd = [agy, f"-p={prompt}", "--model", model, "--mode", "plan", "--disable-slash-commands", "--output-format", "text", "--sandbox"]
     res = run_isolated_cli(cmd, timeout_sec=timeout)
     if res["returncode"] == 0:
         parsed = _extract_json_payload(res.get("stdout") or "")
         if parsed and isinstance(parsed.get("scores"), list):
             return parsed, "ok"
-        return None, "invalid JSON from agy"
+        return None, "invalid JSON from agent CLI"
     if res.get("timed_out"):
         return None, f"timeout({timeout}s)"
     return None, (res.get("stderr") or res.get("stdout") or f"exit={res['returncode']}")[:180]
@@ -167,8 +167,8 @@ def screen_records(
     batch_size: int = 25,
     max_items: int = 225,
     timeout: int = 60,
-    opencode_model: str = "opencode-go/deepseek-v4.1-flash",
-    agy_model: str = "gemini-4-neon-medium",
+    opencode_model: str = os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"),
+    agy_model: str = os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"),
 ) -> dict[str, Any]:
     """Run parallel LLM-as-Judge batches over candidate records and update them in place."""
     candidates: list[dict[str, Any]] = []
@@ -271,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-items", type=int, default=225)
     ap.add_argument("--timeout", type=int, default=60)
     ap.add_argument("--manifest-out", default="", help="Optional: re-export noise-free lj-fetch manifest.json after screening")
-    ap.add_argument("--media-manifest-out", default="", help="Optional: re-export noise-free lj-transcribe media-manifest.json after screening")
+    ap.add_argument("--media-manifest-out", default="", help="Optional: re-export noise-free lj-fetch (Track B) media-manifest.json after screening")
     args = ap.parse_args(argv)
 
     payload = json.loads(args.ledger.read_text(encoding="utf-8-sig"))
@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         out_p.parent,
         stage="semantic-screen",
         engine="llm-judge",
-        model="deepseek-v4.1-flash|agy",
+        model="opencode|agent-cli",
         status="ok" if summary["screened_count"] > 0 or not results else "empty",
         elapsed_sec=time.monotonic() - t0,
         items_count=summary["screened_count"],

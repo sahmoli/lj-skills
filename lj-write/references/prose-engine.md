@@ -17,7 +17,7 @@ A top-journal or grant proposal must convince a busy Senior Editor in five minut
   - **3. Planned Figures & Execution Sequence:** Crisp 1–2 sentence figure concepts and ordered milestones.
 - **Layer 2 — `## Statistical & Technical Protocol` (Compact Specification Appendix):**
   - Houses **all** operational and edge-case specifications: exact CRS/pixel counts (`834 × 834`), DEM-void and `50%` tie-breaking rules, exhaustive `1..K` sampling-stratum definitions, ratio-estimator and unresolved-label outer-hull equations, `QA` bitmasks, permutation-null mechanics, multiplicity family sizes, and repository/licensing compliance.
-  - **Anti-Ratchet Rule:** When `lj-review` or `lj-panel` identifies an analytical edge case, fix the design and record the rule in Layer 2—never clutter Layer 1 with defensive caveats (`"making no claim to..."`, `"strictly bounded to..."`).
+  - **Anti-Ratchet Rule:** When `lj-review` or `lj-review (multi-model mode)` identifies an analytical edge case, fix the design and record the rule in Layer 2—never clutter Layer 1 with defensive caveats (`"making no claim to..."`, `"strictly bounded to..."`).
 
 ### B. Empirical IMRaD Manuscripts
 - **Introduction:** Move from an empirical tension or conceptual blind spot directly to the decisive question (`Opening → Challenge → Action`). Cite prior studies as evidence for premises in the tension, not as a chronological catalog.

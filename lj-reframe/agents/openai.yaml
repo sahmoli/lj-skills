@@ -1,4 +1,0 @@
-interface:
-  display_name: "LJ Reframe"
-  short_description: "Multi-lens cognitive reframing from loaded labels to falsifiable observations"
-  default_prompt: "Use $lj-reframe to strip loaded labels down to low-inference observables, apply heterogeneous lenses, and derive a testable new judgment."

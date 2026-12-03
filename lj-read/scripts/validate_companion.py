@@ -35,6 +35,10 @@ PLACEHOLDER = re.compile(
 )
 
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "_shared"))
+from note_hygiene import run_anchor_check
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: validate_companion.py COMPANION.md", file=sys.stderr)
@@ -84,6 +88,8 @@ def main() -> int:
     if "wiki/sources/" in norm_p or "20_wiki/notes/" in norm_p:
         errors.append("reading companion must not be written directly into durable Wiki notes")
 
+    hygiene = run_anchor_check(path)
+    errors.extend(f"line {item['line']}: missing source locator" for item in hygiene["warnings"])
     if errors:
         print("FAIL\n- " + "\n- ".join(errors))
         return 1

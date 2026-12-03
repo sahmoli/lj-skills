@@ -72,7 +72,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
         self.assertIn("resume", res["stderr"].lower())
 
     def test_grok_runner_enforces_strict_tool_allowlist_and_denies_shell_read_write(self):
-        self.assertEqual(cli_runner.DEFAULT_GROK_MODEL, "grok-4.7")
+        self.assertEqual(cli_runner.DEFAULT_GROK_MODEL, "grok-3")
         captured: dict[str, object] = {}
 
         def fake_iso(cmd, **kwargs):
@@ -80,15 +80,15 @@ class Wf02V6HardeningTests(unittest.TestCase):
             captured["stdin_text"] = kwargs.get("stdin_text")
             return {"returncode": 0, "timed_out": False, "elapsed_sec": 1.2, "stdout": "## 1. Signals\nOk", "stderr": ""}
 
-        with mock.patch.object(cli_runner, "resolve_grok_bin", return_value="grok.exe"), \
+        with mock.patch.object(cli_runner, "resolve_grok_bin", return_value="grok"), \
              mock.patch.object(cli_runner, "run_isolated_cli", side_effect=fake_iso):
             res = cli_runner.run_grok_prompt("Test topic", search_only=True, effort="low")
 
         self.assertTrue(res["ok"])
-        self.assertEqual(res["model"], "grok-4.7")
+        self.assertEqual(res["model"], "grok-3")
         cmd = captured["cmd"]
         self.assertIn("-p", cmd)
-        self.assertIn("grok-4.7", cmd)
+        self.assertIn("grok-3", cmd)
         self.assertNotIn("grok-4.7-build-fast", cmd)
         self.assertNotIn("--add-dir", cmd)
         # Must strictly lock tools to web_search AND explicitly deny Bash/Edit/Write/Read/WebFetch/MCPTool
@@ -100,16 +100,17 @@ class Wf02V6HardeningTests(unittest.TestCase):
     def test_telemetry_never_logs_prompts_or_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
-            cli_runner.log_stage_telemetry(
-                td,
-                stage="local-seed",
-                engine="deepseek",
-                model="opencode-go/deepseek-v4.1-flash",
-                status="ok",
-                elapsed_sec=12.345,
-                items_count=18,
-            )
-            raw = (td / "_telemetry.jsonl").read_text(encoding="utf-8").strip()
+            with mock.patch("local_cache.cache_home", return_value=td / "cache"):
+                cli_runner.log_stage_telemetry(
+                    td,
+                    stage="local-seed",
+                    engine="deepseek",
+                    model="deepseek/deepseek-chat",
+                    status="ok",
+                    elapsed_sec=12.345,
+                    items_count=18,
+                )
+                raw = (td / "cache/telemetry/_telemetry.jsonl").read_text(encoding="utf-8").strip()
             rec = json.loads(raw)
             self.assertEqual(set(rec.keys()), {"ts", "stage", "engine", "model", "status", "elapsed_sec", "items_count"})
 
@@ -258,7 +259,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
             captured["cmd"] = cmd
             idx = cmd.index("--add-dir")
             add_dir = Path(cmd[idx + 1])
-            pfile = add_dir / "agy-prompt.md"
+            pfile = add_dir / "agent-prompt.md"
             captured["staged_exists"] = pfile.is_file()
             captured["staged_text"] = pfile.read_text(encoding="utf-8") if pfile.is_file() else ""
             return {"returncode": 0, "timed_out": False, "elapsed_sec": 1.5, "stdout": "OK_STAGED", "stderr": ""}
@@ -266,7 +267,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
         big_prompt = "Header\n" + ("Empirical data line.\n" * 600)
         with mock.patch.object(cli_runner, "resolve_agy_bin", return_value="agy.exe"), \
              mock.patch.object(cli_runner, "run_isolated_cli", side_effect=fake_iso):
-            res = cli_runner.run_agy_prompt(big_prompt, model="gemini-4-carbon-medium", timeout_sec=90)
+            res = cli_runner.run_agy_prompt(big_prompt, model="gemini-2.5-flash", timeout_sec=90)
 
         self.assertTrue(res["ok"])
         self.assertEqual(res["text"], "OK_STAGED")
@@ -294,9 +295,9 @@ class Wf02V6HardeningTests(unittest.TestCase):
             paper_md = raw / "b_paper.md"
             paper_md.write_text("---\nslug: b-paper\ntitle: Empirical Test\n---\n<!-- pdf-p0001 -->\nSample n = 48 lizards.\n", encoding="utf-8")
 
-            # Seed existing dossier with human-written Juan Lock that MUST survive Reduce intact!
+            # Seed existing dossier with human-written Author Lock that MUST survive Reduce intact!
             existing_lock = (
-                "## 我的直觉、困惑与主线草稿 (Juan Lock)\n"
+                "## 我的直觉、困惑与主线草稿 (Author Lock)\n"
                 "<!-- Human authorship lock: AI and scripts must preserve byte-for-byte -->\n"
                 "- 初始问题与直觉：不能丢掉这段人手直觉。"
             )
@@ -313,12 +314,12 @@ class Wf02V6HardeningTests(unittest.TestCase):
 
             calls: list[tuple[str, int]] = []
 
-            def fake_agy(prompt, *, model="gemini-4-carbon-medium", timeout_sec=180, **kwargs):
+            def fake_agy(prompt, *, model="gemini-2.5-flash", timeout_sec=180, **kwargs):
                 calls.append((model, len(prompt)))
-                if model == "gemini-4-carbon-high":
+                if model == "gemini-2.5-pro":
                     return {
                         "ok": True, "status": "ok", "elapsed_sec": 2.0, "error": "", "bin": "agy",
-                        "text": "# T · Cross-Source Synthesis Dossier\n\n## 我的直觉、困惑与主线草稿 (Juan Lock)\n- OVERWRITTEN_DRAFT\n\n## 一、全景坐标与核心张力\n\n核心张力实测 (`n = 48`)。\n",
+                        "text": "# T · Cross-Source Synthesis Dossier\n\n## 我的直觉、困惑与主线草稿 (Author Lock)\n- OVERWRITTEN_DRAFT\n\n## 一、全景坐标与核心张力\n\n核心张力实测 (`n = 48`)。\n",
                     }
                 return {"ok": True, "status": "ok", "elapsed_sec": 1.0, "error": "", "bin": "agy", "text": "## 精读摘记\n- Measured `n = 48` (`p.1`)."}
 
@@ -328,8 +329,8 @@ class Wf02V6HardeningTests(unittest.TestCase):
                     "--reduce-out", str(reduce_out), "--batch-chars", "1100", "--workers", "2",
                 ])
             self.assertEqual(rc1, 0)
-            map_calls = [m for m, _ in calls if m == "gemini-4-carbon-medium"]
-            reduce_calls = [m for m, _ in calls if m == "gemini-4-carbon-high"]
+            map_calls = [m for m, _ in calls if m == "gemini-2.5-flash"]
+            reduce_calls = [m for m, _ in calls if m == "gemini-2.5-pro"]
             self.assertGreaterEqual(len(map_calls), 3)
             self.assertEqual(len(reduce_calls), 1)
 

@@ -5,7 +5,7 @@ Use this template only when the user explicitly asks to save a durable concept c
 ## 1. Clean-Room & Human-Authorship Rules
 - **No unsolicited AI dumps:** Never write unapproved AI summaries or placeholder stubs into a personal Wiki/Zettelkasten (`20_wiki/notes/`).
 - **Protect human judgment:** Never overwrite or paraphrase human-authored judgment sections (`## My Take` / `## 我的判断 (My Take)`). AI additions belong only in clearly marked draft/notes sections.
-- **Honest provenance:** Default to `provenance: ai-draft` and `privacy: private` until the human author explicitly verifies primary sources and writes their own judgment (`juan-confirmed` requires non-empty `My Take` prose, enforced by `lint_concept.py`).
+- **Honest provenance:** Default to `provenance: ai-draft` and `privacy: private` until the human author explicitly verifies primary sources and writes their own judgment (`author-confirmed` requires non-empty `My Take` prose, enforced by `lint_concept.py`).
 
 ## 2. Portable Concept Card Schema
 ```markdown
@@ -16,7 +16,7 @@ type: zettel
 domain: "<ecology | cognitive-science | statistics | philosophy | ...>"
 epistemic_role: "<primary | cross-disciplinary>"
 sources: []
-provenance: ai-draft      # ai-draft | source | meeting | juan-confirmed
+provenance: ai-draft      # ai-draft | source | meeting | author-confirmed
 privacy: private          # private | lab-internal | public-candidate | published
 publish_target: none      # none | notes (must be 'none' when privacy is private or lab-internal)
 created: YYYY-MM-DD

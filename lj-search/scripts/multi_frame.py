@@ -3,10 +3,10 @@
 
 Zero third-party dependencies (Python stdlib only).
 Executes truly independent, zero-shared-context framing across 4 heterogeneous model lineages:
-  1. Hydrogen   — Antigravity CLI (`agy -p -m gemini-4-hydrogen-medium`, or `--primary-frame`)
-  2. Codex      — OpenAI Codex CLI (`gpt-6.2-sol · medium`, `--ignore-user-config --ephemeral --sandbox read-only`)
-  3. Grok       — Grok Bot CLI (`grokbot`, target `DeepCheck`; gracefully skipped if desktop app closed)
-  4. DeepSeek   — OpenCode Go (`opencode-go/deepseek-v4.1-flash`, isolated read-only config, hard timeout)
+  1. Primary    — Headless Agent CLI (`$LJ_AGENT_BIN`, `$LJ_MODEL_FAST`, or `--primary-frame`)
+  2. Codex      — OpenAI Codex CLI (`$LJ_CODEX_MODEL`, `--ignore-user-config --ephemeral --sandbox read-only`)
+  3. Grok       — Grok CLI (`$LJ_GROK_MODEL`; gracefully skipped if unavailable)
+  4. OpenCode   — OpenCode CLI (`$LJ_OPENCODE_MODEL`, isolated read-only config, hard timeout)
 
 Compiles merged, hygiene-cleaned, language-routed `query-plan.json` (default budget: 12–18 queries)
 plus ready-to-paste CNKI / monograph retrieval cards, enforcing Privacy Gate 0.
@@ -145,10 +145,10 @@ def _resolve_agy_bin() -> str | None:
         return env_bin
     if os.name == "nt":
         local_app = os.environ.get("LOCALAPPDATA", "")
-        cand = Path(local_app) / "agy" / "bin" / "agy.exe"
+        cand = Path(os.environ.get("LJ_AGENT_BIN", ""))
         if cand.is_file():
             return str(cand)
-    return shutil.which("agy.exe") or shutil.which("agy")
+    return shutil.which(os.environ.get("LJ_AGENT_CLI_NAME", "claude"))
 
 
 def _resolve_opencode_bin() -> str | None:
@@ -207,7 +207,7 @@ def _resolve_grokbot_cmd() -> list[str] | None:
 def _run_hydrogen_framer(prompt: str, model: str, timeout_sec: int) -> dict[str, Any]:
     agy = _resolve_agy_bin()
     if not agy:
-        return {"lineage": "hydrogen", "model": model, "status": "unavailable", "error": "agy binary not found", "frame": None}
+        return {"lineage": "hydrogen", "model": model, "status": "unavailable", "error": "agent CLI binary not found", "frame": None}
     res = run_isolated_cli([agy, "-p", "-m", model, prompt], timeout_sec=timeout_sec)
     frame = extract_json_object(res.get("stdout") or "")
     if res["returncode"] == 0 and frame:
@@ -484,13 +484,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--languages", default="", help="Optional regional archival languages hint (e.g. 'en,zh,fr')")
     ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
     ap.add_argument("--allow-desensitized-concepts", action="store_true", help="Allow desensitized generic concepts when --privacy private")
-    ap.add_argument("--primary-frame", default="", help="Optional path to pre-generated JSON frame from current active Hydrogen session")
+    ap.add_argument("--primary-frame", default="", help="Optional path to pre-generated JSON frame from current active primary session")
     ap.add_argument("--lineages", default="hydrogen,codex,grok,deepseek", help="Comma-separated blind lineages to run in parallel")
-    ap.add_argument("--hydrogen-model", default="gemini-4-hydrogen-medium", help="Antigravity CLI model ID for Hydrogen")
-    ap.add_argument("--codex-model", default="gpt-6.2-sol", help="Codex model ID (default: gpt-6.2-sol)")
+    ap.add_argument("--hydrogen-model", default=os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"), help="Headless agent CLI model ID ($LJ_MODEL_FAST)")
+    ap.add_argument("--codex-model", default=os.environ.get("LJ_CODEX_MODEL", "o3-mini"), help="Codex model ID (default: $LJ_CODEX_MODEL)")
     ap.add_argument("--codex-effort", default="medium", help="Codex reasoning effort (default: medium)")
-    ap.add_argument("--grok-bot", default="DeepCheck", help="Grok Bot target name")
-    ap.add_argument("--deepseek-model", default="opencode-go/deepseek-v4.1-flash", help="OpenCode Go model ID")
+    ap.add_argument("--grok-bot", default=os.environ.get("LJ_GROK_BOT", "ResearchCheck"), help="Grok Bot target name")
+    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"), help="OpenCode CLI model ID ($LJ_OPENCODE_MODEL)")
     ap.add_argument("--timeout", type=int, default=55, help="Hard per-lineage timeout in seconds (default: 55)")
     ap.add_argument("--max-queries", type=int, default=18, help="Max bounded executable queries in plan (default: 18)")
     ap.add_argument("--out", required=True, help="Output path for compiled query-plan.json")

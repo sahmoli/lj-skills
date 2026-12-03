@@ -8,9 +8,9 @@ Hard gates (FAIL):
 
   Vault 20_wiki clean-room Zettelkasten format (type: zettel, or Hub provenance/privacy keys present):
     - YAML frontmatter with title / type / provenance / privacy
-    - provenance in {ai-draft, source, meeting, juan-confirmed}
+    - provenance in {ai-draft, source, meeting, author-confirmed}
     - privacy in {private, lab-internal, public-candidate, published}
-    - provenance == juan-confirmed REQUIRES non-empty human text in '## 我的判断 (My Take)'
+    - provenance == author-confirmed REQUIRES non-empty human text in '## 我的判断 (My Take)'
       (catches empty-note fake-provenance templates)
     - privacy in {private, lab-internal} FORBIDS a public publish_target (must be empty or 'none')
     - no unfilled template tell-tale
@@ -24,7 +24,7 @@ from checks import Finding, FAIL, WARN, section, bullets, count_headers, first_m
 
 PROV = re.compile(r"\^\[extracted|\^\[inferred|\^\[own-result|\([A-Z][A-Za-z.&'\- ]+\s+\d{4}[a-z]?\)")
 
-HUB_PROVENANCE = {"ai-draft", "source", "meeting", "juan-confirmed"}
+HUB_PROVENANCE = {"ai-draft", "source", "meeting", "author-confirmed"}
 HUB_PRIVACY = {"private", "lab-internal", "public-candidate", "published"}
 
 TEMPLATE_TELLS = [
@@ -85,12 +85,12 @@ def lint_concept(path, force_hub=False):
                 out.append(Finding(FAIL, "concept.hub_privacy", name, f"invalid privacy '{priv}'"))
 
             my_take = _strip_html_comments(section(text, r"我的判断|My Take"))
-            if prov == "juan-confirmed" and not my_take:
+            if (prov == "author-confirmed" or prov.endswith("-confirmed")) and not my_take:
                 out.append(Finding(
                     FAIL,
                     "concept.fake_confirmed",
                     name,
-                    "provenance is 'juan-confirmed' but '## 我的判断 (My Take)' has no human-written content",
+                    "provenance is confirmed ('author-confirmed') but '## 我的判断 (My Take)' has no human-written content",
                 ))
 
             pub = (_fm_val(fm, "publish_target") or "").lower()

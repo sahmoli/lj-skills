@@ -31,10 +31,7 @@ PUBMED = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 ARXIV = "https://export.arxiv.org/api/query"
 DATACITE = "https://api.datacite.org/dois"
 
-ARXIV_ID_RE = re.compile(
-    r"(?:arxiv:\s*|10\.48550/arxiv\.|arxiv\.org/(?:abs|pdf)/)(\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+/\d{7}(?:v\d+)?)",
-    re.IGNORECASE,
-)
+from corpus_schema import extract_arxiv_id
 
 
 def _now() -> str:
@@ -129,16 +126,6 @@ def query_service(
 
 def _norm(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().lower()
-
-
-def extract_arxiv_id(text: str | None) -> str | None:
-    if not text:
-        return None
-    m = ARXIV_ID_RE.search(text)
-    if m:
-        return m.group(1)
-    bare = re.fullmatch(r"\s*(\d{4}\.\d{4,5}(?:v\d+)?)\s*", text)
-    return bare.group(1) if bare else None
 
 
 def _title_from_crossref(item: dict) -> str:

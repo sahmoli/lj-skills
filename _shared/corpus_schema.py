@@ -194,6 +194,19 @@ class FetchStateStore:
         retry_count: int | None = None,
         detail: str = "",
     ) -> dict[str, Any]:
+        # Serialise the read/merge/replace, including across separate fetch processes.
+        from file_cas import writer_lock
+        with writer_lock(self.path):
+            if self.path.exists():
+                latest = json.loads(self.path.read_bytes().decode("utf-8-sig"))
+                if not isinstance(latest.get("items"), dict):
+                    raise ValueError("Invalid acquisition state")
+                self.data = latest
+            return self._update_locked(key, state, slug, doi, title, attempts, artifact_path,
+                                       si_paths, sha256, retry_count, detail)
+
+    def _update_locked(self, key, state, slug, doi, title, attempts, artifact_path,
+                       si_paths, sha256, retry_count, detail):
         prev = self.data["items"].get(key) or {}
         rc = retry_count if retry_count is not None else int(prev.get("retry_count", 0))
         if state in ("timeout_retryable", "network_retryable", "rate_limited"):

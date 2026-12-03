@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Zero-hang isolated CLI subprocess runner & redacted telemetry (`lj-skills` v6.0, stdlib only).
 
-Eliminates three recurring production failure classes across `opencode`, `grok`, and `agy` CLIs:
+Eliminates three recurring production failure classes across `opencode`, `grok`, and headless agent CLIs:
   1. Grandchild inherited-pipe deadlocks: redirects stdin/stdout/stderr to temporary files
      instead of anonymous pipes so `subprocess.communicate()` can never hang after child exit.
   2. Orphan process trees & PID-reuse races: attaches spawned processes to a dedicated
      Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, nesting cleanly inside
      `cpu_guard.py` on Windows 8+) or POSIX process group (`start_new_session=True`).
   3. Prompt-injection tool escalation & Windows argv limits: enforces strict deny-by-default
-     tool/permission flags (`OPENCODE_CONFIG`, Grok `--tools web_search` + `--deny`, or `agy`
-     `--mode plan --sandbox`) and stages large `agy` prompts via `--add-dir` + temp files.
+     tool/permission flags (`OPENCODE_CONFIG`, Grok `--tools web_search` + `--deny`, or agent CLI
+     `--mode plan --sandbox`) and stages large prompts via `--add-dir` + temp files.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-DEFAULT_GROK_MODEL = "grok-4.7"
+DEFAULT_GROK_MODEL = os.environ.get("LJ_GROK_MODEL", "grok-3")
 
 if os.name == "nt":
     class _IO_COUNTERS(ctypes.Structure):
@@ -460,7 +460,7 @@ def extract_opencode_text(raw_stdout: str) -> str:
 def run_opencode_prompt(
     prompt: str,
     *,
-    model: str = "opencode-go/deepseek-v4.1-flash",
+    model: str = os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"),
     timeout_sec: int = 60,
     allow_websearch: bool = False,
     prefer_baseline: bool = True,
@@ -573,14 +573,11 @@ def run_opencode_prompt(
 
 
 def resolve_grok_bin() -> str | None:
-    """Resolve headless `grok` CLI binary (`~/.grok/bin/grok[.exe]`)."""
-    env_bin = os.environ.get("GROK_BIN", "").strip()
+    """Resolve headless `grok` CLI binary (`$LJ_GROK_BIN` / `$GROK_BIN` -> PATH)."""
+    env_bin = (os.environ.get("LJ_GROK_BIN") or os.environ.get("GROK_BIN") or "").strip()
     if env_bin and Path(env_bin).is_file():
         return env_bin
-    home_bin = Path.home() / ".grok" / "bin" / ("grok.exe" if os.name == "nt" else "grok")
-    if home_bin.is_file():
-        return str(home_bin)
-    return shutil.which("grok.exe") or shutil.which("grok")
+    return shutil.which("grok")
 
 
 def run_grok_prompt(
@@ -681,26 +678,26 @@ def run_grok_prompt(
 
 
 def resolve_agy_bin() -> str | None:
-    """Resolve Antigravity CLI binary (`AGY_BIN` -> Windows LocalAppData -> PATH)."""
-    env_bin = os.environ.get("AGY_BIN", "").strip()
+    """Resolve headless agent CLI binary (`LJ_AGENT_BIN` / `AGY_BIN` -> PATH)."""
+    env_bin = (os.environ.get("LJ_AGENT_BIN") or os.environ.get("AGY_BIN") or "").strip()
     if env_bin and Path(env_bin).is_file():
         return env_bin
     if os.name == "nt":
-        cand = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        cand = Path(os.environ.get("LJ_AGENT_BIN", ""))
         if cand.is_file():
             return str(cand)
-    return shutil.which("agy.exe") or shutil.which("agy")
+    return shutil.which(os.environ.get("LJ_AGENT_CLI_NAME", "claude"))
 
 
 def run_agy_prompt(
     prompt: str,
     *,
-    model: str = "gemini-4-carbon-medium",
+    model: str = os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"),
     timeout_sec: int = 180,
     add_dirs: list[Path] | None = None,
     inline_limit: int = 8000,
 ) -> dict[str, Any]:
-    """Execute headless `agy` in read-only plan sandbox, staging large/multiline prompts via `--add-dir`."""
+    """Execute headless agent CLI in read-only plan sandbox, staging large prompts via `--add-dir`."""
     agy_bin = resolve_agy_bin()
     if not agy_bin:
         return {
@@ -708,11 +705,11 @@ def run_agy_prompt(
             "status": "unavailable",
             "elapsed_sec": 0.0,
             "text": "",
-            "error": "agy CLI binary not found",
+            "error": "agent CLI binary not found (set LJ_AGENT_BIN)",
             "bin": "",
         }
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="lj_agy_"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="lj_agent_"))
     try:
         print_timeout = max(15, int(timeout_sec) - 10) if int(timeout_sec) > 25 else max(10, int(timeout_sec))
         cmd = [
@@ -745,7 +742,7 @@ def run_agy_prompt(
 
         use_file = len(prompt) > inline_limit or "\n" in prompt or '"' in prompt
         if use_file:
-            pfile = tmp_dir / "agy-prompt.md"
+            pfile = tmp_dir / "agent-prompt.md"
             pfile.write_text(prompt, encoding="utf-8")
             _append_add_dir(tmp_dir)
             cmd.append(
@@ -803,6 +800,8 @@ def log_stage_telemetry(
     if out_dir is None:
         return
     try:
+        from local_cache import cache_home
+        out_dir = cache_home() / "telemetry"
         out_dir.mkdir(parents=True, exist_ok=True)
         rec = {
             "ts": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),

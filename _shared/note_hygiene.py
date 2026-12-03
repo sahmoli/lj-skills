@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Deterministic, zero-LLM Note Provenance, Ledger & Clean-Room Hygiene Helper (`lj-skills` v3.1, stdlib only).
+"""Deterministic, zero-LLM Note Provenance, Ledger & Clean-Room Hygiene Helper (`lj-skills` v3.1).
 
-Shared lightweight guard invoked on-demand by `lj-read`, `lj-concept`, and `lj-sync` on
+Shared lightweight guard invoked on-demand by `lj-read`, `lj-concept`, and `workbench sync` on
 explicitly named files (NEVER unbounded whole-vault sweeps, NEVER blocking raw capture):
   1. `anchor-check`    : Post-hoc check for unanchored source citations / paraphrases.
   2. `ledger-lint`     : Validates the 6 Leopold/Faraday quantitative ledger metadata fields
@@ -27,6 +27,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from frontmatter import patch_fields as update_frontmatter_fields
+from file_cas import atomic_write, render_revision
+
 EXIT_FORBIDDEN = 43
 EXIT_CONFLICT = 49
 
@@ -34,7 +37,7 @@ ALLOWED_AI_SECTIONS = ("AI 苏格拉底追问", "[AI-Draft]")
 
 LOCK_SECTION_PATTERNS = (
     r"(## 我的判断 \(My Take\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
-    r"(## 我的直觉、困惑与主线草稿 \(Juan Lock\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
+    r"(## 我的直觉、困惑与主线草稿 \([^)\n]*Lock\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
     r"(## My Take\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
 )
 
@@ -70,21 +73,6 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".note_hygiene_", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str, str]:
     """Return (meta_dict, raw_fm_block_without_delims, body)."""
     norm = text.replace("\r\n", "\n")
@@ -99,26 +87,6 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str, str]:
             k, v = line.split(":", 1)
             meta[k.strip()] = v.strip().strip('"').strip("'")
     return meta, raw_fm, body
-
-
-def update_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
-    norm = text.replace("\r\n", "\n")
-    _, raw_fm, body = parse_frontmatter(norm)
-    lines = raw_fm.splitlines() if raw_fm else []
-    seen: set[str] = set()
-    new_lines: list[str] = []
-    for line in lines:
-        if ":" in line and not line.lstrip().startswith("#") and not line.startswith(" "):
-            k = line.split(":", 1)[0].strip()
-            if k in updates:
-                new_lines.append(f"{k}: {updates[k]}")
-                seen.add(k)
-                continue
-        new_lines.append(line)
-    for k, v in updates.items():
-        if k not in seen:
-            new_lines.append(f"{k}: {v}")
-    return "---\n" + "\n".join(new_lines) + "\n---\n" + body.lstrip("\n")
 
 
 def append_changelog(text: str, entry: str) -> str:
@@ -147,7 +115,7 @@ def extract_locks(text: str) -> dict[str, str]:
     for pat in LOCK_SECTION_PATTERNS:
         m = re.search(pat, norm)
         if m:
-            out[pat] = m.group(1).strip()
+            out[pat] = m.group(1)
     return out
 
 
@@ -172,7 +140,20 @@ def run_anchor_check(target: Path) -> dict[str, Any]:
             continue
         if SOURCE_MENTION_RE.search(stripped):
             checked_lines += 1
-            if not ANCHOR_LOCATOR_RE.search(stripped):
+            refs = list(re.finditer(r"(?i)[\w./+-]+\.pdf\b|" + SOURCE_MENTION_RE.pattern, stripped))
+            missing = False
+            for i, source in enumerate(refs):
+                stop = refs[i+1].start() if i+1 < len(refs) else len(stripped)
+                part = stripped[source.start():stop]
+                if re.search(r"(?:#page=|pdf-p|\bpp?\.?\s*|第\s*)0+(?!\d)", part, re.I):
+                    missing = True
+                elif not ANCHOR_LOCATOR_RE.search(part):
+                    # Author-year prose can introduce its matching linked edition.
+                    following = refs[i+1][0].lower() if i+1 < len(refs) else ""
+                    identity = re.search(r"([A-Z][a-z-]+).*?(\d{4})", source[0])
+                    if not (identity and all(t.lower() in following for t in identity.groups())):
+                        missing = True
+            if missing:
                 findings.append({
                     "line": idx,
                     "issue": "unanchored_source_reference",
@@ -213,47 +194,32 @@ def _extract_md_tables(body: str) -> list[tuple[list[str], list[list[str]]]]:
 def run_ledger_lint(target: Path) -> dict[str, Any]:
     missing_fields: list[str] = []
     ambiguous_cells: list[dict[str, Any]] = []
-    present_keys: set[str] = set()
-
+    tables = []
+    defaults = set()
     if target.suffix.lower() == ".csv":
-        with target.open("r", encoding="utf-8-sig", newline="") as f:
-            reader = list(csv.reader(f))
-        headers = [h.strip().lower() for h in (reader[0] if reader else [])]
-        present_keys.update(headers)
-        for r_idx, row in enumerate(reader[1:], start=2):
-            for c_idx, cell in enumerate(row):
-                if cell.strip().lower() in AMBIGUOUS_MISSING_TOKENS:
-                    col = headers[c_idx] if c_idx < len(headers) else f"col_{c_idx + 1}"
-                    ambiguous_cells.append({"row": r_idx, "column": col, "value": cell})
+        with target.open(encoding="utf-8-sig", newline="") as handle:
+            records = list(csv.reader(handle))
+        if records:
+            tables.append((records[0], records[1:]))
     else:
-        text = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-        meta, _, body = parse_frontmatter(text)
-        present_keys.update(k.lower() for k in meta.keys() if meta.get(k, "").strip().lower() not in AMBIGUOUS_MISSING_TOKENS)
+        meta, _, body = parse_frontmatter(target.read_text(encoding="utf-8-sig"))
+        defaults = {key.lower() for key, value in meta.items()
+                    if value.strip().lower() not in AMBIGUOUS_MISSING_TOKENS}
         tables = _extract_md_tables(body)
-        for t_idx, (headers, rows) in enumerate(tables, start=1):
-            low_h = [h.lower() for h in headers]
-            present_keys.update(low_h)
-            for r_idx, row in enumerate(rows, start=1):
-                for c_idx, cell in enumerate(row):
-                    if cell.strip().lower() in AMBIGUOUS_MISSING_TOKENS:
-                        col = headers[c_idx] if c_idx < len(headers) else f"col_{c_idx + 1}"
-                        ambiguous_cells.append({"table": t_idx, "row": r_idx, "column": col, "value": cell})
-
-    for canonical, aliases in LEDGER_REQUIRED_FIELDS.items():
-        matched = False
-        for k in present_keys:
-            for a in aliases:
-                if len(a) <= 2:
-                    if k == a:
-                        matched = True
-                        break
-                elif a in k:
-                    matched = True
-                    break
-            if matched:
-                break
-        if not matched:
-            missing_fields.append(canonical)
+    for index, (header, rows) in enumerate(tables or [([], [])], 1):
+        columns = [key.strip().lower() for key in header]
+        keys = defaults.union(columns)
+        for key, aliases in LEDGER_REQUIRED_FIELDS.items():
+            if keys.isdisjoint(aliases) and key not in missing_fields:
+                missing_fields.append(key)
+        if not rows:
+            ambiguous_cells.append({"table": index, "issue": "empty_table"})
+        for row_no, row in enumerate(rows, 1):
+            if len(row) != len(columns):
+                ambiguous_cells.append({"table": index, "row": row_no, "issue": "row_width"})
+            for col, value in zip(columns, row):
+                if value.strip().lower() in AMBIGUOUS_MISSING_TOKENS:
+                    ambiguous_cells.append({"table": index, "row": row_no, "column": col, "value": value})
 
     return {
         "ok": len(missing_fields) == 0 and len(ambiguous_cells) == 0,
@@ -315,7 +281,8 @@ def run_supersede(
         curr = cand if cand.exists() else None
         hops += 1
 
-    actual_sha = sha256_file(old_res)
+    raw = old_res.read_bytes()
+    actual_sha = sha256_bytes(raw)
     if expected_sha256 and actual_sha.lower() != expected_sha256.strip().lower():
         return EXIT_CONFLICT, {
             "ok": False,
@@ -325,19 +292,23 @@ def run_supersede(
         }
 
     today = dt.date.today().isoformat()
-    old_text = old_res.read_text(encoding="utf-8", errors="replace")
+    old_text = raw.decode("utf-8-sig")
     updated = update_frontmatter_fields(
         old_text,
         {
             "status": "superseded",
-            "superseded_by": f'"[[{new_res.stem}]]"',
+            "superseded_by": f"[[{new_res.stem}]]",
             "superseded_at": today,
         },
     )
     updated = append_changelog(updated, f"`{today}` Marked superseded by `[[{new_res.stem}]]` (immutable ID preserved).")
 
+    revised = render_revision(raw, updated)
     if apply:
-        atomic_write_text(old_res, updated)
+        try:
+            atomic_write(old_res, revised, actual_sha)
+        except RuntimeError as exc:
+            return EXIT_CONFLICT, {"ok": False, "error": str(exc)}
 
     return 0, {
         "ok": True,
@@ -346,7 +317,7 @@ def run_supersede(
         "old_note": str(old_res),
         "superseded_by": f"[[{new_res.stem}]]",
         "before_sha256": actual_sha,
-        "after_sha256": sha256_bytes(updated.encode("utf-8")),
+        "after_sha256": sha256_bytes(revised),
     }
 
 
@@ -389,7 +360,8 @@ def run_cleanroom_guard(
     if not res.exists():
         return 1, {"ok": False, "error": f"Target file does not exist: {res}"}
 
-    actual_sha = sha256_file(res)
+    raw = res.read_bytes()
+    actual_sha = sha256_bytes(raw)
     if expected_sha256 and actual_sha.lower() != expected_sha256.strip().lower():
         return EXIT_CONFLICT, {
             "ok": False,
@@ -398,7 +370,7 @@ def run_cleanroom_guard(
             "actual_sha256": actual_sha,
         }
 
-    original = res.read_text(encoding="utf-8", errors="replace")
+    original = raw.decode("utf-8-sig")
     locks_before = extract_locks(original)
 
     if write_block is None:
@@ -421,11 +393,15 @@ def run_cleanroom_guard(
     if locks_before != locks_after:
         return EXIT_FORBIDDEN, {
             "ok": False,
-            "error": "Human authorship lock violation: `My Take` / `Juan Lock` changed.",
+            "error": "Human authorship lock violation: `My Take` / `Author Lock` changed.",
         }
 
+    revised = render_revision(raw, updated)
     if apply:
-        atomic_write_text(res, updated)
+        try:
+            atomic_write(res, revised, actual_sha)
+        except RuntimeError as exc:
+            return EXIT_CONFLICT, {"ok": False, "error": str(exc)}
 
     return 0, {
         "ok": True,
@@ -435,7 +411,7 @@ def run_cleanroom_guard(
         "in_20_wiki": in_wiki,
         "section": section,
         "before_sha256": actual_sha,
-        "after_sha256": sha256_bytes(updated.encode("utf-8")),
+        "after_sha256": sha256_bytes(revised),
         "human_locks_preserved": True,
     }
 

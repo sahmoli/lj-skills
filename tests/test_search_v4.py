@@ -107,7 +107,7 @@ class SearchV4Tests(unittest.TestCase):
 
         frames = [
             {
-                "lineage": "hydrogen", "model": "gemini-4-hydrogen-medium", "status": "ok", "elapsed_sec": 3.1,
+                "lineage": "hydrogen", "model": "gemini-2.5-flash", "status": "ok", "elapsed_sec": 3.1,
                 "frame": {
                     "coordinate_axes": ["Compensation moral hazard", "Shepherd labor stress"],
                     "regional_languages": ["en", "fr", "zh"],
@@ -120,7 +120,7 @@ class SearchV4Tests(unittest.TestCase):
                 },
             },
             {
-                "lineage": "codex", "model": "gpt-6.2-sol·medium", "status": "ok", "elapsed_sec": 4.2,
+                "lineage": "codex", "model": "o3-mini·medium", "status": "ok", "elapsed_sec": 4.2,
                 "frame": {
                     "coordinate_axes": ["Compensation moral hazard", "Performance payments"],
                     "regional_languages": ["en", "sv"],
@@ -133,10 +133,10 @@ class SearchV4Tests(unittest.TestCase):
                 },
             },
             {
-                "lineage": "grok", "model": "DeepCheck", "status": "skipped", "error": "desktop closed", "frame": None,
+                "lineage": "grok", "model": "ResearchCheck", "status": "skipped", "error": "desktop closed", "frame": None,
             },
             {
-                "lineage": "deepseek", "model": "opencode-go/deepseek-v4.1-flash", "status": "ok", "elapsed_sec": 2.8,
+                "lineage": "deepseek", "model": "deepseek/deepseek-chat", "status": "ok", "elapsed_sec": 2.8,
                 "frame": {
                     "coordinate_axes": ["青藏高原雪豹与牧民共存"],
                     "regional_languages": ["zh", "en"],
@@ -192,10 +192,10 @@ class SearchV4Tests(unittest.TestCase):
             "query": "Carnivore-Livestock Coexistence / 食肉动物与家畜共存",
             "plan_meta": {
                 "framers": [
-                    {"lineage": "hydrogen", "model": "gemini-4-hydrogen-medium", "status": "ok"},
-                    {"lineage": "codex", "model": "gpt-6.2-sol·medium", "status": "ok"},
-                    {"lineage": "grok", "model": "DeepCheck", "status": "ok"},
-                    {"lineage": "deepseek", "model": "opencode-go/deepseek-v4.1-flash", "status": "ok"},
+                    {"lineage": "hydrogen", "model": "gemini-2.5-flash", "status": "ok"},
+                    {"lineage": "codex", "model": "o3-mini·medium", "status": "ok"},
+                    {"lineage": "grok", "model": "ResearchCheck", "status": "ok"},
+                    {"lineage": "deepseek", "model": "deepseek/deepseek-chat", "status": "ok"},
                 ],
                 "cnki_queries": [
                     {"label": "知网核心主题宽进式", "syntax": "SU='食肉动物' OR SU='雪豹家畜共存'"}

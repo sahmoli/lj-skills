@@ -3,7 +3,7 @@
 
 Runs alongside local discovery and any ChatGPT or Gemini Deep Research tasks,
 generating independent, low-latency seed reports:
-  1. DeepSeek V4.1-Flash (`opencode-go/deepseek-v4.1-flash`) — Chinese scholarship, seminal
+  1. DeepSeek V4.1-Flash (`deepseek/deepseek-chat`) — Chinese scholarship, seminal
      Chinese lectures/essays/podcasts, cross-cultural classics, and CNKI terms (~20-40s).
   2. Grok (`grok-4.7 · effort=low`) — Live web/practitioner/Substack/X frontier
      signals using tool-locked `web_search` ONLY (zero shell/file/fetch tools exposed, ~30-60s).
@@ -166,7 +166,7 @@ def run_deepseek_seed(
         topic_slug=topic_slug,
         privacy=privacy,
         h1=f"{topic}（DeepSeek 中文与跨文化正交种子报告）",
-        note_line="**证据边界**：本文件由 `opencode-go/deepseek-v4.1-flash` 在零锚定提示词下生成（`provenance: ai-draft`），仅作中文与跨文化检索种子清单，**绝不替代一手原文**。",
+        note_line="**证据边界**：本文件由 `deepseek/deepseek-chat` 在零锚定提示词下生成（`provenance: ai-draft`），仅作中文与跨文化检索种子清单，**绝不替代一手原文**。",
         body_md=norm_md,
         changelog_line="通过 `run_local_seeds.py` 生成中文与跨文化正交种子清单。",
     )
@@ -273,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-deepseek", action="store_true", help="Skip DeepSeek Chinese/cross-cultural seed run")
     ap.add_argument("--skip-grok", action="store_true", help="Skip Grok live web/practitioner seed run (recommended for purely historical/classical topics)")
     ap.add_argument("--no-grok-web", action="store_true", help="Disable live web_search in Grok")
-    ap.add_argument("--deepseek-model", default="opencode-go/deepseek-v4.1-flash")
+    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"))
     ap.add_argument("--grok-model", default=DEFAULT_GROK_MODEL)
     ap.add_argument("--grok-effort", default="low")
     ap.add_argument("--timeout", type=int, default=120, help="Per-engine hard timeout in seconds (default: 120)")

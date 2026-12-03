@@ -32,7 +32,7 @@ class InstallProfileTests(unittest.TestCase):
     def test_inventory_profiles_are_exact_and_self_contained(self):
         data = installer.inventory()
         self.assertEqual(len(data["profiles"]["core"]), 12)
-        self.assertEqual(len(data["profiles"]["full"]), 22)
+        self.assertEqual(len(data["profiles"]["full"]), 16)
         self.assertEqual(set(data["profiles"]["full"]),
                          set(data["profiles"]["core"]) | set(data["optional"]))
         self.assertNotIn("legacy", data["profiles"])
@@ -68,8 +68,8 @@ class InstallProfileTests(unittest.TestCase):
             unknown = dest / "unrelated.txt"
             unknown.write_text("keep", encoding="utf-8")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 22)
-            self.assertTrue((dest / "lj-foundations/scripts/validate_foundations.py").is_file())
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 16)
+            self.assertTrue((dest / "lj-concept/scripts/validate_foundations.py").is_file())
             installer.install_dest(dest, [], "copy", True, False, data)
             self.assertEqual(unknown.read_text(encoding="utf-8"), "keep")
             self.assertEqual(list(dest.glob("lj-*")), [])
@@ -83,7 +83,7 @@ class InstallProfileTests(unittest.TestCase):
             cache_dir.mkdir(parents=True, exist_ok=True)
             (cache_dir / "validate_manifest.cpython-312.pyc").write_bytes(b"bytecode")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 22)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 16)
 
     def test_modified_managed_copy_is_not_overwritten(self):
         data = installer.inventory()
@@ -113,7 +113,7 @@ class InstallProfileTests(unittest.TestCase):
                                    data, only=["workflows"])
             self.assertEqual(workflow.read_bytes(), (SUITE / "workflows" / workflow.name).read_bytes())
             self.assertEqual(local_edit.read_text(encoding="utf-8"), "keep my edit")
-            self.assertTrue((dest / "lj-transcribe/SKILL.md").is_file())
+            self.assertTrue((dest / "lj-fetch/SKILL.md").is_file())
             self.assertEqual(installer.read_state(dest)["managed"]["lj-design"], state["lj-design"])
             with self.assertRaisesRegex(RuntimeError, "modified managed directory"):
                 installer.install_dest(dest, data["profiles"]["core"], "copy", False, False,

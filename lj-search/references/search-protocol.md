@@ -6,12 +6,12 @@
 - **`systematic` mode:** Reproducible PRISMA-S audit trail with exact credential-free query strings, `total_available`, `fetched_count`, `unique_clusters_contributed`, and explicit separation of `zero_hits`, `truncated`, `rate_limited`, and `error`.
 
 ## 2. Turn-0 Local Seeds (`scripts/run_local_seeds.py`) & Blind Parallel 4-Lineage Multi-Search (`scripts/multi_frame.py`)
-- Follow the [Deep Research protocol](deep-research.md) for provider launch, recovery, and report import. Run `scripts/run_local_seeds.py` asynchronously alongside discovery (`opencode-go/deepseek-v4.1-flash` for compact Chinese/cross-cultural seeds and headless `grok -p -m grok-4.7 --reasoning-effort low --tools web_search` with explicit `Bash/Edit/Write/Read/Grep/WebFetch/MCPTool` deny rules for live frontier signals; `--skip-grok` for classical/historical topics).
+- Follow the [Deep Research protocol](deep-research.md) for provider launch, recovery, and report import. Run `scripts/run_local_seeds.py` asynchronously alongside discovery (`$LJ_OPENCODE_MODEL` for compact Chinese/cross-cultural seeds and headless `grok -p -m grok-4.7 --reasoning-effort low --tools web_search` with explicit `Bash/Edit/Write/Read/Grep/WebFetch/MCPTool` deny rules for live frontier signals; `--skip-grok` for classical/historical topics).
 - **Blind 4-Lineage Framing (`wide-recall`):** Each lineage receives the exact same neutral prompt with **zero visibility** into other models' outputs via Job-Object & temp-file isolated `_shared/cli_runner.py`:
-  1. **Hydrogen** (`agy -p -m gemini-4-hydrogen-medium`, or `--primary-frame` from active session)
-  2. **Codex** (`codex exec -m gpt-6.2-sol -c model_reasoning_effort="medium" --ignore-user-config --ephemeral --sandbox read-only`)
-  3. **Grok** (headless `grok -p -m grok-4.7 --reasoning-effort low`, falling back to `grokbot ask DeepCheck` or skipping gracefully if unavailable)
-  4. **DeepSeek V4.1-Flash** (`opencode` `opencode-go/deepseek-v4.1-flash`, isolated read-only config, hard 55s timeout)
+  1. **Primary** (`$LJ_AGENT_BIN -p -m $LJ_MODEL_FAST`, or `--primary-frame` from active session)
+  2. **Codex** (`codex exec -m $LJ_CODEX_MODEL -c model_reasoning_effort="medium" --ignore-user-config --ephemeral --sandbox read-only`)
+  3. **Grok** (headless `grok -p -m grok-4.7 --reasoning-effort low`, falling back to `grokbot ask configured Grok CLI` or skipping gracefully if unavailable)
+  4. **DeepSeek V4.1-Flash** (`opencode` `$LJ_OPENCODE_MODEL`, isolated read-only config, hard 55s timeout)
 - **EP27 Query Hygiene:** Strip meta-suffixes (`研究`, `分析`, `综述`, `study of`, `research on`), block ungrounded bare nouns (`瓷器` → `元朝 瓷器`), pair macro umbrella terms with concrete named micro-entities, and route regional languages to strong hosts (`fr` → `hal,openalex`; `zh` → `openalex,crossref,aminer`; `book` → `doab,openalex`; `dataset` → `datacite`).
 
 ## 3. Chinese Scholarly Metadata & Honest CNKI Boundary

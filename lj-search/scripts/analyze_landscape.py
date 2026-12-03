@@ -8,7 +8,7 @@ Reads `discover_sources.py` v4 JSON ledger (`search-ledger.json`) and emits:
                                CNKI/humanities indexing audit, adaptive Tier 1/2/3 triage.
   2. `search-landscape.html` — Single-file self-contained horizontal one-screen editorial cockpit
                                matching Juan Li's AI Workbench (`now-dashboard.html`) &
-                               ROOT_CONSTITUTION v2.4.1 (`#FBF9F6` W3 bone paper, `#F1EEE9` tray,
+                               warm-paper editorial spec (`#FBF9F6` W3 bone paper, `#F1EEE9` tray,
                                Newsreader + Noto Sans SC + IBM Plex Mono, zero `#FFFFFF` cards,
                                inline SVG temporal pulse, magnitude bars, interactive title-screening
                                with H·C·G·D provenance dots, 1-click `manifest.json` export, and
@@ -526,7 +526,7 @@ def _render_temporal_svg(year_series: list[dict[str, Any]]) -> str:
 
 
 def render_landscape_html(stats: dict[str, Any]) -> str:
-    """Render single-file one-screen horizontal editorial cockpit matching `now-dashboard.html` & ROOT_CONSTITUTION v2.4.1."""
+    """Render single-file one-screen horizontal editorial cockpit matching the warm-paper editorial spec."""
     font_css = _extract_embedded_font_css()
     esc = html.escape
     temporal_svg = _render_temporal_svg(stats["year_series"])
@@ -567,14 +567,14 @@ def render_landscape_html(stats: dict[str, Any]) -> str:
         prov_legend = "C=ChatGPT DR · M=Gemini DR · G=Grok 4.7 · D=DeepSeek V4.1"
     else:
         lineage_meta = [
-            ("hydrogen", "Hydrogen", "var(--teal)", "H"),
-            ("codex", "Codex 6.2", "var(--slate)", "C"),
+            ("hydrogen", "Primary", "var(--teal)", "P"),
+            ("codex", "Codex", "var(--slate)", "C"),
             ("grok", "Grok", "var(--ochre)", "G"),
             ("deepseek", "DeepSeek", "var(--moss)", "D"),
         ]
         lineage_card_title = "四路 Multi-Search 覆盖与独占盲区"
         prov_col_title = "H·C·G·D 血统"
-        prov_legend = "H=Hydrogen · C=Codex 6.2-sol · G=Grok · D=DeepSeek V4.1"
+        prov_legend = "P=Primary · C=Codex · G=Grok · D=DeepSeek"
     framer_status_map = {f.get("lineage"): f.get("status", "ok") for f in stats["framers_meta"]}
     max_fh = max((stats["framer_hits"].get(k, 0) for k, _, _, _ in lineage_meta), default=1) or 1
     framer_rows_html = ""
@@ -1005,7 +1005,7 @@ function updateSummary() {{
   const checked = Array.from(document.querySelectorAll('.row-chk:checked'));
   const nFetch = checked.filter(el => el.dataset.route !== 'transcribe').length;
   const nTrans = checked.filter(el => el.dataset.route === 'transcribe').length;
-  document.getElementById('selSummary').textContent = '已勾选：lj-fetch ' + nFetch + ' 项 · lj-transcribe ' + nTrans + ' 条（本地已有 ' + LOCAL_COUNT + ' 项免重下）';
+  document.getElementById('selSummary').textContent = '已勾选：lj-fetch ' + nFetch + ' 项 · lj-fetch (audio) ' + nTrans + ' 条（本地已有 ' + LOCAL_COUNT + ' 项免重下）';
 }}
 function applyFilters() {{
   const q = (document.getElementById('searchBox').value || '').trim().toLowerCase();
@@ -1042,7 +1042,7 @@ function exportManifest(mode) {{
   let payload, fname;
   if (mode === 'transcribe') {{
     const items = selected.filter(it => it.route_target === 'transcribe').map(({{idx, checked, route_target, ...rest}}) => rest);
-    payload = {{ schema_version: 'lj-transcribe-manifest/v1', generated_at: new Date().toISOString(), items }};
+    payload = {{ schema_version: 'lj-fetch-media-manifest/v1', generated_at: new Date().toISOString(), items }};
     fname = 'media-manifest.json';
   }} else {{
     const papers = selected.filter(it => it.route_target !== 'transcribe').map(({{idx, checked, route_target, ...rest}}) => rest);

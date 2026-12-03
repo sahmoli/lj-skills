@@ -42,12 +42,25 @@ def default_papers_dir() -> str:
     return str(Path.cwd() / "papers")
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from corpus_schema import sha256_file
+from file_cas import atomic_write
+
+
+def complete_markdown(raw, pdf_sha):
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    body, marker, tail = text.rpartition("\n<!-- lj-pdf-md-sha256: ")
+    if not marker or tail != hashlib.sha256(body.encode()).hexdigest() + " -->\n":
+        return False
+    front = body.split("\n---\n", 1)[0]
+    if not re.search(r'(?m)^pdf_sha256: "' + re.escape(pdf_sha) + r'"$', front):
+        return False
+    declared = re.search(r"(?m)^page_count: (\d+)$", front)
+    anchors = re.findall(r"(?m)^<!-- pdf-p(\d+) -->$", body)
+    return bool(declared and anchors and len(anchors) == int(declared[1]) and
+                all(int(number) == index for index, number in enumerate(anchors, 1)))
 
 
 def _init_rapidocr():
@@ -168,13 +181,16 @@ def extract_pages_docling(pdf_path: Path) -> tuple[list[str], str, int]:
     converter = DocumentConverter()
     result = converter.convert(str(pdf_path))
     doc = result.document
-    page_nos = sorted(doc.pages.keys()) if hasattr(doc, "pages") and doc.pages else [1]
+    import pymupdf
+    with pymupdf.open(pdf_path) as physical:
+        expected = list(range(1, len(physical)+1))
+    page_nos = sorted(doc.pages) if getattr(doc, "pages", None) else []
+    if not expected or page_nos != expected:
+        raise ValueError("Docling could not establish complete physical page mapping")
     pages: list[str] = []
     for pno in page_nos:
-        try:
-            md = doc.export_to_markdown(page_no=pno)
-        except TypeError:
-            md = doc.export_to_markdown() if pno == page_nos[0] else ""
+        # Whole-document export cannot supply a physical-page receipt.
+        md = doc.export_to_markdown(page_no=pno)
         pages.append((md or "").strip())
     return pages, "docling:DocumentConverter", 0
 
@@ -195,14 +211,21 @@ def convert_one(
 ) -> dict[str, Any]:
     slug = meta.get("slug") or pdf_path.stem
     md_path = pdf_path.with_suffix(".md")
-    if md_path.exists() and not overwrite:
-        print(f"[SKIP]  {md_path.name} already exists (pass --overwrite to regenerate)")
+    original = md_path.read_bytes() if md_path.exists() else None
+    expected = hashlib.sha256(original).hexdigest() if original is not None else "missing"
+    pdf_sha = sha256_file(pdf_path)
+    identity = [engine, ocr_mode, max_ocr_pages, rel_prefix, {k: meta.get(k) for k in
+                ("slug", "title", "authors_year", "venue", "doi", "serves", "why_read")}]
+    profile = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if original and not overwrite and (f"conversion_profile: {profile}\n".encode() in original
+                                       and complete_markdown(original, pdf_sha)):
         return {"slug": slug, "status": "skipped", "md_path": str(md_path)}
-
+    if (original and not overwrite and b"source_format: pdf" not in original
+            and b"<!-- pdf-p" not in original):
+        raise ValueError("Existing Markdown has no converter provenance; explicit overwrite required")
     if not rel_prefix:
         rel_prefix = "10_raw/books" if pdf_path.parent.name == "books" else "10_raw/papers"
 
-    pdf_sha = sha256_file(pdf_path)
     if engine == "docling":
         pages, converter_str, ocr_pages = extract_pages_docling(pdf_path)
     else:
@@ -238,6 +261,7 @@ def convert_one(
         f"venue: {yaml_quote(venue)}",
         f"doi: {yaml_quote(doi)}",
         "source_format: pdf",
+        f"conversion_profile: {profile}",
         f"serves: {serves}",
         "read_status: ready",
         "provenance: source",
@@ -268,7 +292,13 @@ def convert_one(
     ]
 
     full_md = "\n".join(fm_lines) + "\n\n" + "\n".join(header) + "\n".join(page_sections)
-    md_path.write_text(full_md, encoding="utf-8")
+    if not page_count or sha256_file(pdf_path) != pdf_sha:
+        raise RuntimeError("Source PDF changed or conversion produced zero pages")
+    footer = hashlib.sha256(full_md.encode()).hexdigest()
+    rendered = (full_md + f"\n<!-- lj-pdf-md-sha256: {footer} -->\n").encode()
+    if not complete_markdown(rendered, pdf_sha):
+        raise ValueError("Page-anchor verification failed")
+    atomic_write(md_path, rendered, expected)
     print(f"[CONV]  {md_path.name} ({page_count} pages, ocr_pages={ocr_pages}, {converter_str})")
     if needs_ocr_check and engine != "docling" and ocr_pages == 0:
         print(f"[HINT]  {md_path.name}: low text density ({avg_chars:.0f} chars/page) — install `rapidocr_onnxruntime` or pass `--engine docling --overwrite`")

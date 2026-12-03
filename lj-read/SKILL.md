@@ -23,3 +23,5 @@ Reconstruct and verify a single specified work from accessible primary originals
    - In `obsidian-hub` vaults, configure the `62% Source | 38% Companion` workspace (`--layout deep-read`, or `deep-read-wide` on `>=2560px` monitors) via [workbench adapter](../_shared/workbench.py). Validate saved companions with [validate_companion.py](scripts/validate_companion.py) or [validate_note.py](scripts/validate_note.py), and promote human-only reflections into `20_wiki/notes/` exclusively via [scripts/promote_to_wiki.py](scripts/promote_to_wiki.py).
 
 Follow the [suite honesty and authorization rules](../_shared/honesty-constitution.md), [disk handoff protocol](../_shared/handoff-protocol.md), and [unified Markdown note contract](../_shared/note-output.md). Explicit output paths and read-only/no-save instructions take precedence.
+
+Before accepting a sourced companion, run [anchor-check](../_shared/note_hygiene.py) with the companion path and `--strict`. Resolve every flagged source locator against its cited version.

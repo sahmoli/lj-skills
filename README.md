@@ -1,86 +1,119 @@
-# lj-skills (`v3.2`)
+# lj-skills (`v4.0`)
 
-Epistemically grounded, Zettelkasten-composable AI agent skills and deterministic verification scripts for scientific research — built across ecology, conservation biology, and interdisciplinary scholarship, compatible with **Google Antigravity**, **OpenAI Codex**, **Anthropic Claude Code**, and **OpenCode** (verified across frontier and open/domestic models alike).
+Epistemically grounded, composable AI agent skills and deterministic verification scripts for scientific research and interactive teaching — built across ecology, conservation biology, and interdisciplinary scholarship, compatible with **Google Antigravity**, **OpenAI Codex**, **Anthropic Claude Code**, and **OpenCode** (frontier and open/domestic models alike).
 
-Unlike monolithic prompt packs, `lj-skills v3.2` decomposes the scientific & teaching lifecycle into **22 single-responsibility Lego blocks** connected by deterministic disk artifacts ([`_shared/handoff-protocol.md`](_shared/handoff-protocol.md)): frontier-LLM multilingual/graph source discovery (`lj-search`), 9-source legal OA acquisition + dual-axis PDF semantic verification + zero-cost local OCR (`lj-fetch`), deep primary reconstruction + PaperQA2 contextual extraction (`lj-read`), Plain-Clarity dossiers + deduplicated evidence matrices (`lj-synthesis`), 6-gate statistical & Bayesian analysis auditing (`lj-analyze`), print-preflighted figures (`lj-figure`), zero-drift manuscript prose (`lj-write`), dual-registry citation support verification (`lj-cite`), peer review (`lj-review`), and orthogonal multi-model adjudication (`lj-panel`).
+Unlike monolithic prompt packs, `lj-skills v4.0` distills the scientific and teaching lifecycle into **15 non-overlapping atomic skills** orchestrated by **5 stage-gated workflow playbooks** ([`lj-workflow`](lj-workflow/SKILL.md)) and connected by deterministic disk artifacts ([`_shared/handoff-protocol.md`](_shared/handoff-protocol.md)). Every skill owns one distinct cognitive station — never splitting identical user tasks by file extension — and pairs prompt discipline with offline Python/Playwright validators.
 
 > **Interactive Workflow Matrix & Bilingual Guide:** [juanli.me/resources/skills/](https://juanli.me/resources/skills/) (EN) · [juanli.me/zh/resources/skills/](https://juanli.me/zh/resources/skills/) (中文)
-
----
-
-## Architecture: 22 Skills + 5 Composable Workflows
-
-### 1. Core Empirical Research Loop (`--profile core` · 12 Skills)
-
-| Skill | Single Responsibility & Core Guardrail | Deterministic Scripts |
-|---|---|---|
-| [`lj-workflow`](lj-workflow/SKILL.md) | Orchestrate the five research workflows. | Workflow playbooks |
-| [`lj-question`](lj-question/SKILL.md) | Develop, compare, or diagnose research questions (`Explore` / `Select` / `Explain` / `Constraints`) with 30s elevator & proxy-circularity screening. | `validate_question.py`, `validate_pool.py`, `validate_dig.py`, `validate_constraint.py` |
-| [`lj-search`](lj-search/SKILL.md) | Frontier-LLM 3-bucket multilingual/cross-disciplinary discovery, local-first recall, OpenAlex co-citation & bibliographic coupling, and precedent checks. | `discover_sources.py`, `validate_dossier.py` |
-| [`lj-fetch`](lj-fetch/SKILL.md) | Sole corpus writer: 9-source legal OA cascade, HTTP/2 cookie-jar repo transport, `batch_size=1` repo hunter, Identity × Role PDF verifier (`{slug}-si-1.pdf` separation), and auto local `RapidOCR` / Docling Markdown conversion. | `fetch_oa.py`, `verify_pdf.py`, `pdf_to_md.py`, `ingest_local.py` |
-| [`lj-read`](lj-read/SKILL.md) | Deep-read a single paper or book from primary full text with coverage maps, denominator checks, and PaperQA2-style `rcs.jsonl` extraction. | `extract_rcs.py`, `validate_companion.py`, `validate_note.py` |
-| [`lj-synthesis`](lj-synthesis/SKILL.md) | Multi-source Plain-Clarity dossiers (`≤140k` chars/batch), `work_cluster_id`-deduplicated ScholarQA evidence matrices, Gentner structure mapping, and waterline diffs. | `build_matrix.py`, `verify_synthesis.py`, `validate_weave.py` |
-| [`lj-design`](lj-design/SKILL.md) | Minimum-sufficient discriminating study design (`H` vs `H_alt`, `cluster_unit`, 30-min feasibility probe) emitting `design-spec.json`. | `validate_output.py`, `validate_design_spec.py` |
-| [`lj-analyze`](lj-analyze/SKILL.md) | 6-gate quantitative/Bayesian/mixed-methods audit (attrition conservation, pseudoreplication parity, effort/detection, circular-covariate DAG, sanity probe) emitting SHA-256 `results-ledger.json`. | `validate_analysis.py` |
-| [`lj-figure`](lj-figure/SKILL.md) | Journal static/multi-panel publication figures (`medium: paper`, `#FFFFFF` ground, print geometry, CVD accessibility, VLM figure-caption-claim triad check). | `preflight_figure.py`, `craft_metrics.py`, `audit_palette.py`, `audit_layout.py`, +10 more |
-| [`lj-write`](lj-write/SKILL.md) | Faithful manuscript prose, captions, and referee replies with signed-number, denominator, causal-verb inflation, and anti-AI-slop drift checks. | `check_drift.py` |
-| [`lj-cite`](lj-cite/SKILL.md) | Dual-registry citation integrity + passage-level support audit (`existence ≠ support`, `--confidential`), exporting `verified.bib` & `unverified-wanted.md`. | `extract_citations.py`, `verify_claims.py`, `validate_report.py` |
-| [`lj-review`](lj-review/SKILL.md) | Fact-first manuscript self-review, confidentiality-gated referee review, and `C1..Cn` response planning. | `validate_report.py` |
-
-### 2. Specialist, Foundations, Teaching & Web Extensions (`--profile full` or `--optional <name>` · 10 Skills)
-
-| Skill | Single Responsibility & Core Guardrail | Deterministic Scripts |
-|---|---|---|
-| [`lj-concept`](lj-concept/SKILL.md) | Dissect a single concept across disciplines (proposition type, confusable twin, computed thought experiment, breakdown boundary, transfer drills). | `lint_concept.py` |
-| [`lj-foundations`](lj-foundations/SKILL.md) | Map a field's foundational commitments, primitive definitions, principles, typed derivation DAG, and live controversies without false deductive closure. | `validate_foundations.py` |
-| [`lj-reframe`](lj-reframe/SKILL.md) | Multi-lens cognitive reframing (`Quick` / `Standard` / `Research`) stripping loaded labels down to low-inference observables and falsifiable checks. | `_shared/save_note.py` |
-| [`lj-journal`](lj-journal/SKILL.md) | Assess venue fit, run cross-disciplinary scans, and verify official article-type caps, stage enforcement (`initial_submission` vs `revision_only`), and guideline PDFs. | `check_guideline_pdf.py`, `lint_journal.py` |
-| [`lj-pptx`](lj-pptx/SKILL.md) | Plan, build, edit, and render-verify native editable `.pptx` research talks and lecture decks with speaker notes. | `deck.py`, `render_deck.py`, `validate_outline.py` |
-| [`lj-slides`](lj-slides/SKILL.md) | Step-by-step interactive `1280×720` single-file HTML/SVG teaching scenes & live courseware decks (Whole-System Map, Process Before Formula, Pinned Invariants, bilingual `N` script, cross-model verified). | `verify_scene.py` |
-| [`lj-web`](lj-web/SKILL.md) | Warm-paper editorial HTML visual notes, panoramic mechanism syntheses, and Unified Table-Timeline (`表图合一`) scientific directories. | `verify_web_layout.py` |
-| [`lj-panel`](lj-panel/SKILL.md) | Orthogonal multi-model verification panel (independent Synthesizer baseline + parallel Antigravity Claude Opus 5.5, Codex, DeepCheck, Meta Muse 1.3, DeepSeek V4.1 Flash). | `run-panel.ps1`, `run-multi-check.mjs`, `benchmark-canary.py` |
-| [`lj-transcribe`](lj-transcribe/SKILL.md) | Acquire and verify timestamped transcripts. | Transcript acquisition and ASR |
-| [`lj-sync`](lj-sync/SKILL.md) | Optimistic SHA-256 CAS workbench synchronizer for `STATUS.md`, `TASKS.md`, and unconfirmed sync queues. | `sync_workbench.py` |
-
-### 3. Composable Workflow Playbooks ([`workflows/`](workflows/))
-
-1. **[`01-spark-to-proposal.md`](workflows/01-spark-to-proposal.md)** — *De-Label/Spark → Full-Text Precedent Check → Lock 30s Question → 30-Min Feasibility Probe → Proposal*.
-2. **[`02-wide-search-to-synthesis.md`](workflows/02-wide-search-to-synthesis.md)** — *3-Bucket Graph Discovery → 9-Source OA + DeepSeek Hunter + Auto OCR → Plain-Clarity Dossier / Evidence Matrix*.
-3. **[`03-data-to-manuscript.md`](workflows/03-data-to-manuscript.md)** — *`design-spec.json` → 6-Gate `results-ledger.json` → Print Figures + Zero-Drift Prose → Dual-Registry Citation Audit*.
-4. **[`04-review-to-submission.md`](workflows/04-review-to-submission.md)** — *Confidential Citation & Referee Audit → Official Journal PDF Gate → Disposition Lock → Drift-Checked Replies*.
-5. **[`05-knowledge-to-teaching-and-web.md`](workflows/05-knowledge-to-teaching-and-web.md)** — *Primary Reading → Concept / Foundations DAG → Human `My Take` Lock → `.pptx` / HTML Slides / Visual Notes*.
 
 ---
 
 ## 2-Minute Quickstart
 
 ```bash
-# 1. Core Empirical Research Loop (12 skills · macOS / Linux):
+# Full Research & Teaching Suite (all 15 atomic skills + lj-workflow = 16 dirs · covers WF01–WF05):
+git clone https://github.com/sahmoli/lj-skills && ./lj-skills/install.sh copy --profile full
+
+# Core Empirical Research Loop (11 core skills + lj-workflow = 12 dirs · covers WF01–WF03):
 git clone https://github.com/sahmoli/lj-skills && ./lj-skills/install.sh copy --profile core
 
-# Or Full Suite (all 22 portable skills):
-git clone https://github.com/sahmoli/lj-skills && ./lj-skills/install.sh copy --profile full
+# Single skill (e.g., Dual-Engine Slides: HTML + .pptx):
+git clone https://github.com/sahmoli/lj-skills && ./lj-skills/install.sh copy --profile full --only lj-slides
 ```
 
 ```powershell
-# Windows PowerShell (auto-detects Claude Code, Codex, and Antigravity):
-git clone https://github.com/sahmoli/lj-skills ; python lj-skills/scripts/install_skills.py copy --profile full
+# Windows PowerShell (auto-detects Antigravity, Codex, and Claude Code; stops if clone fails):
+git clone https://github.com/sahmoli/lj-skills
+if ($?) { python lj-skills/scripts/install_skills.py copy --profile full }
 ```
 
-OpenCode also reads the standard Claude Code global skill directory. For an OpenCode-only installation, pass `--dest` with its global `~/.config/opencode/skills` directory.
+OpenCode also reads the standard Claude Code global skill directory (or pass `--dest ~/.config/opencode/skills`).
 
-To refresh just the WF02 instructions in existing managed installations, run this from the repository root. For custom roots, list every target with repeated `--dest`. Preview the update with `--dry-run`.
-
-```powershell
-python scripts/install_skills.py copy --profile full --only lj-workflow --only lj-search --only workflows
-```
+### How Skills Trigger & How Human Gates Work
+Once installed, your agent reads each skill's YAML frontmatter automatically — simply ask in plain English or Chinese (or invoke by name such as `/lj-slides` or `WF02`):
+1. **Example workflow invocation:** *"Run WF02 on urban park cooling thresholds, pause at Gate 1 for my scope review."*
+2. **Stage-gated execution:** `lj-workflow` loads `lj-search`, builds `search-landscape.html` + `manifest.json`, and **halts at `◆ Gate 1`** so you inspect and trim the corpus before bulk PDF fetching (`lj-fetch`) or synthesis (`lj-synthesis`) begins.
+3. **Resume cleanly:** Reply *"Approved `manifest.json` — continue to Gate 2"*, and the next stage reads the verified disk artifact directly.
 
 ---
 
-## Validation
+## Architecture: 5 Stage-Gated Workflows + 15 Orthogonal Skills
+
+### 5 Composable Workflow Playbooks ([`workflows/`](workflows/) · orchestrated by [`lj-workflow`](lj-workflow/SKILL.md))
+
+| Workflow | Profile Needed | Pipeline & Mandatory Human Gate(s) |
+| :--- | :--- | :--- |
+| **[WF01 · Spark → Proposal](workflows/01-spark-to-proposal.md)** | `core` | `lj-question` *(Reframe → Night Explore → Day Select)* → `lj-search` → `lj-fetch` → `lj-read` → **◆ Gate ① Lock 30s Question** → `lj-design` → **◆ 30-Min Probe Stop/Pivot** → `lj-write` (+ `lj-figure` *opt*) |
+| **[WF02 · Wide Search → Synthesis](workflows/02-wide-search-to-synthesis.md)** | `core` *(+ `full` opt)* | **Stage 0 Unaided Human Seed & 4-Quadrant Invariants** → `lj-search` *(epistemic-weight screen)* → **◆ Gate 1 Scope Lock** → `lj-fetch` *(OA PDF + local ASR)* → **◆ Gate 2 Corpus Lock** → `lj-read` → `lj-synthesis` *(First-Principles Spine × Forensic Ledger)* (+ `lj-review` / `lj-concept` *opt*) |
+| **[WF03 · Data → Manuscript](workflows/03-data-to-manuscript.md)** | `core` | `lj-design` *(`design-spec.json`)* → `lj-analyze` → **◆ SHA-256 `results-ledger.json` Lock** → `lj-figure` → `lj-write` → `lj-cite` |
+| **[WF04 · Review → Submission](workflows/04-review-to-submission.md)** | `full` *(or `core` + `lj-journal`)* | `lj-cite` *(`--confidential` when refereeing)* → `lj-review` → **◆ Gate ② Lock `C1..Cn` Disposition** → `lj-journal` *(official guideline PDF caps)* → `lj-write` (+ `lj-analyze` / `lj-figure` *bounded*) |
+| **[WF05 · Read → Concepts, Slides & Web](workflows/05-knowledge-to-teaching-and-web.md)** | `full` | **Stage 0 Author `My Take` Seed** → `lj-fetch` *(opt ASR)* → `lj-read` / `lj-synthesis` *(90% kill rule)* → `lj-concept` → **◆ Gate ③ Author Lock** → `lj-slides` *(HTML / `.pptx`)* / `lj-web` (+ `lj-write` *opt*) |
+
+---
+
+### I. Questioning & Primary Evidence Loop (`--profile core` · 5 Skills)
+
+| Skill | Single Responsibility & Core Epistemic Guardrail | Key Scripts |
+| :--- | :--- | :--- |
+| [`lj-question`](lj-question/SKILL.md) | **Reframe + Night/Day Question Architect:** strip loaded labels (Phase 0 Reframe), protect commitment-deferred anomalies in Night Mode, and enforce Popper/Platt, Construct-Proxy Gap, Yarkoni generalizability, and Honest Descriptive Exit in Day Mode. | `validate_pool.py`, `validate_select.py`, `validate_dig.py`, `validate_constraint.py`, `validate_question.py` |
+| [`lj-search`](lj-search/SKILL.md) | **Multi-Track Graph Discovery & Precedent Audit:** local-first recall, bilingual 3-bucket queries (`>=2` falsifying/null queries, no raw Boolean `NOT`), OpenAlex co-citation snowballing, and Relevance × Epistemic-Weight screening. | `discover_sources.py`, `semantic_screen.py`, `analyze_landscape.py`, `validate_dossier.py` |
+| [`lj-fetch`](lj-fetch/SKILL.md) | **All-Media Legal Corpus Writer:** 9-source legal OA cascade + dual-axis PDF identity/role verifier (`{slug}-si-1.pdf` separation) + atomic local `RapidOCR`/Docling Markdown + 100% local `faster-whisper` podcast/lecture timecode transcription. | `fetch_oa.py`, `verify_pdf.py`, `pdf_to_md.py`, `ingest_local.py`, `fetch_audio.py` |
+| [`lj-read`](lj-read/SKILL.md) | **Accountable Deep Reading:** 0-token completeness preflight (OCR/table-wrap/SI/code check), main+SI+code reconstruction, verbatim/denominator-locked `rcs.jsonl` evidence cards, and clean-room note promotion. | `preflight_work.py`, `extract_rcs.py`, `validate_companion.py`, `validate_note.py`, `promote_to_wiki.py` |
+| [`lj-synthesis`](lj-synthesis/SKILL.md) | **Two-Tier First-Principles Synthesis:** Plain-Clarity thematic dossiers (First-Principles Spine upstairs × forensic accounting downstairs), `study_cluster_id`-deduplicated evidence matrices, and single-claim anti-laundering verification (`claims/*.md`). | `build_matrix.py`, `validate_claims.py`, `verify_synthesis.py`, `validate_weave.py`, `batch_deep_read.py` |
+
+### II. Study Design, Analysis & Zero-Drift Manuscript (`--profile core` · 6 Skills)
+
+| Skill | Single Responsibility & Core Epistemic Guardrail | Key Scripts |
+| :--- | :--- | :--- |
+| [`lj-design`](lj-design/SKILL.md) | **Discriminating Study Design:** lock rival predictions (`H` vs `H_alt`), independent `cluster_unit`, falsifier, and a 30-min real-data feasibility stop/pivot probe into `design-spec.json`. | `validate_design_spec.py`, `validate_output.py` |
+| [`lj-analyze`](lj-analyze/SKILL.md) | **6-Gate Quantitative & Bayesian Audit:** verify attrition conservation, pseudoreplication parity, effort/detection, circular-covariate DAG, and sanity probes; seal SHA-256 `results-ledger.json`. | `validate_analysis.py` |
+| [`lj-figure`](lj-figure/SKILL.md) | **Publication Static Figures:** `#FFFFFF` print ground, vector PDF/SVG geometry, color-vision-deficiency (CVD) safety, and VLM figure–caption–claim triad preflight. | `preflight_figure.py`, `validate_manifest.py`, `audit_palette.py`, `audit_layout.py`, `craft_metrics.py` (+9 more) |
+| [`lj-write`](lj-write/SKILL.md) | **Zero-Drift Scientific Prose:** draft Results, Methods, captions, and referee replies strictly from locked ledgers with signed-number, denominator, causal-verb inflation, and anti-AI-slop checks. | `check_drift.py` |
+| [`lj-cite`](lj-cite/SKILL.md) | **Dual-Registry Citation & Support Audit:** existence ≠ support — verify Crossref/OpenAlex/DataCite metadata + passage-level backing (`--confidential` when refereeing), exporting `verified.bib`. | `extract_citations.py`, `verify_claims.py`, `validate_report.py`, `resolve_citation.py` |
+| [`lj-review`](lj-review/SKILL.md) | **Fact-First Critique & Response Planning:** separate fatal defects from style preferences, enforce strict referee confidentiality, verify `C1..Cn` parity, plus optional orthogonal multi-model audit (`references/multi-model-panel.md`) on your own work. | `validate_report.py` |
+
+### III. Venue Fit, Conceptual Mastery & Visual Communication (`--profile full` Extensions · +4 Skills)
+
+| Skill | Single Responsibility & Core Guardrail | Key Scripts |
+| :--- | :--- | :--- |
+| [`lj-journal`](lj-journal/SKILL.md) | **Venue Fit & Official Guideline Gate:** cross-disciplinary venue fit and verification of official author-guideline PDF article caps and stage rules (`initial_submission` vs `revision_only`). | `check_guideline_pdf.py`, `lint_journal.py` |
+| [`lj-concept`](lj-concept/SKILL.md) | **Concept Dissection & Field Foundations DAG:** dissect single concepts (confusable twins, computed thought experiments, transfer drills) OR map a field's primitive definitions, typed derivation DAG, and live controversies (`Author Lock` required). | `validate_foundations.py`, `lint_concept.py` |
+| [`lj-slides`](lj-slides/SKILL.md) | **Dual-Engine Teaching & Talk Slides:** **Engine A** builds zero-dependency `1280×720` interactive HTML teaching scenes (Whole-System Map, Process Before Formula, Pinned Invariants, bilingual notes); **Engine B** builds render-audited native editable `.pptx` decks. | `verify_scene.py`, `filmstrip_audit.py`, `deck.py`, `render_deck.py`, `validate_outline.py` |
+| [`lj-web`](lj-web/SKILL.md) | **Editorial Visual Notes & Research Portals:** warm-paper causal SVG syntheses ("Strip-Text Test"), Unified Table-Timeline (`表图合一`) directories, and dual-viewport (`1440×900` / `390×844`) Playwright geometry QA. | `verify_web_layout.py` |
+
+---
+
+## v3.x → v4.0 Consolidation Map
+
+Upgrading from an earlier version? Running `install_skills.py` automatically removes retired managed skill directories, and consolidated skills retain legacy trigger aliases in their frontmatter:
+
+| Retired Skill Name | Where It Lives in `v4.0` |
+| :--- | :--- |
+| `lj-pptx` | Merged into **`lj-slides`** (Engine B · native editable `.pptx`) |
+| `lj-transcribe` | Merged into **`lj-fetch`** (Track B · 100% local `faster-whisper` audio/video ASR) |
+| `lj-reframe` | Merged into **`lj-question`** (Phase 0 · Multi-Lens Reframing) |
+| `lj-foundations` | Merged into **`lj-concept`** (Mode B · Field Foundations & Derivation DAG) |
+| `lj-panel` | Folded into **`lj-review`** (`references/multi-model-panel.md`, author's own work only) |
+| `lj-sync` | Removed from public suite (personal workspace synchronization adapter) |
+
+---
+
+## Prerequisites & Optional Configuration
+
+- **Core validators & installer:** Python `>= 3.10` (standard library covers most checks; install `PyYAML` via `requirements-test.txt` for YAML card linting).
+- **Optional media / visual dependencies (install only for the skills you use):**
+  - PDF/OCR (`lj-fetch`, `lj-read`): `pymupdf`, optional `rapidocr_onnxruntime` or `docling`
+  - Local Audio ASR (`lj-fetch` Track B): `faster-whisper`, `youtube-transcript-api`
+  - Editable `.pptx` (`lj-slides` Engine B): `python-pptx`, `Pillow`, plus LibreOffice + `pdftoppm` for slide render checks (`lj-slides/requirements-deck.txt`)
+  - Browser QA (`lj-slides` Engine A, `lj-web`): `playwright` (`playwright install chromium`)
+- **Zero-config default paths + optional env vars:** All scripts default to project-relative folders (`./corpus/`, `./notes/`, `./synthesis/`). Customize via `$LJ_CORPUS_DIR`, `$LJ_WIKI_NOTES_DIR`, `$LJ_VAULT_ROOT`, `$LJ_MODEL_FAST`, `$LJ_MODEL_REASONING`, `$UNPAYWALL_EMAIL`, `$OPENALEX_API_KEY`, or `$WILEY_TDM_TOKEN`.
+
+---
+
+## Validation & Portability Gate
 
 ```bash
-python3 -m pip install -r requirements-test.txt -r lj-pptx/requirements-deck.txt
+python3 -m pip install -r requirements-test.txt -r lj-slides/requirements-deck.txt
 PYTHONUTF8=1 python3 lint/run_checks.py --selftest-only
 PYTHONUTF8=1 python3 -m unittest discover -s tests
 ```

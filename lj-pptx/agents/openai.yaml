@@ -1,4 +1,0 @@
-interface:
-  display_name: "LJ PPTX"
-  short_description: "Editable .pptx scientific research talks and teaching slide decks"
-  default_prompt: "Use $lj-pptx to plan, build, and render-verify an editable .pptx scientific talk or lecture deck with speaker notes."

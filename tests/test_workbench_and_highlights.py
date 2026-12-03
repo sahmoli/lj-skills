@@ -127,7 +127,7 @@ class TestWorkbenchAndHighlights(unittest.TestCase):
             draft = (
                 "---\nkind: dossier\nprovenance: ai-draft\nprivacy: lab-internal\nupdated: 2026-11-25\n---\n\n"
                 "# Demo Dossier\n\n"
-                "## 我的直觉、困惑与主线草稿 (Juan Lock)\n- test\n\n"
+                "## 我的直觉、困惑与主线草稿 (Author Lock)\n- test\n\n"
                 "| Study | Finding | Locator |\n"
                 "| :--- | :--- | :--- |\n"
                 "| **Doe 2024** | Moral hazard ([[10_raw/papers/demo.pdf#page=2|P2 原句]]<!-- hl:red:Compensation triggered moral hazard -->) | [[10_raw/papers/demo.pdf#page=2|P2]] |\n\n"

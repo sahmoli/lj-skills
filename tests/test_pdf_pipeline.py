@@ -1,0 +1,59 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+for name in ("_shared", "lj-fetch/scripts"):
+    sys.path.insert(0, str(ROOT/name))
+from pdf_facts import scan_stream
+from pdf_to_md import complete_markdown, convert_one
+
+
+class PdfPipeline(unittest.TestCase):
+    def test_download_limit_inclusive_and_eof_spans_chunks(self):
+        raw = b"%PDF-" + b"a"*(65534-5) + b"%%EOF"
+        sink = io.BytesIO()
+        facts = scan_stream(io.BytesIO(raw), sink, len(raw))
+        self.assertTrue(facts.eof and facts.magic)
+        self.assertEqual(facts.sha256, hashlib.sha256(raw).hexdigest())
+        self.assertEqual(raw, sink.getvalue())
+        with self.assertRaises(ValueError):
+            scan_stream(io.BytesIO(raw+b"x"), io.BytesIO(), len(raw))
+
+    def test_truncated_page_is_regenerated_failed_rebuild_preserves_prior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp)/"example.pdf"
+            md = pdf.with_suffix(".md")
+            pdf.write_bytes(b"source edition A")
+            with patch("pdf_to_md.extract_pages_pymupdf", return_value=(["A","B"],"fixture",0)) as extractor:
+                convert_one(pdf, {})
+                original = md.read_bytes()
+                self.assertTrue(complete_markdown(original, hashlib.sha256(pdf.read_bytes()).hexdigest()))
+                self.assertEqual(convert_one(pdf,{})["status"],"skipped")
+                md.write_bytes(original.split(b"<!-- pdf-p0002 -->")[0])
+                self.assertEqual(convert_one(pdf,{})["status"],"converted")
+                self.assertEqual(extractor.call_count, 2)
+            pdf.write_bytes(b"source edition B")
+            def replace_source(*args, **kw):
+                pdf.write_bytes(b"source edition C")
+                return ["changed"],"fixture",0
+            with patch("pdf_to_md.extract_pages_pymupdf", side_effect=replace_source), self.assertRaises(RuntimeError):
+                convert_one(pdf,{})
+            self.assertEqual(original, md.read_bytes())
+
+    def test_concurrent_state_processes_preserve_both_dois(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)/"fetch-state.json"
+            code = ("import sys,time;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
+                    "from corpus_schema import FetchStateStore;"
+                    "s=FetchStateStore(Path(sys.argv[2]));time.sleep(.1);s.update(sys.argv[3],'no_oa')")
+            procs = [subprocess.Popen([sys.executable,"-B","-c",code,str(ROOT/"_shared"),str(state),key])
+                     for key in ("doi1","doi2")]
+            self.assertEqual([p.wait(timeout=12) for p in procs], [0,0])
+            self.assertEqual(set(json.loads(state.read_bytes())["items"]), {"doi1","doi2"})

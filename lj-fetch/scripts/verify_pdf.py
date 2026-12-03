@@ -40,6 +40,8 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from pdf_facts import PdfFacts, scan_stream
+from corpus_schema import clean_doi
 from cpu_guard import OCR_RUN_LOCK, apply_cpu_guard, get_shared_rapidocr  # noqa: E402
 
 STOPWORDS = {
@@ -101,12 +103,6 @@ def normalize_text(text: str) -> str:
     s = s.replace("\u00ad", "").replace("\u2010", "-").replace("\u2011", "-")
     s = re.sub(r"([A-Za-z])-\s*\n\s*([A-Za-z])", r"\1\2", s)
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", " ", s.lower()).strip()
-
-
-def clean_doi(doi: str) -> str:
-    s = (doi or "").strip()
-    s = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", s, flags=re.I)
-    return s.strip().rstrip(".,;)")
 
 
 def title_tokens(title: str) -> list[str]:
@@ -236,6 +232,7 @@ def validate(
     min_pages: int = 1,
     min_bytes: int = 20_000,
     kind: str = "paper",
+    facts: PdfFacts | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "ok": False,
@@ -260,16 +257,16 @@ def validate(
         result["reason"] = "missing-file"
         return result
 
-    data = pdf.read_bytes()
-    result["bytes"] = len(data)
-    result["magic"] = data[:5] == b"%PDF-"
-    result["eof"] = b"%%EOF" in data[-8192:]
+    if facts is None:
+        with pdf.open("rb") as stream:
+            facts = scan_stream(stream)
+    result.update(bytes=facts.size, magic=facts.magic, eof=facts.eof, sha256=facts.sha256)
 
     if not result["magic"]:
         result["reason"] = "not-pdf"
         return result
-    if len(data) < min_bytes:
-        result["reason"] = f"too-small ({len(data)} bytes)"
+    if facts.size < min_bytes:
+        result["reason"] = f"too-small ({facts.size} bytes)"
         return result
     if not result["eof"]:
         result["reason"] = "truncated-no-eof"

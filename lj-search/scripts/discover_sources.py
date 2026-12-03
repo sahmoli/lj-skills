@@ -49,6 +49,8 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
 from cli_runner import log_stage_telemetry  # noqa: E402
+from local_cache import SampleCache, metadata_get
+from transport import transport
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper  # noqa: E402
 
 _ENV_EMAIL = (os.environ.get("UNPAYWALL_EMAIL") or os.environ.get("OPENALEX_EMAIL") or "").strip()
@@ -86,22 +88,6 @@ def _redact_url(url: str) -> str:
     return re.sub(r"([?&])api_key=[^&]+(&?)", lambda m: m.group(1) if m.group(2) else "", url).rstrip("?&")
 
 
-_PACE_LOCK = threading.Lock()
-
-
-def _pace_host(url: str) -> None:
-    """Thread-safe per-host slot reservation (sleeps outside `_PACE_LOCK` so hosts run in parallel)."""
-    host = (urllib.parse.urlparse(url).hostname or "").lower()
-    min_gap = _HOST_MIN_INTERVAL.get(host, 0.15)
-    with _PACE_LOCK:
-        now = time.monotonic()
-        target = max(now, _LAST_HOST_CALL.get(host, 0.0) + min_gap)
-        _LAST_HOST_CALL[host] = target
-        wait = target - now
-    if wait > 0:
-        time.sleep(wait)
-
-
 def _http_get(
     url: str,
     timeout: int = 25,
@@ -109,56 +95,12 @@ def _http_get(
     retries: int = 2,
     cache_dir: Path | None = None,
 ) -> tuple[int, str | None, str | None]:
-    cfile: Path | None = None
-    if cache_dir is not None:
-        ckey = hashlib.sha256(_redact_url(url).encode("utf-8")).hexdigest()
-        cfile = cache_dir / f"{ckey}.json"
-        if cfile.is_file():
-            try:
-                cached = json.loads(cfile.read_text(encoding="utf-8"))
-                c_status = int(cached.get("status", 0))
-                c_body = cached.get("body")
-                if c_status == 200 and c_body:
-                    return c_status, c_body, None
-            except Exception:
-                pass
-
-    hdrs = {"User-Agent": USER_AGENT}
-    if headers:
-        hdrs.update(headers)
-    for attempt in range(retries + 1):
-        _pace_host(url)
-        req = urllib.request.Request(url, headers=hdrs)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = resp.read().decode("utf-8", errors="replace")
-                if cache_dir is not None and cfile is not None and resp.status == 200 and body:
-                    tmp_c: str | None = None
-                    try:
-                        cache_dir.mkdir(parents=True, exist_ok=True)
-                        with tempfile.NamedTemporaryFile(
-                            "w", encoding="utf-8", dir=cache_dir, prefix=".hc-", suffix=".tmp", delete=False
-                        ) as tf:
-                            tf.write(json.dumps({"status": resp.status, "body": body, "error": None}))
-                            tmp_c = tf.name
-                        os.replace(tmp_c, cfile)
-                    except OSError:
-                        if tmp_c:
-                            try:
-                                os.unlink(tmp_c)
-                            except OSError:
-                                pass
-                return resp.status, body, None
-        except urllib.error.HTTPError as exc:
-            if exc.code in (429, 503) and attempt < retries:
-                ra = (exc.headers.get("Retry-After") or "").strip() if exc.headers else ""
-                sleep_s = min(float(int(ra)), 8.0) if ra.isdigit() else (1.8 * (attempt + 1))
-                time.sleep(sleep_s)
-                continue
-            return exc.code, None, f"HTTP {exc.code}"
-        except Exception as exc:
-            return 0, None, str(exc)
-    return 0, None, "retry-exhausted"
+    hdrs = {"User-Agent": USER_AGENT, **(headers or {})}
+    def retrieve():
+        return transport().get(url, headers=hdrs, timeout=timeout, retries=retries,
+                               interval=_HOST_MIN_INTERVAL.get(urllib.parse.urlsplit(url).hostname, .15))
+    status, raw, error = metadata_get(cache_dir, url, hdrs, retrieve)
+    return status, raw.decode("utf-8", errors="replace") if raw is not None else None, error
 
 
 def _norm_title(title: str) -> str:
@@ -308,6 +250,7 @@ def snowball_and_couple_openalex(
     limit: int,
     mailto: str | None,
     cache_dir: Path | None = None,
+    resolved_seeds: dict[str, dict] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     logs: list[dict[str, Any]] = []
     seed_recs: list[dict[str, Any]] = []
@@ -328,7 +271,11 @@ def snowball_and_couple_openalex(
         seed_url = f"{OPENALEX}/works/https://doi.org/{urllib.parse.quote(clean_d, safe='')}"
         if base_params:
             seed_url += f"?{urllib.parse.urlencode(base_params)}"
-        st, raw, err = _http_get(seed_url, cache_dir=cache_dir)
+        prior = (resolved_seeds or {}).get(clean_d.lower())
+        if prior is not None:
+            st, raw, err = 200, json.dumps(prior), None
+        else:
+            st, raw, err = _http_get(seed_url, cache_dir=cache_dir)
         logs.append({"source": "openalex", "route": f"seed-lookup({clean_d})", "url": _redact_url(seed_url), "http_status": st, "error": err})
         if st != 200 or not raw:
             continue
@@ -895,26 +842,17 @@ def search_aminer(query: str, limit: int) -> tuple[list[dict[str, Any]], dict[st
         log["error"] = "AMINER_API_KEY not set"
         return [], log
     payload = json.dumps({"action": "query", "searchType": "pub", "queryString": query, "size": min(limit, 20)}).encode("utf-8")
-    req = urllib.request.Request(
-        AMINER,
-        data=payload,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": USER_AGENT},
-        method="POST",
-    )
+    status, raw, error = transport().get(AMINER, data=payload, timeout=20,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": USER_AGENT})
+    log["http_status"] = status
+    if status != 200 or raw is None:
+        log.update(error=error, status="rate_limited" if status == 429 else "error")
+        return [], log
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            log["http_status"] = resp.status
-    except urllib.error.HTTPError as exc:
-        log["http_status"] = exc.code
-        log["error"] = f"HTTP {exc.code}"
-        log["status"] = "rate_limited" if exc.code == 429 else "error"
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        log.update(error="invalid_response", status="error")
         return [], log
-    except Exception as exc:
-        log["error"] = str(exc)
-        log["status"] = "error"
-        return [], log
-    data = json.loads(raw)
     items = (data.get("data") or {}).get("hitList") or data.get("data") or []
     recs: list[dict[str, Any]] = []
     for it in items if isinstance(items, list) else []:
@@ -1001,7 +939,7 @@ def search_openlibrary(query: str, limit: int = 8, cache_dir: Path | None = None
 
 
 def search_itunes_podcasts(query: str, limit: int = 8, cache_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Query Apple iTunes Podcast Search API for interviews, lectures & episodes (routes to lj-transcribe)."""
+    """Query Apple iTunes Podcast Search API for interviews, lectures & episodes (routes to lj-fetch (Track B))."""
     params = {"media": "podcast", "entity": "podcastEpisode", "term": query, "limit": str(min(limit, 15))}
     url = f"{ITUNES_SEARCH}?{urllib.parse.urlencode(params)}"
     st, raw, err = _http_get(url, cache_dir=cache_dir)
@@ -1099,7 +1037,12 @@ def load_web_hits(web_hits_path: Path) -> list[dict[str, Any]]:
     return recs
 
 
-def recall_local_all_media(local_raw_root: Path, anchor_terms: list[str], max_items: int = 25) -> list[dict[str, Any]]:
+def recall_local_all_media(local_raw_root: Path, anchor_terms: list[str], max_items: int = 25, *, heads=None) -> list[dict[str, Any]]:
+    with SampleCache() as cache:
+        return _recall_local(local_raw_root, anchor_terms, max_items, heads, cache)
+
+
+def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache):
     """Recursively scan local 10_raw (papers/, books/, media/transcripts/, web/) with full-text passage scoring."""
     if not local_raw_root or not local_raw_root.is_dir():
         return []
@@ -1138,31 +1081,26 @@ def recall_local_all_media(local_raw_root: Path, anchor_terms: list[str], max_it
                 continue
             slug = md.stem
             seen_slugs.add(slug.lower())
-            full_text = md.read_text(encoding="utf-8", errors="replace")
-            head = full_text[:4000]
+            raw = md.read_bytes()
+            head = raw[:20000].decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")[:4000]
+            if heads is not None:
+                heads[md] = head
             h1_m = re.search(r"(?m)^#\s+(.+)$", head)
             title_m = re.search(r"(?m)^title:\s*[\"']?(.+?)[\"']?\s*$", head)
             prov = prov_map.get(slug.lower()) or {}
             title = (prov.get("title") or (title_m.group(1).strip() if title_m else "") or (h1_m.group(1).strip() if h1_m else "") or slug.replace("-", " "))
             title_slug_l = (slug + " " + title).lower()
-            # Scan bounded full-text sample (up to 180k chars across start + middle + end so books past copyright/TOC are caught!)
-            if len(full_text) <= 180000:
-                body_l = full_text.lower()
-            else:
-                mid = len(full_text) // 2
-                body_l = (full_text[:60000] + "\n" + full_text[mid - 30000 : mid + 30000] + "\n" + full_text[-60000:]).lower()
-
+            counts = cache.term_counts(raw, terms)
             score = 0
             distinct_hits: list[str] = []
             title_hit = False
-            for t in terms:
+            for t, cnt in zip(terms, counts):
                 is_compound = (" " in t) or (len(t) >= 4 and bool(re.search(r"[\u4e00-\u9fff]", t)))
                 if t in title_slug_l:
                     score += (8 if is_compound else 5)
                     title_hit = True
                     distinct_hits.append(t)
-                elif t in body_l:
-                    cnt = min(body_l.count(t), 5)
+                elif cnt:
                     score += (3 if is_compound else 1) + min(cnt, 2)
                     distinct_hits.append(t)
             # Require either a strong title/slug match OR >=2 distinct anchor concepts in body (prevents single-word noise)
@@ -1225,7 +1163,7 @@ def apply_relevance_gate(
     query_phrases: list[str],
     extra_terms: list[str] | None = None,
 ) -> None:
-    """Topic-Aware Zero-Junk Relevance Gate (adjudicated via 6-lineage lj-panel).
+    """Topic-Aware Zero-Junk Relevance Gate (adjudicated via 6-lineage lj-review (multi-model mode)).
 
     - Preserves topic-bearing terms (never deletes 'question'/'problem'/'科学问题' when they ARE the topic!)
     - Avoids greedy CJK slicing; uses explicit phrases + particle-split 2-6 char CJK terms + EN word boundaries.
@@ -1492,7 +1430,7 @@ def parse_seed_report(report_path: Path) -> tuple[list[dict[str, Any]], list[str
 
 
 def build_media_manifest(records: list[dict[str, Any]], include_local: bool = False) -> dict[str, Any]:
-    """Build lj-transcribe-ready media-manifest.json for podcasts, interviews, and video/audio talks."""
+    """Build lj-fetch (Track B)-ready media-manifest.json for podcasts, interviews, and video/audio talks."""
     media_items: list[dict[str, Any]] = []
     for r in records:
         if r.get("is_retracted") or r.get("is_noise"):
@@ -1517,7 +1455,7 @@ def build_media_manifest(records: list[dict[str, Any]], include_local: bool = Fa
             "language": r.get("language") or "en",
         })
     return {
-        "schema_version": "lj-transcribe-manifest/v1",
+        "schema_version": "lj-fetch (Track B)-manifest/v1",
         "generated_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "items": media_items,
     }
@@ -1688,7 +1626,7 @@ def _norm_url_key(u: str) -> str:
     return s
 
 
-def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None, local_raw_root: Path | None = None) -> None:
+def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None, local_raw_root: Path | None = None, *, heads=None) -> None:
     if (not local_dir or not local_dir.is_dir()) and (not local_raw_root or not local_raw_root.is_dir()):
         for r in records:
             r.setdefault("in_local_corpus", False)
@@ -1741,7 +1679,11 @@ def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None, l
             p_str = str(md)
             known_slugs.setdefault(md.stem.lower(), p_str)
             try:
-                head = md.read_text(encoding="utf-8", errors="replace")[:3000]
+                head = (heads or {}).get(md)
+                if head is None:
+                    with md.open(encoding="utf-8", errors="replace") as handle:
+                        head = handle.read(3000)
+                head = head[:3000]
             except OSError:
                 continue
             for dm in re.findall(r"(?m)^doi:\s*[\"']?([^\"'\r\n]+)[\"']?\s*$", head):
@@ -1874,7 +1816,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--podcast-query", action="append", default=[], help="Extra podcast/interview query for Apple iTunes API (repeatable)")
     ap.add_argument("--relevance-terms", default="", help="Comma-separated core anchor terms for Zero-Junk Relevance Gate")
     ap.add_argument("--no-relevance-filter", action="store_true", help="Disable Zero-Junk Relevance Gate")
-    ap.add_argument("--cache-dir", default="", help="Optional JSON HTTP cache directory")
+    ap.add_argument("--cache-dir", default="", help="Opt-in cache namespace; public metadata is stored in the user cache")
     ap.add_argument("--year-from", type=int, default=None, help="Filter lower publication year (inclusive)")
     ap.add_argument("--year-to", type=int, default=None, help="Filter upper publication year (inclusive)")
     ap.add_argument("--limit", type=int, default=15, help="Max results per source/direction (default: 15)")
@@ -1885,7 +1827,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="", help="Write structured JSON discovery ledger to path")
     ap.add_argument("--md-out", default="", help="Write Markdown table ledger to path")
     ap.add_argument("--manifest-out", default="", help="Write lj-fetch-ready manifest.json (excludes retracted, noise & already-local works)")
-    ap.add_argument("--media-manifest-out", default="", help="Write lj-transcribe-ready media-manifest.json for podcasts/interviews/talks")
+    ap.add_argument("--media-manifest-out", default="", help="Write lj-fetch (Track B)-ready media-manifest.json for podcasts/interviews/talks")
     args = ap.parse_args(argv)
 
     plan_meta: dict[str, Any] = {}
@@ -1987,8 +1929,16 @@ def main(argv: list[str] | None = None) -> int:
 
     per_query_results: dict[int, list[tuple[str, list[dict[str, Any]], dict[str, Any] | None]]] = collections.defaultdict(list)
     if scheduled_jobs:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(scheduled_jobs))) as pool:
-            for q_idx, src, recs, lg in pool.map(_exec_scheduled, scheduled_jobs):
+        by_source = collections.defaultdict(list)
+        for index, job in enumerate(scheduled_jobs):
+            by_source[job[2]].append((index, job))
+
+        def run_source_jobs(jobs):
+            return [(index, _exec_scheduled(job)) for index, job in jobs]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(by_source)) as pool:
+            groups = pool.map(run_source_jobs, by_source.values())
+            for _, (q_idx, src, recs, lg) in sorted(entry for group in groups for entry in group):
                 per_query_results[q_idx].append((src, recs, lg))
 
     for q_idx, q_entry in enumerate(planned_queries):
@@ -2112,6 +2062,7 @@ def main(argv: list[str] | None = None) -> int:
             year_from=args.year_from,
             limit=args.limit,
             mailto=args.mailto or None,
+            resolved_seeds={clean_doi(w.get("doi")).lower(): w for w in resolved_seed_raw_works},
             cache_dir=cache_dir,
         )
         seed_recs.extend(s_recs)
@@ -2152,6 +2103,7 @@ def main(argv: list[str] | None = None) -> int:
         search_log.append({"source": "open-web", "route": "web-hits", "http_status": 200, "error": None, "count": len(wrecs), "status": "ok"})
 
     # Track 1: Full Local All-Media Recall (papers + books + media/transcripts + web inside 10_raw)
+    corpus_heads = {}
     raw_root = Path(args.local_raw_root) if args.local_raw_root else None
     if raw_root is None and args.local_dir:
         ld = Path(args.local_dir)
@@ -2169,7 +2121,7 @@ def main(argv: list[str] | None = None) -> int:
             + ([topic_str] if topic_str else [])
             + list(dr_book_leads[:8])
         ))
-        lrecs = recall_local_all_media(raw_root, local_anchors, max_items=40)
+        lrecs = recall_local_all_media(raw_root, local_anchors, max_items=40, heads=corpus_heads)
         all_recs.extend(lrecs)
         search_log.append({"source": "local-corpus", "route": "all-raw-recall", "http_status": 200, "error": None, "count": len(lrecs), "status": "ok"})
 
@@ -2178,7 +2130,7 @@ def main(argv: list[str] | None = None) -> int:
         all_recs.extend(seed_recs)
 
     deduped = deduplicate(all_recs)
-    mark_local_holdings(deduped, Path(args.local_dir) if args.local_dir else None, raw_root)
+    mark_local_holdings(deduped, Path(args.local_dir) if args.local_dir else None, raw_root, heads=corpus_heads)
     compute_stratified_rrf(deduped)
     if not args.no_relevance_filter:
         topic_for_rel = args.topic or plan_meta.get("topic") or " ".join(args.query or [])
@@ -2270,7 +2222,7 @@ def main(argv: list[str] | None = None) -> int:
         mm_p.parent.mkdir(parents=True, exist_ok=True)
         mm = build_media_manifest(deduped)
         mm_p.write_text(json.dumps(mm, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"Wrote media manifest: {mm_p} ({len(mm['items'])} media items queued for lj-transcribe)")
+        print(f"Wrote media manifest: {mm_p} ({len(mm['items'])} media items queued for lj-fetch (Track B))")
 
     md_text = render_markdown(payload)
     if args.md_out:

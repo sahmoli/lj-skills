@@ -101,7 +101,7 @@ def promote_companion_to_wiki(
 title: "{title.replace('"', "'")}"
 serves: "{serves.replace('"', "'")}"
 source: "{source_ref.replace('"', "'")}"
-provenance: juan-confirmed
+provenance: author-confirmed
 privacy: lab-internal
 updated: {date_str}
 ---

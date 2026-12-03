@@ -1,6 +1,6 @@
 ---
 name: lj-figure
-description: "Design, build, and preflight-audit journal static/multi-panel publication figures (white #FFFFFF print ground, mm/pt typography, vector PDF/SVG + PNG, colorblind-safe, VLM triad check). Not for: .pptx decks (lj-pptx), HTML courseware (lj-slides), or web portals/posters (lj-web)."
+description: "Design, build, and preflight-audit journal static/multi-panel publication figures (white #FFFFFF print ground, mm/pt typography, vector PDF/SVG + PNG, colorblind-safe, VLM triad check). Not for: .pptx decks (lj-slides), HTML courseware (lj-slides), or web portals/posters (lj-web)."
 ---
 
 # lj-figure

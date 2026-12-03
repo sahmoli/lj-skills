@@ -207,7 +207,7 @@ class TestReadV4AndDeepReadWorkbench(unittest.TestCase):
             prom = promote_companion_to_wiki(comp_path, wiki_target, today="2026-12-01")
             self.assertTrue(prom["ok"])
             wiki_txt = wiki_target.read_text(encoding="utf-8")
-            self.assertIn("provenance: juan-confirmed", wiki_txt)
+            self.assertIn("provenance: author-confirmed", wiki_txt)
             self.assertIn("大样本只压低抽样标准误", wiki_txt)
             self.assertNotIn("<details", wiki_txt)
             self.assertNotIn("【解释模型】", wiki_txt)

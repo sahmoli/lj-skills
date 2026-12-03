@@ -1,4 +1,0 @@
-interface:
-  display_name: "LJ Transcribe"
-  short_description: "Public podcast/lecture resolver, local GPU ASR, and timecode-anchored Markdown"
-  default_prompt: "Use $lj-transcribe to resolve public podcast RSS/Xiaoyuzhou/YouTube captions or audio, run local GPU faster-whisper ASR with anti-hallucination QA, and output timecode-anchored Markdown plus _provenance.jsonl."

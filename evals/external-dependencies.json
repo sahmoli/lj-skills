@@ -1,37 +1,30 @@
 [
   {
-    "name": "agy",
-    "kind": "cli",
-    "used_by": ["lj-panel", "lj-synthesis"],
-    "availability": "optional",
-    "fallback": "In lj-panel pass -SkipOpus to run-panel.ps1 / run-multi-check.mjs and disclose `Opus 5.5 (skipped)`; in lj-synthesis when agy CLI is unavailable for batch_deep_read.py, switch the main chat to Gemini 4 Carbon (High) and read <=120k-char batches interactively."
-  },
-  {
     "name": "codex",
     "kind": "cli",
-    "used_by": ["lj-panel", "lj-search"],
+    "used_by": ["lj-search"],
     "availability": "optional",
-    "fallback": "Pass -SkipCodex in lj-panel or omit codex from --lineages in lj-search/scripts/multi_frame.py so remaining lineages and deterministic APIs proceed cleanly."
+    "fallback": "Omit codex from --lineages in lj-search/scripts/multi_frame.py so remaining lineages and deterministic APIs proceed cleanly."
   },
   {
-    "name": "grokbot",
+    "name": "grok",
     "kind": "cli",
-    "used_by": ["lj-panel", "lj-search"],
+    "used_by": ["lj-search"],
     "availability": "optional",
-    "fallback": "Pass -SkipGrok when the Grok Bot desktop client is unavailable or closed; multi_frame.py auto-skips grok cleanly and reports its status in the query plan."
+    "fallback": "Pass --skip-grok in run_local_seeds.py or omit grok from --lineages in multi_frame.py; all deterministic academic APIs still run."
   },
   {
     "name": "opencode",
     "kind": "cli",
-    "used_by": ["lj-panel", "lj-fetch", "lj-search"],
+    "used_by": ["lj-search"],
     "availability": "optional",
-    "fallback": "In lj-panel pass -SkipOpenCodeGo; in lj-fetch leave --hunter off; in lj-search/scripts/multi_frame.py deepseek times out or skips gracefully without blocking."
+    "fallback": "In lj-search/scripts/multi_frame.py optional lineages skip gracefully without blocking."
   },
   {
-    "name": "obsidian",
-    "kind": "cli",
-    "used_by": ["lj-synthesis"],
+    "name": "faster-whisper",
+    "kind": "python-package",
+    "used_by": ["lj-fetch"],
     "availability": "optional",
-    "fallback": "Portable `plain` mode emits standard `[P5](file.pdf#page=5)` links; in `obsidian-hub` mode without Obsidian CLI running, `compile_highlights.py` degrades cleanly to `#page=K&search=...` anchors."
+    "fallback": "In lj-fetch Track B, public YouTube captions still short-circuit without local ASR; skip audio transcription when faster-whisper is absent."
   }
 ]

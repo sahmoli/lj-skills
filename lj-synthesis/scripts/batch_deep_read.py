@@ -2,13 +2,13 @@
 """Map-Reduce batch full-text reader & dossier synthesizer via headless `agy` (`lj-synthesis`).
 
 Separates bulk full-text ingestion from final scientific prose drafting:
-  - Map stage (`gemini-4-carbon-medium` default): packs anchored `.md` sources into `<=120,000`-char
+  - Map stage (`$LJ_MODEL_FAST` default): packs anchored `.md` sources into `<=120,000`-char
     batches (splitting giant books cleanly along `<!-- pdf-pNNNN -->` / `<!-- audio-tHH:MM:SS -->`
     boundaries), reads them concurrently inside isolated `agy --mode plan --sandbox` runs, and
     persists SHA-256-indexed batch notes so partial or incremental runs never repeat work.
-  - Reduce stage (`gemini-4-carbon-high` default, triggered by `--reduce-out`): synthesizes batch
+  - Reduce stage (`$LJ_MODEL_REASONING` default, triggered by `--reduce-out`): synthesizes batch
     notes into the canonical `lj-synthesis` Dossier Template while guarding `/20_wiki/` cleanrooms
-    and preserving existing `Juan Lock` human-authorship sections byte-for-byte.
+    and preserving existing `Author Lock` human-authorship sections byte-for-byte.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ for _p in (str(SHARED_DIR), str(SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from file_cas import atomic_write, render_revision
 from cli_runner import log_stage_telemetry, run_agy_prompt  # noqa: E402
 from verify_synthesis import extract_lock_section, splice_lock_section  # noqa: E402
 
@@ -248,7 +249,7 @@ def compute_batch_fingerprint(
         "map_model": map_model,
         "question": question,
         "scope": scope,
-        "items": [[c["name"], c["sha256"], c["part_idx"], c["part_total"]] for c in batch],
+        "items": [[c["name"], c["sha256"], c["part_idx"], c["part_total"], hashlib.sha256(c["text"].encode()).hexdigest()] for c in batch],
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -338,7 +339,7 @@ def build_reduce_prompt(
         f"updated: {updated}\n"
         "---\n\n"
         f"# {title} · Cross-Source Synthesis Dossier\n\n"
-        "## 我的直觉、困惑与主线草稿 (Juan Lock)\n"
+        "## 我的直觉、困惑与主线草稿 (Author Lock)\n"
         "<!-- Human authorship lock: AI and scripts must preserve byte-for-byte -->\n"
         "- 初始问题与直觉：\n"
         "- 翻阅材料撞出的新主线：\n\n"
@@ -372,7 +373,7 @@ def ensure_dossier_contract(
     map_model: str,
     reduce_model: str,
 ) -> str:
-    """Guarantee valid canonical frontmatter, Juan Lock, and Changelog without losing model prose."""
+    """Guarantee valid canonical frontmatter, Author Lock, and Changelog without losing model prose."""
     text = _strip_outer_markdown_fence(draft_text).replace("\r\n", "\n")
     if not re.match(r"^---\n[\s\S]*?\n---\n", text):
         fm = (
@@ -392,7 +393,7 @@ def ensure_dossier_contract(
     _, lock_txt = extract_lock_section(text)
     if lock_txt is None:
         default_lock = (
-            "## 我的直觉、困惑与主线草稿 (Juan Lock)\n"
+            "## 我的直觉、困惑与主线草稿 (Author Lock)\n"
             "<!-- Human authorship lock: AI and scripts must preserve byte-for-byte -->\n"
             "- 初始问题与直觉：\n"
             "- 翻阅材料撞出的新主线："
@@ -407,11 +408,9 @@ def ensure_dossier_contract(
     return text.rstrip() + "\n"
 
 
-def _load_batch_index(index_path: Path) -> dict[str, Any]:
-    if not index_path.is_file():
-        return {}
+def _load_batch_index(raw: bytes) -> dict[str, Any]:
     try:
-        obj = json.loads(index_path.read_text(encoding="utf-8-sig"))
+        obj = json.loads(raw.decode("utf-8-sig"))
         if isinstance(obj, dict) and isinstance(obj.get("batches"), dict):
             return obj["batches"]
     except Exception:
@@ -420,7 +419,7 @@ def _load_batch_index(index_path: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Map-Reduce batch full-text reader & dossier synthesizer via headless agy.")
+    ap = argparse.ArgumentParser(description="Map-Reduce batch full-text reader & dossier synthesizer via headless agent CLI ($LJ_AGENT_BIN).")
     ap.add_argument("--md", action="append", type=Path, default=[], help="Source anchored .md file (repeatable)")
     ap.add_argument("--dir", type=Path, default=None, help="Directory of anchored .md files")
     ap.add_argument("--manifest", type=Path, default=None, help="Optional manifest.json to resolve <slug>.md")
@@ -432,13 +431,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", required=True, type=Path, help="Output directory for batch-notes/, batch-index.json, _telemetry.jsonl")
     ap.add_argument("--reduce-out", type=Path, default=None, help="Optional target dossier.md path to trigger Reduce synthesis")
     ap.add_argument("--batch-chars", type=int, default=120000, help="Max character budget per Map batch (default: 120000)")
-    ap.add_argument("--map-model", default="gemini-4-carbon-medium", help="Antigravity model ID for Map batches")
-    ap.add_argument("--reduce-model", default="gemini-4-carbon-high", help="Antigravity model ID for Reduce synthesis")
+    ap.add_argument("--map-model", default=os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"), help="Model ID for Map batches ($LJ_MODEL_FAST)")
+    ap.add_argument("--reduce-model", default=os.environ.get("LJ_MODEL_REASONING", "gemini-2.5-pro"), help="Model ID for Reduce synthesis ($LJ_MODEL_REASONING)")
     ap.add_argument("--workers", type=int, default=3, help="Max concurrent Map workers (default: 3)")
     ap.add_argument("--timeout", type=int, default=240, help="Per-call timeout in seconds (default: 240)")
     ap.add_argument("--no-incremental", action="store_true", help="Ignore cached batch-index.json and re-read all batches")
     ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
-    ap.add_argument("--dry-run", action="store_true", help="Pack batches and report cache plan without calling agy")
+    ap.add_argument("--dry-run", action="store_true", help="Pack batches and report cache plan without calling external agent CLI")
     ap.add_argument("--json", action="store_true", help="Emit JSON summary on stdout")
     args = ap.parse_args(argv)
 
@@ -462,7 +461,9 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = args.out_dir.resolve()
     notes_dir = out_dir / "batch-notes"
     index_path = out_dir / "batch-index.json"
-    cached_index = {} if args.no_incremental else _load_batch_index(index_path)
+    index_raw = index_path.read_bytes() if index_path.exists() else None
+    index_sha = hashlib.sha256(index_raw).hexdigest() if index_raw is not None else "missing"
+    cached_index = _load_batch_index(index_raw or b"{}")
 
     plan: list[dict[str, Any]] = []
     for idx, batch in enumerate(batches, start=1):
@@ -473,13 +474,17 @@ def main(argv: list[str] | None = None) -> int:
             scope=args.scope,
             map_model=args.map_model,
         )
-        note_path = notes_dir / f"{batch_id}.md"
-        prev = cached_index.get(batch_id) if isinstance(cached_index, dict) else None
+        prev = cached_index.get(batch_id) or {}
+        prev_digest = prev.get("note_sha256", "") if isinstance(prev, dict) else ""
+        safe_digest = prev_digest if re.fullmatch(r"[a-f0-9]{64}", str(prev_digest)) else "missing"
+        note_path = notes_dir / f"{batch_id}-{fp}-{safe_digest}.md"
         cache_hit = (
             isinstance(prev, dict)
+            and not args.no_incremental
             and prev.get("fingerprint") == fp
             and note_path.is_file()
-            and note_path.stat().st_size > 20
+            and prev.get("status") in {"ok", "cached"}
+            and prev.get("note_sha256") == hashlib.sha256(note_path.read_bytes()).hexdigest()
         )
         plan.append(
             {
@@ -533,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
             return {
                 "batch_id": bid,
                 "status": "cached",
+                "note_sha256": cached_index[bid]["note_sha256"],
                 "elapsed_sec": 0.0,
                 "fingerprint": item["fingerprint"],
                 "note_path": str(npath),
@@ -546,20 +552,25 @@ def main(argv: list[str] | None = None) -> int:
         log_stage_telemetry(
             out_dir,
             stage="batch-map",
-            engine="agy",
+            engine="agent-cli",
             model=args.map_model,
             status=res["status"],
             elapsed_sec=res["elapsed_sec"],
             items_count=len(item["batch"]),
         )
-        if res["ok"] and res["text"]:
+        if res["ok"] and res["text"].strip():
             header = (
                 f"<!-- batch_id: {bid} | model: {args.map_model} | fingerprint: {item['fingerprint'][:16]} -->\n\n"
             )
-            _atomic_write_text(npath, header + res["text"].strip() + "\n")
+            note = (header + res["text"].strip() + "\n").replace("\r\n", "\n")
+            digest = hashlib.sha256(note.encode()).hexdigest()
+            fp = item["fingerprint"]
+            npath = notes_dir / f"{bid}-{fp}-{digest}.md"
+            _atomic_write_text(npath, note)
         return {
             "batch_id": bid,
-            "status": "ok" if (res["ok"] and res["text"]) else res["status"],
+            "status": "ok" if (res["ok"] and res["text"].strip()) else ("error" if res["status"] == "ok" else res["status"]),
+            "note_sha256": digest if res["ok"] and res["text"].strip() else None,
             "elapsed_sec": res["elapsed_sec"],
             "fingerprint": item["fingerprint"],
             "note_path": str(npath),
@@ -581,18 +592,24 @@ def main(argv: list[str] | None = None) -> int:
         "map_model": args.map_model,
         "reduce_model": args.reduce_model,
         "updated": dt.date.today().isoformat(),
-        "batches": {
+        "attempts": {r["batch_id"]: r["status"] for r in results},
+        "batches": {**cached_index, **{
             r["batch_id"]: {
                 "fingerprint": r["fingerprint"],
                 "status": r["status"],
                 "sources": r["sources"],
                 "chars": r["chars"],
                 "note_path": r["note_path"],
+                "note_sha256": r["note_sha256"],
             }
-            for r in results
-        },
+            for r in results if r["status"] in {"ok", "cached"}
+        }},
     }
-    _atomic_write_text(index_path, json.dumps(new_index, ensure_ascii=False, indent=2) + "\n")
+    try:
+        atomic_write(index_path, json.dumps(new_index, ensure_ascii=False, indent=2) + "\n", index_sha)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 49
 
     ok_batches = [r for r in results if r["status"] in ("ok", "cached")]
     failed_batches = [f"{r['batch_id']} ({r['status']}: {r['error']})" for r in results if r["status"] not in ("ok", "cached")]
@@ -628,13 +645,13 @@ def main(argv: list[str] | None = None) -> int:
         log_stage_telemetry(
             out_dir,
             stage="batch-reduce",
-            engine="agy",
+            engine="agent-cli",
             model=args.reduce_model,
             status=rres["status"],
             elapsed_sec=rres["elapsed_sec"],
             items_count=len(ok_batches),
         )
-        if not rres["ok"] or not rres["text"]:
+        if not rres["ok"] or not rres["text"].strip():
             print(f"[FAIL] Reduce stage failed ({rres['status']}): {rres['error']}", file=sys.stderr)
             return 1
 
@@ -649,13 +666,19 @@ def main(argv: list[str] | None = None) -> int:
             reduce_model=args.reduce_model,
         )
         reduce_target = args.reduce_out.resolve()
-        if reduce_target.is_file():
-            orig_text = reduce_target.read_text(encoding="utf-8")
+        original = reduce_target.read_bytes() if reduce_target.exists() else None
+        if original is not None:
+            orig_text = original.decode("utf-8-sig")
             _, orig_lock = extract_lock_section(orig_text)
             if orig_lock is not None:
                 dossier_text = splice_lock_section(dossier_text, orig_lock)
 
-        _atomic_write_text(reduce_target, dossier_text)
+        try:
+            atomic_write(reduce_target, render_revision(original or b"", dossier_text),
+                         hashlib.sha256(original).hexdigest() if original is not None else "missing")
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 49
         reduce_info = {
             "status": "ok",
             "model": args.reduce_model,

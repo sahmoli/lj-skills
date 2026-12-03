@@ -101,9 +101,11 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         "| :--- | ---: | :--- | :--- | :--- |",
     ]
     for s in matrix["studies"]:
-        study_col = f"**{s['authors_year'] or s['slug']}** · *{s['title'].replace('|', '\\|')}*"
+        title = s["title"].replace("|", "\\|")
+        venue = s["venue"].replace("|", "\\|")
+        study_col = f"**{s['authors_year'] or s['slug']}** · *{title}*"
         if s["venue"]:
-            study_col += f" ({s['venue'].replace('|', '\\|')})"
+            study_col += f" ({venue})"
         quant_col = ", ".join(f"`{q}`" for q in s["quantitative_cues"][:4]) or "`⚠待核 (inspect PDF)`"
         top_ex = (s["evidence_passages"][0]["excerpt"] if s["evidence_passages"] else "").replace("|", "\\|")
         loc_col = ", ".join(s["locators"][:4]) or "`unanchored`"

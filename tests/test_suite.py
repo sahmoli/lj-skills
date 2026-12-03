@@ -65,7 +65,7 @@ class TestYourTest(unittest.TestCase):
                     "---\n"
                     "title: Empty Confirmed\n"
                     "type: zettel\n"
-                    "provenance: juan-confirmed\n"
+                    "provenance: author-confirmed\n"
                     "privacy: private\n"
                     "publish_target: none\n"
                     "---\n\n"
@@ -97,7 +97,7 @@ class TestYourTest(unittest.TestCase):
                     "---\n"
                     "title: Habitat Fragmentation\n"
                     "type: zettel\n"
-                    "provenance: juan-confirmed\n"
+                    "provenance: author-confirmed\n"
                     "privacy: public-candidate\n"
                     "publish_target: notes\n"
                     "---\n\n"
@@ -190,9 +190,9 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_talk_outline(self):
         self.assert_validator_passes(
-            "lj-pptx/scripts/validate_outline.py", "good_talk_outline.md")
+            "lj-slides/scripts/validate_outline.py", "good_talk_outline.md")
         self.assert_validator_rejects(
-            "lj-pptx/scripts/validate_outline.py", "bad_talk_outline.md")
+            "lj-slides/scripts/validate_outline.py", "bad_talk_outline.md")
 
     def test_weave_report(self):
         self.assert_validator_passes(
@@ -768,7 +768,7 @@ class OutputValidatorContracts(unittest.TestCase):
                 "edges": [{"id": "E1", "relation": "deductive_entailment", "joint_premises": ["P1"], "to": "R1"}],
                 "open_controversies": ["Continuous habitat vs discrete patches"],
             }), encoding="utf-8")
-            r_fg = subprocess.run([sys.executable, os.path.join(SUITE, "lj-foundations/scripts/validate_foundations.py"), str(fg)], capture_output=True, text=True)
+            r_fg = subprocess.run([sys.executable, os.path.join(SUITE, "lj-concept/scripts/validate_foundations.py"), str(fg)], capture_output=True, text=True)
             self.assertEqual(r_fg.returncode, 0, r_fg.stdout + r_fg.stderr)
 
             # 5) lj-sync CAS conflict check
@@ -1068,8 +1068,19 @@ class OutputValidatorContracts(unittest.TestCase):
                 self.assertIn(colour, r_source, f"R palette missing {namespace}.{role}={colour}")
 
     def test_viz_manifest_paths_are_relative_to_manifest_not_cwd(self):
-        manifest = os.path.join(SUITE, "lj-figure/assets/previews/figure-manifest.yaml")
+        # Git checkout times do not encode the sequence of a figure build.
         with tempfile.TemporaryDirectory() as unrelated_cwd:
+            fixture = os.path.join(unrelated_cwd, "project", "lj-figure")
+            previews = os.path.join(fixture, "assets", "previews")
+            shutil.copytree(os.path.join(SUITE, "lj-figure/assets/previews"), previews)
+            scripts = os.path.join(fixture, "scripts")
+            os.makedirs(scripts)
+            code = os.path.join(scripts, "render_style_preview.py")
+            shutil.copyfile(os.path.join(SUITE, "lj-figure/scripts/render_style_preview.py"), code)
+            for source in (code, os.path.join(previews, "synthetic-data-declaration.md")):
+                os.utime(source, (1000000000, 1000000000))
+            os.utime(os.path.join(previews, "preflight.txt"), None)
+            manifest = os.path.join(previews, "figure-manifest.yaml")
             result = subprocess.run(
                 [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 cwd=unrelated_cwd, capture_output=True, text=True, check=False,

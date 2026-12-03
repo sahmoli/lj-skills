@@ -14,10 +14,10 @@ SPEC.loader.exec_module(notes)
 class NoteOutputTests(unittest.TestCase):
     def test_unicode_filename_time_conversion_and_provenance_roundtrip(self):
         with tempfile.TemporaryDirectory() as temp:
-            path = notes.save_note("# 判断\n\n观察不等于推断。", "观察/解释：区别?", "lj-reframe",
+            path = notes.save_note("# 判断\n\n观察不等于推断。", "观察/解释：区别?", "lj-question",
                                    Path(temp), ["https://example.org/original"],
                                    {"coverage": "partial"}, datetime(2026, 10, 20, 7, 30, tzinfo=timezone.utc))
-            self.assertEqual(path.name, "20261020T153000--观察-解释：区别__reframe.md")
+            self.assertEqual(path.name, "20261020T153000--观察-解释：区别__question.md")
             text = path.read_text(encoding="utf-8")
             self.assertIn('date: "2026-10-20T15:30:00+08:00"', text)
             self.assertIn('coverage: "partial"', text)
@@ -30,7 +30,7 @@ class NoteOutputTests(unittest.TestCase):
             time = datetime(2026, 10, 20, 0, 0, tzinfo=timezone.utc)
             first = notes.save_note("原文", "第一篇", "lj-read", Path(temp), now=time)
             with self.assertRaises(FileExistsError):
-                notes.save_note("新文", "另一篇", "lj-reframe", Path(temp), now=time)
+                notes.save_note("新文", "另一篇", "lj-question", Path(temp), now=time)
             self.assertIn("原文", first.read_text(encoding="utf-8"))
             self.assertEqual(len(list(Path(temp).iterdir())), 1)
 

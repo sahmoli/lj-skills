@@ -30,7 +30,7 @@ handoff:
 ## 3. Three Non-Bypassable Human Gates
 
 1. **Gate ① — Question / Scope Lock** (after `lj-question` / `lj-search`, before full `lj-fetch` batch or `lj-design` freeze).
-2. **Gate ② — Disposition & Claim Ceiling Lock** (after `lj-analyze` / `lj-review` / `lj-panel`, before `lj-write` finalizes manuscript or referee replies).
+2. **Gate ② — Disposition & Claim Ceiling Lock** (after `lj-analyze` / `lj-review`, before `lj-write` finalizes manuscript or referee replies).
 3. **Gate ③ — `My Take` / Author Judgment Lock** (AI and scripts never modify human-authored judgment blocks; optimistic SHA-256 CAS aborts on `409 Conflict`).
 
 ## 4. Canonical Research Unit Slot Routing (`v2.0`)
@@ -39,11 +39,11 @@ When executing `WF01–WF05` inside a structured research unit (`<project-root>/
 
 | Skill / Stage | Human & Contract Outputs (Visible) | Machine Intermediates (`_runs/`, Gitignored) |
 | :--- | :--- | :--- |
-| `lj-transcribe` | `meetings/YYYYMMDD-<topic-slug>.md` | *(raw `.m4a`/`.mp3` stays in cold media storage outside Git)* |
-| `lj-reframe` / `lj-question` / `lj-design` / `lj-write` (`WF01`) | `proposal/question-framing.md`, `proposal/design-spec.json`, `proposal/proposal.md`, `proposal/_freeze/` | `proposal/_runs/` |
+| `lj-fetch` (Track B audio) | `meetings/YYYYMMDD-<topic-slug>.md` | *(raw `.m4a`/`.mp3` stays in cold media storage outside Git)* |
+| `lj-question` / `lj-design` / `lj-write` (`WF01`) | `proposal/question-framing.md`, `proposal/design-spec.json`, `proposal/proposal.md`, `proposal/_freeze/` | `proposal/_runs/` |
 | `lj-search` / `lj-fetch` (`WF02 Stages 1–3`) | `search/search-landscape.{html,md}`, `search/manifest.json`, `search/media-manifest.json`, `search/gate-2-corpus.md`, `search/wanted.md` *(shared PDFs/MDs live in `<corpus-root>/`)* | `search/_runs/` (`dr-*-seed.md`, `discovery*.json`, `landscape-summary.json`, `screened*.json`, `*-receipt.json`, `web-hits.json`, `_telemetry.jsonl`) |
 | `lj-read` (`WF02 Stage 4a`) | `read/rcs.jsonl`, `read/companions/*.md` | `read/_runs/` (`batches/`, `corpus-readable-manifest.json`) |
-| `lj-synthesis` / `lj-foundations` (`WF02 Stage 4b`) | `synthesis/dossier.md`, `synthesis/evidence-matrix.md`, `synthesis/coverage-table.md`, `synthesis/claims.base` *(full vault-relative `file.inFolder("<project-path>/synthesis/claims")`)*, `synthesis/claims/C01-*.md` | `synthesis/_runs/` (`evidence-matrix.json`, intermediate dumps) |
+| `lj-synthesis` / `lj-concept` (`WF02 Stage 4b`) | `synthesis/dossier.md`, `synthesis/evidence-matrix.md`, `synthesis/coverage-table.md`, `synthesis/claims.base` *(full vault-relative `file.inFolder("<project-path>/synthesis/claims")`)*, `synthesis/claims/C01-*.md` | `synthesis/_runs/` (`evidence-matrix.json`, intermediate dumps) |
 | `lj-analyze` (`WF03 Stage 1`) | `data/results-ledger.json`, `data/DATA.md` *(read-only pointer to external compute or dataset storage)*, `data/scripts/` *(<50MB, zero venv)*, `data/raw/corpus/` *(meta-extraction PDFs only)* | `data/_runs/` |
 | `lj-figure` / `lj-write` / `lj-cite` (`WF03 Stages 2–4`) | `manuscript/manuscript.{md,docx,tex}`, `manuscript/figures/`, `manuscript/verified.bib`, `manuscript/cite-report.json`, `manuscript/unverified-wanted.md` | `manuscript/_runs/` |
 | `lj-journal` / `lj-review` (`WF04`) | `submission/venue-fit.md`, `submission/review-audit.md`, `submission/referee-response.md`, `submission/_freeze/`, optional `slides/` | `submission/_runs/` |

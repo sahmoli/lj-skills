@@ -1,17 +1,17 @@
 # Multi-Source Synthesis Protocol (`dossier` · `matrix` · `waterline`)
 
 ## 1. Map-Reduce Batching, Model Routing & Plain-Clarity Discipline (`dossier`)
-- **Automated Carbon Map-Reduce ([batch_deep_read.py](../scripts/batch_deep_read.py)):** Measure actual character counts of target `.md` files, split oversized books cleanly along `<!-- pdf-pNNNN -->` / `<!-- audio-tHH:MM:SS -->` boundaries into **`≤120,000`-char batches**, and run parallel headless `agy` (`--mode plan --sandbox`, staging large prompts via `--add-dir`) so every source gets full-attention reading without flooding the main chat context:
+- **Automated Carbon Map-Reduce ([batch_deep_read.py](../scripts/batch_deep_read.py)):** Measure actual character counts of target `.md` files, split oversized books cleanly along `<!-- pdf-pNNNN -->` / `<!-- audio-tHH:MM:SS -->` boundaries into **`≤120,000`-char batches**, and run parallel headless agent CLI (`--mode plan --sandbox`, staging large prompts via `--add-dir`) so every source gets full-attention reading without flooding the main chat context:
   ```bash
   python lj-synthesis/scripts/batch_deep_read.py \
     --dir 10_raw/papers --question "<core question>" \
     --out-dir 30_work/<topic>/batches \
     --reduce-out 30_work/<topic>/dossier.md \
-    --map-model gemini-4-carbon-medium \
-    --reduce-model gemini-4-carbon-high
+    --map-model $LJ_MODEL_FAST \
+    --reduce-model $LJ_MODEL_REASONING
   ```
-  Incremental SHA-256 caching (`batch-index.json`) is enabled by default so adding late downloads re-reads only new/modified batches. Fallback when `agy` CLI is unavailable or quota-limited: chunk manually into `≤120,000`-char batches and switch the main Antigravity chat to pure `Gemini 4 Carbon (High)`.
-- **Gate 2 Interactive Model Rule:** Keep `Orchestrator (Neon)` for Stages 1–3 (`lj-search`, `lj-fetch`, `lj-transcribe`, HTML/scripts). If drafting or revising interactive dossier prose manually in chat instead of via `batch_deep_read.py`, **never leave `Orchestrator` active**, because Orchestrator delegates `write_file` / `edit_file` turns to `Hydrogen`; switch to pure `Gemini 4 Carbon (High)`.
+  Incremental SHA-256 caching (`batch-index.json`) is enabled by default so adding late downloads re-reads only new/modified batches. Fallback when agent CLI CLI is unavailable or quota-limited: chunk manually into `≤120,000`-char batches and switch the main Antigravity chat to pure `Gemini 4 Carbon (High)`.
+- **Gate 2 Interactive Model Rule:** Keep `the host orchestrator` for Stages 1–3 (`lj-search`, `lj-fetch`, `lj-fetch (Track B)`, HTML/scripts). If drafting or revising interactive dossier prose manually in chat instead of via `batch_deep_read.py`, **never leave `Orchestrator` active**, because Orchestrator delegates `write_file` / `edit_file` turns to `fast executor`; switch to pure `Gemini 4 Carbon (High)`.
 - **Two-Tier Anti-Trivia Law (`主干讲透底层第一性原理 × 底账沉降法医细目`) & Plain Clarity (`浅白明晰`):**
   - **Upstream Main Spine (`§一 全景坐标与底层第一性原理`):** A dossier must first expose the *deepest generative mechanism* (`World → Trace → Warrant → Next Move`—why distinct underlying worlds generate identical traces, what hidden premises collide, where master practices or AI shortcuts fail, and what action actually changes our warrant). Ban coined metaphors and buzzword compounds; write clear, penetrating prose (*who measured what, what surprised them, and why it changes decisions*).
   - **Downstairs Forensic Ledger (`coverage-table.md` / `### 待补与范围审计底账`):** Never dump bibliographic accounting (`29/41 readable`, un-OCRed page counts, `27 vs 28` archival box discrepancies, online-first vs print-issue years) into the opening thesis or core synthesis bullets. Route completeness/version ceilings strictly downstairs so the main spine stays razor-sharp while remaining 100% auditable.
@@ -38,7 +38,7 @@ updated: YYYY-MM-DD
 
 # <Topic Title> · Cross-Source Synthesis Dossier
 
-## 我的直觉、困惑与主线草稿 (Juan Lock)
+## 我的直觉、困惑与主线草稿 (Author Lock)
 <!-- Human authorship lock: AI and scripts must preserve byte-for-byte -->
 - 初始问题与直觉：
 - 翻阅材料撞出的新主线：

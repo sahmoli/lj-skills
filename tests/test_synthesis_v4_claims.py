@@ -271,7 +271,7 @@ updated: 2026-12-01
 
 # Demo Dossier
 
-## 我的直觉、困惑与主线草稿 (Juan Lock)
+## 我的直觉、困惑与主线草稿 (Author Lock)
 - Keep verbatim.
 
 See [[10_raw/papers/2026-demo.pdf#page=5|P5]].
