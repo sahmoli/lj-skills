@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Figure"
+  short_description: "Journal static and multi-panel scientific publication figures with print & VLM preflight"
+  default_prompt: "Use $lj-figure to design, build, and preflight-audit a publication-grade journal figure at print dimensions with full visual and caption-triad verification."

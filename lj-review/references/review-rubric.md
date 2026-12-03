@@ -44,7 +44,7 @@ results, and disclose the checked scope:
 2. **Target-journal saturation.** Check the target venue only when publication positioning matters.
 3. **Verifiable method references.** Each method claim the review invokes ("the standard way to
    do X is …") must point to a REAL, resolvable paper. If you can't resolve it, it's a **lead (⚠待核)**,
-   not a citation. For a manuscript with many citations, hand them to **lj-evidence** (存在性 / 元数据 /
+   not a citation. For a manuscript with many citations, hand them to **lj-cite** (存在性 / 元数据 /
    支撑性 — 存在 ≠ 支撑) and fold its verdicts in here; the dangerous case it catches is "exists but
    doesn't support the claim".
 
@@ -176,7 +176,7 @@ Run these four against the manuscript's core reasoning. Each maps to an audited 
    a mechanism (Gould & Lewontin 1979). Ask: what would this story predict that the alternative doesn't?
    (Platt 1964: the discriminating observation.)
 3. **Debunked default asserted as fact?** balance-of-nature, diversity→stability as a law, carrying
-   capacity K as a measured truth, climax community — see `lj-concept/references/exclusions.md`.
+   capacity K as a measured truth, climax community — see `../../_shared/exclusions.md` and `../../_shared/domain-ecology.md`.
    Flag any that appear unqualified.
 4. **Proxy mistaken for the construct?** Has a measurement/index quietly become the concept it was meant
    to estimate (construct validity)? e.g. species richness standing in for "biodiversity value", a single

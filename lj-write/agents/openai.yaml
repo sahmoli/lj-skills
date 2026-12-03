@@ -1,4 +1,4 @@
 interface:
   display_name: "LJ Write"
-  short_description: "在不改变科学含义下写作或编辑生态保护论文"
-  default_prompt: "Use $lj-write to draft or revise this ecology manuscript or response-letter prose while preserving its scientific meaning."
+  short_description: "撰写或修订抓人且严密的立项提案、学术论文与审稿回复"
+  default_prompt: "Use $lj-write to draft or revise this research proposal, manuscript section, or reviewer response with a sharp narrative spine, attested domain terminology, and strict scientific fidelity."

@@ -1,0 +1,152 @@
+<!doctype html>
+<!-- BEAT CONTRACT: Step 0 Origin | Step 1 Tally | Step 2 Role 1 (Green) | Step 3 Predict | Step 4 Role 2 (Rust) | Step 5 Stakes & Unscaffolded Transfer -->
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scaffolded Explainer</title>
+<style>
+:root{
+  --paper:#FBF7F0;--paper-2:#F2EADD;--border:#CFC2AE;--ink:#3A2E27;--ink-2:#55473C;--ink-3:#6B5B4F;--keystone:#EAE1D0;
+  --green:#2F6A3D;--green-bg:#EDF3E8;--green-pill:#DCEAD4;--rust:#94501F;--rust-bg:#F3E2D3;
+  --cobalt:#1D5A88;--cobalt-bg:#E3EDF5;--coral:#A8241A;--coral-bg:#F7E6E3;
+  --serif:Georgia,"Noto Serif SC","Times New Roman",serif;--sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --ease-ui:cubic-bezier(0.23,1,0.32,1);--ease-stage:cubic-bezier(0.22,0.7,0.2,1);
+}
+*{box-sizing:border-box;font-synthesis:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font:400 20px/1.4 var(--sans);font-variant-numeric:lining-nums tabular-nums;-webkit-font-smoothing:antialiased}
+#stage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;overflow:hidden;background:var(--paper);user-select:none}
+.kick{position:absolute;left:64px;top:32px;margin:0;font:600 17.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.kick b{color:var(--rust)}
+h1.h{position:absolute;left:64px;right:64px;top:58px;margin:0;font:500 36px/1.15 var(--serif);color:var(--ink)}
+h1.h em{font-style:italic;color:var(--rust)}
+.sub{position:absolute;left:64px;right:64px;top:108px;margin:0;font:400 18.5px/1.35 var(--sans);color:var(--ink-2)}
+@keyframes stepIn{from{opacity:0;transform:translateY(6px) scale(0.98)}to{opacity:1;transform:none}}
+.step-layer:not(.on),[data-step-vis="0"]{display:none!important;opacity:0;visibility:hidden;pointer-events:none}
+.step-layer.on,[data-step-vis="1"]{opacity:1;visibility:visible;pointer-events:auto;animation:stepIn 480ms var(--ease-stage) both}
+#leftCol{position:absolute;left:64px;top:164px;width:516px;max-height:424px;display:flex;flex-direction:column;gap:14px;pointer-events:auto}
+#rightCol{position:absolute;left:636px;top:164px;width:580px;height:424px;pointer-events:auto}
+.draw-path{stroke-dasharray:1;stroke-dashoffset:1;opacity:0;transition:stroke-dashoffset 680ms var(--ease-stage),opacity 240ms var(--ease-stage)}
+.draw-path.on{stroke-dashoffset:0;opacity:1}
+.pill-row{display:flex;gap:12px;flex-wrap:wrap;pointer-events:auto}
+.pill{appearance:none;border:1.5px solid var(--border);background:var(--paper-2);border-radius:999px;padding:8px 20px 9px;font:500 18px/1.15 var(--sans);color:var(--ink);cursor:pointer;transition:transform 140ms var(--ease-ui),background-color 150ms var(--ease-ui),border-color 150ms var(--ease-ui),color 150ms var(--ease-ui)}
+.pill:active{transform:scale(0.97)} .pill.on{background:var(--rust-bg);border-color:var(--rust);color:var(--rust);font-weight:600}
+@media (hover:hover) and (pointer:fine){.pill:hover{border-color:var(--rust);background:#EFE4D4}}
+.term-badge{display:inline-flex;flex-direction:column;gap:2px;padding:8px 16px 9px;border-radius:8px;border:2px solid}
+.term-badge b{font:600 24px/1.12 var(--serif)} .term-badge span{font:500 17.5px/1.2 var(--mono);color:var(--ink-2)}
+.take{position:absolute;left:64px;right:64px;top:604px;display:flex;align-items:baseline;gap:14px;padding:10px 18px;border-radius:8px;background:var(--paper-2);border-left:4px solid var(--rust);font:400 18.5px/1.35 var(--sans);color:var(--ink)}
+.take b{font:700 17.5px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--rust);white-space:nowrap}
+#hud{position:absolute;left:64px;right:64px;bottom:14px;display:flex;align-items:center;justify-content:space-between;font:500 17.5px/1 var(--mono);color:var(--ink-3);pointer-events:auto}
+.nav-btn{appearance:none;border:1px solid var(--border);background:var(--paper-2);border-radius:6px;padding:3px 10px;font:600 17.5px/1 var(--mono);color:var(--ink);cursor:pointer}
+#notes{position:fixed;left:24px;right:24px;bottom:48px;background:#251F1A;color:#F7F1E8;padding:16px 22px;border-radius:10px;border-left:4px solid #E08B55;font:400 18px/1.55 var(--sans);display:none;z-index:30}
+#notes.open{display:block} #notes p{margin:4px 0} #notes .zh{color:#D8CBB8}
+@media (prefers-reduced-motion:reduce){.step-layer,.draw-path,.pill{transition:none!important;animation:none!important;transform:none!important}}
+html.qa .step-layer,html.qa .draw-path,html.qa .pill{transition:none!important;animation:none!important}
+</style></head><body>
+<div id="stage">
+  <p class="kick" id="kick"></p><h1 class="h" id="title"></h1><p class="sub" id="sub"></p>
+  <svg id="sceneSvg" viewBox="0 0 1280 720" width="1280" height="720" overflow="visible" style="position:absolute;inset:0;pointer-events:none"></svg>
+  <div id="sceneUi" style="position:absolute;inset:0;pointer-events:none"><div id="leftCol"></div><div id="rightCol"></div></div>
+  <div class="take step-layer" id="take"><b>Take-home</b><span id="takeTxt"></span></div>
+  <div id="hud" data-chrome>
+    <span><button class="nav-btn" id="btnPrev" type="button" aria-label="Previous step">‹</button> <button class="nav-btn" id="btnNext" type="button" aria-label="Next step">›</button> &nbsp;<span id="prog"></span></span>
+    <span>← / → step · N script · R reset</span>
+  </div>
+</div>
+<aside id="notes" data-chrome aria-live="polite"><p id="noteEn"></p><p class="zh" id="noteZh"></p></aside>
+<script>
+(function(){
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  if (params.has('qa')) document.documentElement.classList.add('qa');
+
+  function hollowReticleSVG(x, y, color = '#1D5A88', r = 12) {
+    const a = r + 1, b = r + 7;
+    return `<g transform="translate(${x},${y})"><circle r="${r}" fill="none" stroke="#FBF7F0" stroke-width="3.4"/><circle r="${r}" fill="none" stroke="${color}" stroke-width="1.9"/><path d="M-${b},0H-${a} M${a},0H${b} M0,-${b}V-${a} M0,${a}V${b}" stroke="#FBF7F0" stroke-width="3" stroke-linecap="round"/><path d="M-${b},0H-${a} M${a},0H${b} M0,-${b}V-${a} M0,${a}V${b}" stroke="${color}" stroke-width="1.6" stroke-linecap="round"/></g>`;
+  }
+
+  /* Toggle .step-layer or .draw-path deterministically & set inert so hidden elements cannot be focused */
+  function setStepVis(elOrSel, show) {
+    const el = typeof elOrSel === 'string' ? document.querySelector(elOrSel) : elOrSel;
+    if (!el) return;
+    el.classList.toggle('on', Boolean(show));
+    el.dataset.stepVis = show ? '1' : '0';
+    if ('inert' in el) el.inert = !show;
+    el.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+
+  const BEATS = [
+    {
+      kick: 'Step 1 · <b>Concrete Origin</b>',
+      title: 'Start from a concrete place or sample — <em>before any symbol</em>',
+      sub: 'Replace BEATS[] and renderScene() with your real course data.',
+      take: '',
+      en: 'Plain spoken English line for Step 0 (shown when pressing N).',
+      zh: '按 N 键显示的当前步浅白中文讲稿（不显示 Next 干扰）。'
+    }
+  ];
+  const state = { step: 0, prediction: null };
+
+  function renderScene(step, state) {
+    /* Pure idempotent function of (step, state) — ALWAYS set every layer explicitly so Back (←) is 100% exact! */
+  }
+
+  function fitStage() {
+    const s = document.getElementById('stage'), k = Math.min(innerWidth / 1280, innerHeight / 720);
+    s.style.transform = `translate(${((innerWidth - 1280 * k) / 2).toFixed(1)}px,${((innerHeight - 720 * k) / 2).toFixed(1)}px) scale(${k.toFixed(4)})`;
+  }
+  function render() {
+    const b = BEATS[state.step] || {};
+    document.getElementById('kick').innerHTML = b.kick || '';
+    document.getElementById('title').innerHTML = b.title || '';
+    document.getElementById('sub').innerHTML = b.sub || '';
+    document.getElementById('prog').textContent = `Step ${state.step + 1} / ${BEATS.length}`;
+    document.getElementById('noteEn').textContent = b.en || '';
+    document.getElementById('noteZh').textContent = b.zh || '';
+    document.getElementById('takeTxt').innerHTML = b.take || '';
+    setStepVis('#take', Boolean(b.take));
+    document.querySelectorAll('[data-steps]').forEach((el) => {
+      const match = el.dataset.steps.split(',').some((r) =>
+        r.includes('-') ? state.step >= +r.split('-')[0] && state.step <= +r.split('-')[1] : +r === state.step
+      );
+      setStepVis(el, match);
+    });
+    renderScene(state.step, state);
+  }
+  function go(n) { state.step = Math.max(0, Math.min(BEATS.length - 1, Math.trunc(n))); render(); }
+
+  addEventListener('resize', fitStage); fitStage();
+  if (params.has('step')) { const q = Math.trunc(+params.get('step')); if (Number.isFinite(q)) state.step = Math.max(0, Math.min(BEATS.length - 1, q)); }
+
+  document.getElementById('btnPrev').addEventListener('click', (e) => { e.stopPropagation(); go(state.step - 1); });
+  document.getElementById('btnNext').addEventListener('click', (e) => { e.stopPropagation(); go(state.step + 1); });
+  document.addEventListener('click', (e) => {
+    const p = e.target.closest('[data-pred]');
+    if (p) { e.stopPropagation(); state.prediction = p.dataset.pred; render(); return; }
+    if (e.target.closest('button,input,a,[data-interactive],#notes')) return;
+    go(state.step + 1);
+  });
+  addEventListener('keydown', (e) => {
+    if (e.key === ' ' && e.target && e.target.closest('button,input,a')) return;
+    if (['ArrowRight', ' ', 'PageDown'].includes(e.key)) { e.preventDefault(); go(state.step + 1); }
+    else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); go(state.step - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0); }
+    else if (e.key === 'End') { e.preventDefault(); go(BEATS.length - 1); }
+    else if (e.key === 'r' || e.key === 'R') { state.prediction = null; go(0); }
+    else if (e.key === 'n' || e.key === 'N') document.getElementById('notes').classList.toggle('open');
+  });
+
+  function selfAudit() {
+    document.documentElement.classList.add('qa');
+    const saved = state.step, issues = [];
+    const sigAt = () => Array.from(document.querySelectorAll('#stage *')).filter(el => getComputedStyle(el).visibility !== 'hidden' && parseFloat(getComputedStyle(el).opacity) > 0.05).length + ':' + document.getElementById('title').textContent;
+    go(0); const sig0 = sigAt();
+    for (let s = 0; s < BEATS.length; s++) { go(s); if (!BEATS[s].en) issues.push(`empty note at step ${s}`); }
+    go(0); if (sigAt() !== sig0) issues.push('back-to-0 parity mismatch');
+    go(saved);
+    return { ok: issues.length === 0, steps: BEATS.length, issues };
+  }
+  window.SCENE = { get step(){ return state.step; }, get count(){ return BEATS.length; }, state, go, hollowReticleSVG, setStepVis, selfAudit, currentNote: () => BEATS[state.step]?.en || '' };
+  render();
+})();
+</script></body></html>

@@ -1,146 +1,68 @@
-# LJ Write Prose Engine
+# LJ Write Prose Engine (`v4.0` · Light-Touch Architecture for Frontier Models)
 
-Load this reference for a substantial manuscript section, style calibration, or a difficult de-AI edit.
-For a small local edit, the core `SKILL.md` is enough.
+Load this reference for research proposals, substantial manuscript drafting, or genre calibration. Keep linguistic synthesis fluid: enforce **architecture, layer separation, attested terminology, and claim bounds**, never mechanical sentence-length quotas or template boilerplate.
 
-## Contents
+---
 
-1. Positive target
-2. From scientific content to prose
-3. Section-specific decisions
-4. Exemplar calibration
-5. Structural AI smells
-6. Semantic-drift audit
+## 1. Genre Architecture
 
-## 1. Positive target
+### A. Research Proposals & Pre-Analysis Protocols (Single-File Two-Layer Default)
+A top-journal or grant proposal must convince a busy Senior Editor in five minutes upstairs while satisfying a skeptical quantitative referee downstairs:
 
-Aim for prose that feels written by a scientist who knows exactly what the evidence does and does not
-show. The target is not "human-like" in the abstract. It is field-natural, reader-centered, and
-proportionate to the scientific move.
+- **Layer 1 — Main Proposal (`~1,200–1,600` words, Story & Core Design ONLY):**
+  - **Title (`<=15` words, aim `8–12`):** One clean question or active verb phrase capturing the ecological/scientific tension. Zero colon-plus-three-noun-list subtitles.
+  - **Abstract (`<=250` words, citation-free unless venue-required):** `Context` (what appears true at coarse scale) → `But / Paradox` (concrete empirical anomaly or scale mismatch that breaks that view) → `Therefore / Design` (the discriminating test across named scales/domains) → `Payoff` (what changes for theory or conservation monitoring regardless of which hypothesis wins).
+  - **1. The Scientific Puzzle & Competing Hypotheses (`3–4` focused paragraphs + clean `Table 1`):** Build tension from primary numbers, not generic literature inventories. `Table 1` states competing mechanisms, clear directional predictions, and clean falsifiers in plain scientific English (keep raw Bonferroni tail fractions and unresolved-point hull notation downstairs in Layer 2; never put unescaped `|` bars inside Markdown table cells).
+  - **2. Study System & Discriminating Design (`3–4` concise subsections):** Explain *why* the spatial domains, temporal window, bias-adjusted sampling, and multi-dimensional metrics separate the competing hypotheses, using attested field vocabulary.
+  - **3. Planned Figures & Execution Sequence:** Crisp 1–2 sentence figure concepts and ordered milestones.
+- **Layer 2 — `## Statistical & Technical Protocol` (Compact Specification Appendix):**
+  - Houses **all** operational and edge-case specifications: exact CRS/pixel counts (`834 × 834`), DEM-void and `50%` tie-breaking rules, exhaustive `1..K` sampling-stratum definitions, ratio-estimator and unresolved-label outer-hull equations, `QA` bitmasks, permutation-null mechanics, multiplicity family sizes, and repository/licensing compliance.
+  - **Anti-Ratchet Rule:** When `lj-review` or `lj-panel` identifies an analytical edge case, fix the design and record the rule in Layer 2—never clutter Layer 1 with defensive caveats (`"making no claim to..."`, `"strictly bounded to..."`).
 
-A useful sentence does at least one job: state a question, report evidence, explain a necessary relation,
-bound an inference, or move the argument. Delete sentences that only announce importance, completeness,
-rigor, or transition.
+### B. Empirical IMRaD Manuscripts
+- **Introduction:** Move from an empirical tension or conceptual blind spot directly to the decisive question (`Opening → Challenge → Action`). Cite prior studies as evidence for premises in the tension, not as a chronological catalog.
+- **Methods:** Write clear, reproducible narrative paragraphs ordered by scientific logic; move exhaustive parameter tables, bitmasks, and sensitivity permutations to SI Methods when they interrupt comprehension.
+- **Results:** Lead every paragraph with the substantive pattern, contrast, and magnitude (`estimate + uncertainty + unit + n`), never with the statistical test mechanics (`"We ran a GLMM and found..."`).
+- **Discussion:** Open with the study's concrete delta relative to the opening tension (`Resolution`). Separate what was directly measured from plausible mechanisms and bounded implications; include only limitations that alter what a reader should infer.
 
-Use the reader-expectation test:
+### C. Captions & Point-by-Point Reviewer Responses
+- **Captions:** State the phenomenon/comparison shown, domain and sample denominator, uncertainty definition, and visual encoding concisely without repeating Results commentary.
+- **Reviewer Responses:** Answer directly (`Decision / Change / Exact manuscript location`), quote or summarize revised text cleanly, and skip performative flattery or defensive sparring.
 
-- Is the grammatical subject the entity the sentence is really about?
-- Is the important action carried by a verb rather than hidden in a noun stack?
-- Does familiar information connect to the previous sentence before new information arrives?
-- Does the sentence place its real emphasis near the end when that helps comprehension?
+---
 
-These are diagnostics, not a mandatory syntax. A short direct sentence can already be right.
+## 2. Domain-Lexicon Inheritance (Zero Invented Pipeline Jargon)
 
-## 2. From scientific content to prose
+Before naming classes, metrics, or conservation actions, anchor terminology in the project's primary literature (`dossier.md`, `rcs.jsonl`, or 2–3 target-journal papers):
+- Use the discipline's ordinary nouns and verbs (`greenness-based monitoring` / `habitat monitoring`, `woody encroachment`, `lake inundation`, `open alpine meadow/steppe`, `bias-adjusted area`), not cross-domain engineering or epidemiological imports (`surveillance` outside disease ecology, `pipeline`, `Tier-2 fallback`, `ground-truth` for photo-interpretation).
+- Keep one consistent term per concept across Title, Abstract, Tables, and Figures (zero synonym cycling).
 
-Before writing a paragraph, identify four things internally: reader job, claim, authorized evidence, and
-inference boundary. Use only the fields the paragraph needs. Do not display or mechanically repeat them.
+---
 
-Draft in this order:
+## 3. Contrastive Micro-Exemplars (Show, Don't Lecture)
 
-1. Put the paragraph's scientific move early enough that the reader knows why the details matter.
-2. Add only the evidence needed to make that move credible.
-3. Interpret at the level authorized by the design and analysis.
-4. End when the move is complete. Add a bridge only if it names a real relation to what follows.
+### Exemplar 1 — Title & Opening Hook
+- **Bloated & Defensive ❌:**
+  > *Title (21 words):* `Does Tibetan Plateau greening retain or replace baseline open alpine vegetation? Asymmetric land-cover turnover, greenness–structure decoupling, and conservation exposure`
+  > *Prose:* `Making no claim to isolate independent causal effects of VPD from temperature, our parsimonious specifications are strictly bounded to out-of-sample predictive association across 834 × 834 pixel landscapes.`
+- **Field-Natural *GCB* Upstairs + Protocol Downstairs ✓:**
+  > *Title (10 words):* `Does Tibetan Plateau greening retain or replace open alpine habitats?`
+  > *Layer 1 Prose:* `Because vapor-pressure deficit covaries tightly with summer warming, we compare competing temperature–moisture and VPD models by their ability to predict turnover across held-out mountain ranges rather than treating VPD coefficients as isolated causal effects.`
+  > *Layer 2 Protocol:* `Grid & CV spec: 834 × 834 whole 30 m pixels (25.02 km, EPSG:6933); quasi-binomial logit (Papke & Wooldridge, 1996) evaluated via 100 km-buffered leave-one-range-out CV.`
 
-Use subtraction as the default revision move. When a paragraph feels thin, first ask whether it lacks
-evidence or thought. More prose cannot repair either absence.
+### Exemplar 2 — Removing AI Structural Crutches
+- **AI Crutch (`not X, but Y` + noun stack + slop) ❌:**
+  > `It is worth noting that regional greening is not merely a uniform recovery process, but rather a multifaceted landscape reorganization that underscores the pivotal role of topographic ruggedness.`
+- **Direct Scientific Prose ✓:**
+  > `Regional greening averages across two opposing trajectories: bare-soil colonization on gentle semi-arid piedmonts and shrub or lake encroachment into rugged alpine meadows.`
 
-## 3. Section-specific decisions
+---
 
-### Abstract
+## 4. Five Non-Negotiable Semantic Invariants
 
-Compress the actual story: problem, unresolved gap, minimal design, distinguishable findings, and bounded
-contribution. Do not add field history, generic significance, citations unless the venue expects them, or
-future work. Each result must be specific enough to remain meaningful without a figure.
-
-### Introduction
-
-Move from a real scientific tension to the study's question. Use prior work to create the problem, not to
-inventory a field. State the contribution at its true level. Avoid cinematic openings, universal claims,
-and inflated "for the first time" language.
-
-### Methods
-
-Prioritize reproducibility and order of operations. Repetition is often necessary here. Do not force
-sentence-rhythm variation, narrative hooks, or interpretive transitions into procedural text.
-
-### Results
-
-Lead with the finding and comparison, then give the evidence needed to evaluate it. Keep explanation of
-why it happened for the Discussion unless the genre integrates interpretation. Do not narrate every test
-that was run.
-
-### Discussion
-
-Begin from the result's actual delta, not a generic restatement of the topic. Distinguish finding,
-interpretation, plausible mechanism, alternative explanation, implication, and speculation. Include a
-limitation only when it changes what the reader should believe or where the result applies.
-
-### Titles, captions, and responses
-
-Make titles informative rather than grandiose. Make captions sufficient to interpret the display without
-repeating the Results. In reviewer responses, answer the concern directly, state the change, and avoid
-performing gratitude or defensiveness at length.
-
-## 4. Exemplar calibration
-
-Use sufficiently varied, verified samples in proportion to what is available and to the requested genre:
-
-- Juan-authored passages only when their authorship is known and voice matching is requested;
-- comparable passages from the target journal and article type when that calibration helps.
-
-Do not claim a voice match without reliable author samples. If samples are sparse, say that the profile is
-limited and calibrate to genre rather than inventing an author voice.
-
-Sample comparable sections. Do not infer Discussion style from Methods or a review article from a research
-article. When papers are co-authored, use only passages Juan identifies as his own if claiming voice match.
-
-Extract qualitative tendencies, not fake biometric precision:
-
-- information density and typical sentence movement;
-- paragraph progression and where claims appear;
-- narrative versus parenthetical citation integration;
-- hedge vocabulary and causal restraint;
-- active/passive choices and the entities used as subjects;
-- transition density, modifier density, and closing style.
-
-Use the profile as a soft prior. Preserve a deliberate sentence that works even when it is statistically
-unusual for the sample. Never borrow a distinctive phrase or reproduce another author's rhetorical sequence.
-
-## 5. Structural AI smells
-
-Diagnose the action, then fix the scientific sentence underneath it.
-
-| Smell | What is really wrong | Better move |
-|---|---|---|
-| throat-clearing | the claim arrives late | start with the subject and claim |
-| false reversal | an imaginary naive view props up novelty | state the distinction and evidence directly |
-| rule of three | count replaces judgment | keep only independently useful points |
-| mirrored paragraphs | template outranks reader function | let each paragraph take the shape of its job |
-| preview plus recap | the same claim is paid for twice | keep the stronger occurrence |
-| synonym cycling | terminology becomes unstable | repeat the exact technical term |
-| hedge stacking | uncertainty is performed, not measured | choose one accurate qualifier |
-| defensive caveat | prose anticipates a reviewer but changes no claim | cut it or name the real boundary |
-| engineering diction | the manuscript becomes a pipeline specification | use the field's ordinary scientific verbs |
-| grand significance | importance is asserted rather than shown | name the concrete scientific consequence |
-
-Punctuation, individual words, paragraph length, and sentence length are contextual signals. Do not impose
-global quotas. Repeated tics matter; an isolated clear use does not.
-
-## 6. Semantic-drift audit
-
-For an edit, compare before and after sentence by sentence. For new prose, compare every sentence with the
-source brief, results, figure, or cited source.
-
-Check five invariants:
-
-1. **Quantity:** numbers, units, denominators, direction, and comparison are unchanged.
-2. **Inference:** descriptive, associational, predictive, causal, and mechanistic levels do not silently rise.
-3. **Uncertainty:** confidence intervals, variability, qualifications, and generalization boundaries survive.
-4. **Attribution:** citations remain attached to the claims they support; author interpretation is not made
-   to look source-extracted.
-5. **Scope:** population, place, time, taxon, scale, and stated nonclaims remain intact.
-
-If a style improvement conflicts with an invariant, keep the plainer faithful sentence. If the original is
-ambiguous, flag the ambiguity rather than choosing the scientifically stronger reading.
+Audit every draft or edit against five invariants (enforced deterministically via `scripts/check_drift.py`):
+1. **Quantity:** Numbers, signs (`−`), units, denominators (`n = ...`), and inequality operators (`p < 0.001`) remain exact.
+2. **Inference Ceiling:** Observational/predictive findings never silently escalate to causal verbs (`drives`, `governs`, `causes`, `proves`, `直接导致`, `确证`).
+3. **Uncertainty & Scope:** Confidence intervals, spatial/temporal support, and taxon/domain boundaries survive intact; unsupported gaps are marked `⚠待核`.
+4. **Attribution:** Every empirical statistic or precedent claim stays attached to its verified citation; Abstract stays citation-free unless venue rules require otherwise.
+5. **Layer Hygiene:** Zero broken Markdown table pipes (`|` escaped as `\lvert \rvert` inside formulas), zero AI clichés, and zero defensive legalese or bitmask clutter leaked into Layer 1 prose.

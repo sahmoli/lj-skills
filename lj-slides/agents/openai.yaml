@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Slides"
+  short_description: "Interactive 1280x720 HTML teaching scenes and scaffolded courseware decks"
+  default_prompt: "Use $lj-slides to build a step-by-step interactive 1280x720 single-file HTML teaching scene with bilingual speaker notes and browser QA."

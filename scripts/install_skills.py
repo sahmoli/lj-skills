@@ -131,19 +131,20 @@ def remove_managed(dest: Path, name: str, record: dict, dry_run: bool) -> None:
 
 
 def create_link(source: Path, target: Path) -> str:
-    try:
+    if os.name != "nt":
         os.symlink(source, target, target_is_directory=True)
         return "link"
-    except OSError:
-        if os.name != "nt":
-            raise
-        result = subprocess.run(
-            ["cmd.exe", "/d", "/c", "mklink", "/J", str(target), str(source)],
-            capture_output=True, text=True, check=False,
-        )
-        if result.returncode:
-            raise RuntimeError(result.stdout + result.stderr)
-        return "junction"
+    # Paths are data passed to PowerShell, never interpolated into CMD syntax.
+    env = dict(os.environ, LJ_JUNCTION_SOURCE=str(source), LJ_JUNCTION_TARGET=str(target))
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+         "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+         "-Path $env:LJ_JUNCTION_TARGET -Target $env:LJ_JUNCTION_SOURCE | Out-Null"],
+        env=env, capture_output=True, text=True, check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr or result.stdout)
+    return "junction"
 
 
 def install_one(source: Path, target: Path, mode: str, dry_run: bool) -> dict:
@@ -199,9 +200,7 @@ def selected_names(data: dict, profile: str, optional: list[str]) -> list[str]:
 
 
 def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_run: bool,
-                 data: dict, adopt_existing: bool = False) -> None:
-    if not dry_run:
-        dest.mkdir(parents=True, exist_ok=True)
+                 data: dict, adopt_existing: bool = False, only: list[str] | None = None) -> None:
     state = read_state(dest) if dest.exists() else {"schema_version": 1, "managed": {}}
     managed = state["managed"]
     shadows: dict[str, list[str]] = {}
@@ -218,6 +217,14 @@ def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_r
             if root_name not in names:
                 shadows.setdefault(root_name, []).append(relative)
     desired = [] if uninstall else names + data.get("shared", []) + sorted(shadows)
+    if only:
+        if uninstall or adopt_existing:
+            raise RuntimeError("--only cannot be combined with --uninstall or --adopt-existing")
+        unavailable = sorted(set(only) - (set(desired) & managed.keys()))
+        if unavailable:
+            raise RuntimeError("--only requires directories already managed in this profile: "
+                               + ", ".join(unavailable))
+        desired = [name for name in desired if name in only]
     known = set().union(
         *map(set, data["profiles"].values()),
         data.get("shared", []),
@@ -236,8 +243,9 @@ def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_r
         safe_target(dest, name)
         if name not in known:
             raise RuntimeError(f"state contains a name outside inventory: {name}")
+    obsolete = [] if only else sorted(set(managed) - set(desired))
     # Preflight the complete operation before mutating any target.
-    for name in sorted(set(managed) - set(desired)):
+    for name in obsolete:
         target = safe_target(dest, name)
         record = managed[name]
         if target.exists() or is_reparse(target):
@@ -270,7 +278,9 @@ def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_r
             raise RuntimeError(f"refusing to overwrite modified managed directory: {target}")
         elif record.get("mode") not in {"copy", "resource"}:
             raise RuntimeError(f"refusing to overwrite unrecognized target: {target}")
-    for name in sorted(set(managed) - set(desired)):
+    if not dry_run:
+        dest.mkdir(parents=True, exist_ok=True)
+    for name in obsolete:
         print(f"  remove  {name}")
         remove_managed(dest, name, managed[name], dry_run)
         managed.pop(name, None)
@@ -321,6 +331,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("mode", nargs="?", choices=("link", "copy"), default="link")
     parser.add_argument("--profile", choices=("core", "full"), default="core")
     parser.add_argument("--optional", action="append", default=[], metavar="SKILL")
+    parser.add_argument("--only", action="append", metavar="NAME",
+                        help="refresh only the named managed directories, without pruning the installation")
     parser.add_argument("--dest", action="append", default=[], type=Path)
     parser.add_argument("--with-agents", action="store_true")
     parser.add_argument("--uninstall", action="store_true")
@@ -334,6 +346,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.only and (args.uninstall or args.adopt_existing):
+        parser.error("--only cannot be combined with --uninstall or --adopt-existing")
     data = inventory()
     try:
         names = selected_names(data, args.profile, args.optional)
@@ -360,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     for dest in dict.fromkeys(path.resolve() for path in dests):
         print(f"==> {dest}")
         install_dest(dest, names, args.mode, args.uninstall, args.dry_run, data,
-                     args.adopt_existing)
+                     args.adopt_existing, args.only)
     return 0
 
 

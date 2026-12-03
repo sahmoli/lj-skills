@@ -190,15 +190,15 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_talk_outline(self):
         self.assert_validator_passes(
-            "lj-talk/scripts/validate_outline.py", "good_talk_outline.md")
+            "lj-pptx/scripts/validate_outline.py", "good_talk_outline.md")
         self.assert_validator_rejects(
-            "lj-talk/scripts/validate_outline.py", "bad_talk_outline.md")
+            "lj-pptx/scripts/validate_outline.py", "bad_talk_outline.md")
 
     def test_weave_report(self):
         self.assert_validator_passes(
-            "lj-concept/scripts/validate_weave.py", "good_weave_report.md")
+            "lj-synthesis/scripts/validate_weave.py", "good_weave_report.md")
         self.assert_validator_rejects(
-            "lj-concept/scripts/validate_weave.py", "bad_weave_report.md")
+            "lj-synthesis/scripts/validate_weave.py", "bad_weave_report.md")
 
     def test_dig_report_branches(self):
         self.assert_validator_passes(
@@ -216,9 +216,9 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_sourcework_dossier(self):
         self.assert_validator_passes(
-            "lj-evidence/scripts/validate_dossier.py", "good_sourcework_dossier.md", "--mode", "build")
+            "lj-search/scripts/validate_dossier.py", "good_sourcework_dossier.md", "--mode", "build")
         self.assert_validator_rejects(
-            "lj-evidence/scripts/validate_dossier.py", "bad_sourcework_dossier.md", "--mode", "build")
+            "lj-search/scripts/validate_dossier.py", "bad_sourcework_dossier.md", "--mode", "build")
 
     def test_roam_pool(self):
         self.assert_validator_passes(
@@ -246,21 +246,21 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_citecheck_reports(self):
         self.assert_validator_passes(
-            "lj-evidence/scripts/validate_report.py", "good_citecheck_report.md", "--mode", "citation")
+            "lj-cite/scripts/validate_report.py", "good_citecheck_report.md", "--mode", "citation")
         self.assert_validator_passes(
-            "lj-evidence/scripts/validate_report.py", "good_precedent_report.md", "--mode", "precedent")
+            "lj-cite/scripts/validate_report.py", "good_precedent_report.md", "--mode", "precedent")
         self.assert_validator_rejects(
-            "lj-evidence/scripts/validate_report.py", "bad_citecheck_report.md", "--mode", "citation")
+            "lj-cite/scripts/validate_report.py", "bad_citecheck_report.md", "--mode", "citation")
         self.assert_validator_passes(
-            "lj-evidence/scripts/validate_report.py", "good_fabricated_citecheck_report.md", "--mode", "citation")
+            "lj-cite/scripts/validate_report.py", "good_fabricated_citecheck_report.md", "--mode", "citation")
         self.assert_validator_rejects(
-            "lj-evidence/scripts/validate_report.py", "bad_fabricated_citecheck_report.md", "--mode", "citation")
+            "lj-cite/scripts/validate_report.py", "bad_fabricated_citecheck_report.md", "--mode", "citation")
 
     def test_resolve_citation_from_cache_only(self):
         import hashlib
         from pathlib import Path
 
-        script = os.path.join(SUITE, "lj-evidence/scripts/resolve_citation.py")
+        script = os.path.join(SUITE, "_shared/resolve_citation.py")
         help_result = subprocess.run(
             [sys.executable, script, "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(help_result.returncode, 0, help_result.stdout + help_result.stderr)
@@ -318,10 +318,10 @@ class OutputValidatorContracts(unittest.TestCase):
         import hashlib
         from pathlib import Path
 
-        resolve_script = os.path.join(SUITE, "lj-evidence/scripts/resolve_citation.py")
-        discover_script = os.path.join(SUITE, "lj-evidence/scripts/discover_sources.py")
-        local_script = os.path.join(SUITE, "lj-evidence/scripts/search_local_corpus.py")
-        pdf_script = os.path.join(SUITE, "lj-evidence/scripts/pdf_to_md.py")
+        resolve_script = os.path.join(SUITE, "_shared/resolve_citation.py")
+        discover_script = os.path.join(SUITE, "lj-search/scripts/discover_sources.py")
+        local_script = os.path.join(SUITE, "_shared/search_local_corpus.py")
+        pdf_script = os.path.join(SUITE, "lj-fetch/scripts/pdf_to_md.py")
 
         for sc in (discover_script, local_script, pdf_script):
             hr = subprocess.run([sys.executable, sc, "--help"], capture_output=True, text=True, check=False)
@@ -422,9 +422,9 @@ class OutputValidatorContracts(unittest.TestCase):
     def test_evidence_v21_verify_pdf_and_ingest_local(self):
         from pathlib import Path
 
-        verify_script = os.path.join(SUITE, "lj-evidence/scripts/verify_pdf.py")
-        fetch_script = os.path.join(SUITE, "lj-evidence/scripts/fetch_oa.py")
-        ingest_script = os.path.join(SUITE, "lj-evidence/scripts/ingest_local.py")
+        verify_script = os.path.join(SUITE, "lj-fetch/scripts/verify_pdf.py")
+        fetch_script = os.path.join(SUITE, "lj-fetch/scripts/fetch_oa.py")
+        ingest_script = os.path.join(SUITE, "lj-fetch/scripts/ingest_local.py")
 
         for sc in (verify_script, fetch_script, ingest_script):
             hr = subprocess.run([sys.executable, sc, "--help"], capture_output=True, text=True, check=False)
@@ -538,24 +538,264 @@ class OutputValidatorContracts(unittest.TestCase):
             )
             self.assertNotEqual(zres.returncode, 0)
 
-    def test_annotate_builder_contract(self):
-        result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-annotate/scripts/selftest.py")],
-            capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    def test_v3_dual_axis_pdf_and_fetch_state(self):
+        from pathlib import Path
+        verify_script = os.path.join(SUITE, "lj-fetch/scripts/verify_pdf.py")
+        spec = importlib.util.spec_from_file_location("verify_pdf_v3", verify_script)
+        vmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vmod)
+
+        cs_spec = importlib.util.spec_from_file_location("corpus_schema_v3", os.path.join(SUITE, "_shared/corpus_schema.py"))
+        cs = importlib.util.module_from_spec(cs_spec)
+        cs_spec.loader.exec_module(cs)
+
+        def make_pdf(path: Path, pages_text: list[str], pad_bytes: int = 22_000) -> None:
+            doc = fitz.open()
+            for t in pages_text:
+                page = doc.new_page()
+                if t:
+                    page.insert_text((50, 72), t, fontsize=11)
+            raw = doc.tobytes()
+            doc.close()
+            if len(raw) < pad_bytes:
+                idx = raw.rfind(b"%%EOF")
+                raw = raw[:idx] + (b"%" + b"A" * (pad_bytes - len(raw)) + b"\n") + raw[idx:]
+            path.write_bytes(raw)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # Standalone Supporting Information repeating parent DOI/title -> verified-si (supplement), NOT main!
+            si_pdf = td / "crawford-si.pdf"
+            make_pdf(si_pdf, [
+                "Supporting Information\nGlobal agricultural abandonment and biodiversity recovery\n"
+                "Crawford et al. 2024\nDOI: 10.1126/science.99999\nTable S1. Extended country regressions.\n" * 6
+            ])
+            v_si = vmod.validate(si_pdf, title="Global agricultural abandonment and biodiversity recovery", doi="10.1126/science.99999")
+            self.assertEqual(v_si["status"], "verified-si", v_si)
+            self.assertEqual(v_si["role"], "supplement")
+
+            # GDPR removal stub -> rejected
+            gdpr_pdf = td / "gdpr.pdf"
+            make_pdf(gdpr_pdf, [
+                "Notice: This file has been removed for data protection and GDPR compliance notice.\n" * 12
+            ])
+            v_gdpr = vmod.validate(gdpr_pdf, title="Global agricultural abandonment", doi="10.1126/science.99999")
+            self.assertEqual(v_gdpr["status"], "rejected", v_gdpr)
+
+            # 2-page short empirical paper -> verified (main)
+            short_pdf = td / "short-cb.pdf"
+            make_pdf(short_pdf, [
+                "Summary\nRapid acoustic adaptation in urban bats\nDOI: 10.1016/j.cub.2026.01\n" + ("Empirical results. " * 20),
+                "References\n1. Smith 2020. " * 15,
+            ])
+            v_sh = vmod.validate(short_pdf, title="Rapid acoustic adaptation in urban bats", doi="10.1016/j.cub.2026.01")
+            self.assertEqual(v_sh["status"], "verified", v_sh)
+            self.assertEqual(v_sh["role"], "main")
+
+            # FetchStateStore: timeout_retryable is NOT terminal
+            st = cs.FetchStateStore(td / "fetch-state.json")
+            rec = st.update("10.1126/science.99999", "timeout_retryable", slug="2024-crawford")
+            self.assertFalse(rec["is_terminal"])
+            self.assertEqual(rec["retry_count"], 1)
+            rec2 = st.update("10.1126/science.99999", "verified_main", slug="2024-crawford")
+            self.assertTrue(rec2["is_terminal"])
+
+    def test_v3_analyze_write_synthesis_foundations_and_sync_gates(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # 1) lj-design + lj-analyze: good frequentist & Bayesian pass; pseudoreplicated fails
+            dspec = td / "design-spec.json"
+            dspec.write_text(json.dumps({
+                "schema_version": "lj-design-spec/v3",
+                "stage": "confirmatory",
+                "estimand": "Effect of human footprint on nocturnal activity",
+                "cluster_unit": "camera_site",
+                "hypothesis_primary": "Nocturnality increases with human disturbance",
+                "hypothesis_rival": "Habitat cover confounds disturbance",
+                "decisive_contrast": "Matched canopy gradient across high vs low disturbance",
+                "forbidden_circular_covariates": ["composite_disturbance_from_activity"],
+            }), encoding="utf-8")
+            r_ds = subprocess.run([sys.executable, os.path.join(SUITE, "lj-design/scripts/validate_design_spec.py"), str(dspec)], capture_output=True, text=True)
+            self.assertEqual(r_ds.returncode, 0, r_ds.stdout + r_ds.stderr)
+
+            good_ledger = td / "results-ledger.json"
+            good_ledger.write_text(json.dumps({
+                "schema_version": "lj-results-ledger/v3",
+                "stage": "confirmatory",
+                "claim_ceiling": "observational_adjusted",
+                "data_sha256": "abc123",
+                "script_sha256": "def456",
+                "models": [
+                    {
+                        "model_id": "M1_freq",
+                        "paradigm": "frequentist",
+                        "cluster_unit": "camera_site",
+                        "n_raw": 500,
+                        "reshape_mode": "row_filter",
+                        "attrition_steps": [{"reason": "broken camera", "dropped": 20}],
+                        "n_analysis": 480,
+                        "n_clusters": 40,
+                        "random_effects_or_cluster_se": "(1 | camera_site)",
+                        "detection_or_effort_handling": "log(trap_nights) offset",
+                        "covariates": ["human_footprint", "canopy"],
+                        "sanity_probe": {"method": "permutation_null", "passed": True, "summary": "ok"},
+                        "estimates": [{"term": "human_footprint", "estimate": -0.42, "interval": [-0.65, -0.19], "p_value": 0.001}],
+                    },
+                    {
+                        "model_id": "M2_bayes",
+                        "paradigm": "bayesian",
+                        "cluster_unit": "camera_site",
+                        "n_raw": 500,
+                        "reshape_mode": "row_filter",
+                        "attrition_steps": [{"reason": "broken camera", "dropped": 20}],
+                        "n_analysis": 480,
+                        "n_clusters": 40,
+                        "random_effects_or_cluster_se": "(1 | camera_site)",
+                        "detection_or_effort_handling": "occupancy p submodel",
+                        "covariates": ["human_footprint"],
+                        "ppc_status": "passed",
+                        "sanity_probe": {"method": "prior_predictive", "passed": True, "summary": "ok"},
+                        "estimates": [{"term": "human_footprint", "estimate": -0.41, "interval": [-0.64, -0.18], "rhat": 1.002, "ess_bulk": 1400}],
+                    },
+                ],
+            }), encoding="utf-8")
+            r_an = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-analyze/scripts/validate_analysis.py"), str(good_ledger), "--design-spec", str(dspec), "--write-hash"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r_an.returncode, 0, r_an.stdout + r_an.stderr)
+            self.assertTrue(json.loads(good_ledger.read_text(encoding="utf-8")).get("ledger_sha256"))
+
+            bad_ledger = td / "bad-ledger.json"
+            bad_obj = json.loads(good_ledger.read_text(encoding="utf-8"))
+            bad_obj["models"][0]["random_effects_or_cluster_se"] = "none"
+            bad_obj["models"][0]["covariates"].append("composite_disturbance_from_activity")
+            bad_ledger.write_text(json.dumps(bad_obj), encoding="utf-8")
+            r_bad_an = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-analyze/scripts/validate_analysis.py"), str(bad_ledger), "--design-spec", str(dspec)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_bad_an.returncode, 0)
+
+            # 2) lj-write check_drift.py v3: catches Unicode minus sign flip & causal inflation under observational_adjusted
+            b_txt = td / "before.md"
+            a_txt = td / "after.md"
+            b_txt.write_text("Disturbance was associated with activity (beta = −0.42, n = 480, p = 0.001).", encoding="utf-8")
+            a_txt.write_text("Disturbance directly drives activity (beta = 0.42, n = 480, p = 0.001) in this multifaceted landscape.", encoding="utf-8")
+            r_dr = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-write/scripts/check_drift.py"), "--before", str(b_txt), "--after", str(a_txt), "--ledger", str(good_ledger), "--json"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_dr.returncode, 0)
+            dr_json = json.loads(r_dr.stdout)
+            self.assertIn("-0.42", dr_json["numbers"]["dropped"])
+            self.assertTrue(dr_json["causal_inflation"]["added"])
+            self.assertTrue(dr_json["ai_slop"]["added"])
+
+            # 2b) lj-write check_drift.py v4 --standalone: catches bloated colon-pile title, surveillance/legalese leak, & unescaped table pipes
+            bad_prop = td / "bad-proposal.md"
+            bad_prop.write_text(
+                "# Does Tibetan Plateau greening retain or replace baseline open alpine vegetation? Asymmetric land-cover turnover, greenness decoupling, and exposure\n\n"
+                "## Abstract\n\nLiu et al., 2026 showed slow shift. Surveillance is tested.\n\n"
+                "| H | Rule |\n| --- | --- |\n| H1 | `|P_O|/|O|` > 0.9 |\n\n"
+                "Making no claim to isolate causal effects, our surveillance tier-2 fallback uses bitmask flags.\n",
+                encoding="utf-8",
+            )
+            r_bad_st = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-write/scripts/check_drift.py"), "--standalone", str(bad_prop), "--json"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_bad_st.returncode, 0)
+            bad_st_json = json.loads(r_bad_st.stdout)
+            self.assertTrue(bad_st_json["issues"]["title_gate"])
+            self.assertTrue(bad_st_json["issues"]["abstract_gate"])
+            self.assertTrue(bad_st_json["issues"]["layer1_defensive_legalese"])
+            self.assertTrue(bad_st_json["issues"]["layer1_jargon_leak"])
+            self.assertTrue(bad_st_json["issues"]["markdown_table_pipes"])
+
+            good_prop = td / "good-proposal.md"
+            good_prop.write_text(
+                "# Does Tibetan Plateau greening retain or replace open alpine habitats?\n\n"
+                "## Abstract\n\nRegional greening can mask local replacement of open alpine meadows under satellite habitat monitoring.\n\n"
+                "| Hypothesis | Falsifier |\n| --- | --- |\n| H1 | Retention $\\lvert P_O \\rvert / \\lvert O_{t1} \\rvert < 90\\%$ |\n\n"
+                "We compare competing hydro-climatic models across held-out mountain ranges.\n\n"
+                "## Statistical & Technical Protocol\n\nMODLAND bitmask and outer-hulled CI bounds are specified here.\n",
+                encoding="utf-8",
+            )
+            r_good_st = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-write/scripts/check_drift.py"), "--standalone", str(good_prop)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r_good_st.returncode, 0, r_good_st.stdout + r_good_st.stderr)
+
+            # 3) lj-read extract_rcs.py + lj-synthesis build_matrix.py (deduplicates preprint + VoR) + verify_synthesis.py
+            md1 = td / "2025-preprint.md"
+            md2 = td / "2026-vor.md"
+            md1.write_text(
+                '---\nslug: 2025-smith-pre\ntitle: "Urban bats shift acoustic frequency"\nauthors_year: "Smith 2025"\ndoi: "10.48550/arXiv.2501.00001"\n---\n\n'
+                "<!-- pdf-p0002 -->\nUrban bats shifted peak kHz upward (n = 48, p < 0.01).\n",
+                encoding="utf-8",
+            )
+            md2.write_text(
+                '---\nslug: 2026-smith-vor\ntitle: "Urban bats shift acoustic frequency"\nauthors_year: "Smith 2026"\ndoi: "10.1038/s41559-026-0001-x"\n---\n\n'
+                "<!-- pdf-p0003 -->\nUrban bats shifted peak kHz upward across cities (n = 48, p < 0.01).\n",
+                encoding="utf-8",
+            )
+            rcs_out = td / "rcs.jsonl"
+            r_rcs = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-read/scripts/extract_rcs.py"), "--md", str(md1), "--md", str(md2), "--question", "urban bats acoustic kHz", "--out", str(rcs_out)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r_rcs.returncode, 0, r_rcs.stdout + r_rcs.stderr)
+            mat_json = td / "matrix.json"
+            r_mat = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-synthesis/scripts/build_matrix.py"), str(rcs_out), "--json-out", str(mat_json)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r_mat.returncode, 0, r_mat.stdout + r_mat.stderr)
+            self.assertEqual(json.loads(mat_json.read_text(encoding="utf-8"))["unique_work_clusters"], 1)
+
+            # 4) lj-foundations: acyclic passes, cycle fails
+            fg = td / "foundations.json"
+            fg.write_text(json.dumps({
+                "field": "Metapopulation Ecology",
+                "scope_note": "Patch-occupancy core",
+                "nodes": [
+                    {"id": "P1", "type": "principle", "label": "dp/dt = c p(1-p) - e p"},
+                    {"id": "R1", "type": "result", "label": "Persistence iff c > e"},
+                ],
+                "edges": [{"id": "E1", "relation": "deductive_entailment", "joint_premises": ["P1"], "to": "R1"}],
+                "open_controversies": ["Continuous habitat vs discrete patches"],
+            }), encoding="utf-8")
+            r_fg = subprocess.run([sys.executable, os.path.join(SUITE, "lj-foundations/scripts/validate_foundations.py"), str(fg)], capture_output=True, text=True)
+            self.assertEqual(r_fg.returncode, 0, r_fg.stdout + r_fg.stderr)
+
+            # 5) lj-sync CAS conflict check
+            wb = td / "wb"
+            wb.mkdir()
+            r_sy = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-sync/scripts/sync_workbench.py"), "--workbench", str(wb), "--project", "demo-proj", "--changelog", "Locked v3 schema", "--task", "Run smoke check"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r_sy.returncode, 0, r_sy.stdout + r_sy.stderr)
+            r_conflict = subprocess.run(
+                [sys.executable, os.path.join(SUITE, "lj-sync/scripts/sync_workbench.py"), "--workbench", str(wb), "--project", "demo-proj", "--changelog", "Stale write", "--expected-status-sha256", "0000bad"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r_conflict.returncode, 49)
 
     def test_viz_good_manifest(self):
         self.assert_validator_passes(
-            "lj-viz/scripts/validate_manifest.py", "good_figure_manifest.yaml")
+            "lj-figure/scripts/validate_manifest.py", "good_figure_manifest.yaml")
 
     def test_viz_curated_silhouette_registry(self):
         registry = os.path.join(
-            SUITE, "lj-viz/assets/silhouettes/registry.yaml",
+            SUITE, "lj-figure/assets/silhouettes/registry.yaml",
         )
         result = subprocess.run(
             [sys.executable, os.path.join(
-                SUITE, "lj-viz/scripts/validate_silhouette_registry.py"), registry],
+                SUITE, "lj-figure/scripts/validate_silhouette_registry.py"), registry],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -563,12 +803,12 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_renders_silhouette_at_declared_size(self):
         source = os.path.join(
-            SUITE, "lj-viz/assets/silhouettes/panthera-uncia__phylopic-cb44ff49.svg",
+            SUITE, "lj-figure/assets/silhouettes/panthera-uncia__phylopic-cb44ff49.svg",
         )
         with tempfile.TemporaryDirectory() as temp_dir:
             output = os.path.join(temp_dir, "snow-leopard.png")
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/render_silhouette.py"),
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/render_silhouette.py"),
                  source, output, "--width-mm", "18", "--dpi", "600"],
                 capture_output=True, text=True, check=False,
             )
@@ -598,7 +838,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -614,7 +854,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -629,7 +869,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -645,7 +885,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -654,7 +894,7 @@ class OutputValidatorContracts(unittest.TestCase):
                 with open(manifest, "w", encoding="utf-8") as handle:
                     yaml.safe_dump(contract, handle, sort_keys=False)
                 result = subprocess.run(
-                    [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                    [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertNotEqual(result.returncode, 0)
@@ -664,7 +904,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
             self.assertNotEqual(result.returncode, 0)
@@ -679,7 +919,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -694,7 +934,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -709,7 +949,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -726,7 +966,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -737,7 +977,7 @@ class OutputValidatorContracts(unittest.TestCase):
     def test_viz_style_preview_renders_before_and_after(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/render_style_preview.py"), temp_dir],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/render_style_preview.py"), temp_dir],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -749,14 +989,14 @@ class OutputValidatorContracts(unittest.TestCase):
     def test_viz_visual_regression_and_cvd_review(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             render = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/render_style_preview.py"), temp_dir],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/render_style_preview.py"), temp_dir],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(render.returncode, 0, render.stdout + render.stderr)
             artifact = os.path.join(temp_dir, "lj-viz-corpus-craft.png")
-            baseline = os.path.join(SUITE, "lj-viz/assets/previews/lj-viz-corpus-craft.png")
+            baseline = os.path.join(SUITE, "lj-figure/assets/previews/lj-viz-corpus-craft.png")
             same = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/compare_render.py"), baseline, artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/compare_render.py"), baseline, artifact],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
@@ -765,13 +1005,13 @@ class OutputValidatorContracts(unittest.TestCase):
                 image.paste((255, 0, 255), (0, 0, image.width // 2, image.height // 2))
                 image.save(altered)
             changed = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/compare_render.py"), artifact, altered],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/compare_render.py"), artifact, altered],
                 capture_output=True, text=True, check=False,
             )
             self.assertNotEqual(changed.returncode, 0)
             cvd = os.path.join(temp_dir, "cvd.png")
             review = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/render_cvd_preview.py"), artifact, cvd],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/render_cvd_preview.py"), artifact, cvd],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(review.returncode, 0, review.stdout + review.stderr)
@@ -802,14 +1042,14 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_builtin_palettes_pass_declared_cvd_pairs(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_palette.py"), "--builtin"],
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_palette.py"), "--builtin"],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("RESULT: PASS", result.stdout)
 
     def test_viz_default_prop_cycle_is_neutral_not_taxonomic(self):
-        theme_path = os.path.join(SUITE, "lj-viz/assets/theme_publication.py")
+        theme_path = os.path.join(SUITE, "lj-figure/assets/theme_publication.py")
         spec = importlib.util.spec_from_file_location("ljviz_prop_theme", theme_path)
         theme = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(theme)
@@ -817,33 +1057,33 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertEqual(cycle, [theme.NEUTRALS["ink"]])
 
     def test_viz_python_and_r_palette_values_match(self):
-        theme_path = os.path.join(SUITE, "lj-viz/assets/theme_publication.py")
+        theme_path = os.path.join(SUITE, "lj-figure/assets/theme_publication.py")
         spec = importlib.util.spec_from_file_location("ljviz_palette_theme", theme_path)
         theme = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(theme)
-        with open(os.path.join(SUITE, "lj-viz/assets/theme_publication.R"), encoding="utf-8") as handle:
+        with open(os.path.join(SUITE, "lj-figure/assets/theme_publication.R"), encoding="utf-8") as handle:
             r_source = handle.read()
         for namespace, roles in theme.PALETTE_PROFILES.items():
             for role, colour in roles.items():
                 self.assertIn(colour, r_source, f"R palette missing {namespace}.{role}={colour}")
 
     def test_viz_manifest_paths_are_relative_to_manifest_not_cwd(self):
-        manifest = os.path.join(SUITE, "lj-viz/assets/previews/figure-manifest.yaml")
+        manifest = os.path.join(SUITE, "lj-figure/assets/previews/figure-manifest.yaml")
         with tempfile.TemporaryDirectory() as unrelated_cwd:
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 cwd=unrelated_cwd, capture_output=True, text=True, check=False,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_viz_conceptual_manifest_passes_and_legacy_quantitative_defaults(self):
         conceptual = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"),
-             os.path.join(SUITE, "lj-viz/assets/conceptual-figure-manifest.example.yaml")],
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"),
+             os.path.join(SUITE, "lj-figure/assets/conceptual-figure-manifest.example.yaml")],
             capture_output=True, text=True, check=False,
         )
         legacy = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"),
              os.path.join(FIX, "good_figure_manifest.yaml")],
             capture_output=True, text=True, check=False,
         )
@@ -851,7 +1091,7 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertEqual(legacy.returncode, 0, legacy.stdout + legacy.stderr)
 
     def test_viz_conceptual_manifest_rejects_dangling_evidence_and_fake_feedback(self):
-        with open(os.path.join(SUITE, "lj-viz/assets/conceptual-figure-manifest.example.yaml"), encoding="utf-8") as handle:
+        with open(os.path.join(SUITE, "lj-figure/assets/conceptual-figure-manifest.example.yaml"), encoding="utf-8") as handle:
             contract = yaml.safe_load(handle)
         contract["semantic_model"]["edges"][0]["evidence"] = ["missing-anchor"]
         contract["semantic_model"]["topology"]["feedback_loops"] = [["pressure", "buffering", "failure"]]
@@ -860,7 +1100,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -870,7 +1110,7 @@ class OutputValidatorContracts(unittest.TestCase):
     def test_viz_mixed_manifest_requires_real_semantic_panel_binding(self):
         with open(os.path.join(FIX, "good_figure_manifest.yaml"), encoding="utf-8") as handle:
             contract = yaml.safe_load(handle)
-        with open(os.path.join(SUITE, "lj-viz/assets/conceptual-figure-manifest.example.yaml"), encoding="utf-8") as handle:
+        with open(os.path.join(SUITE, "lj-figure/assets/conceptual-figure-manifest.example.yaml"), encoding="utf-8") as handle:
             conceptual = yaml.safe_load(handle)
         contract.update({
             "figure_family": "mixed",
@@ -884,14 +1124,14 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             valid = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
             contract["mixed_bindings"][0]["panel_label"] = "missing-panel"
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             invalid = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
@@ -899,7 +1139,7 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertIn("unknown panel", invalid.stdout)
 
     def test_viz_conceptual_svg_preflight_requires_editable_vector_labels(self):
-        with open(os.path.join(SUITE, "lj-viz/assets/conceptual-figure-manifest.example.yaml"), encoding="utf-8") as handle:
+        with open(os.path.join(SUITE, "lj-figure/assets/conceptual-figure-manifest.example.yaml"), encoding="utf-8") as handle:
             contract = yaml.safe_load(handle)
         labels = contract["semantic_model"]["constraints"]["locked_labels"].values()
         text_nodes = "".join(f'<text x="10" y="20" style="font-size:7pt">{label}</text>' for label in labels)
@@ -914,7 +1154,7 @@ class OutputValidatorContracts(unittest.TestCase):
                     'viewBox="0 0 178 125"><line x1="1" y1="1" x2="20" y2="20"/>' + text_nodes + '</svg>'
                 )
             passed = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact,
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact,
                  "--manifest", manifest], capture_output=True, text=True, check=False,
             )
             with open(artifact, "w", encoding="utf-8") as handle:
@@ -923,7 +1163,7 @@ class OutputValidatorContracts(unittest.TestCase):
                     'viewBox="0 0 178 125"><image href="draft.png" width="178" height="125"/>' + text_nodes + '</svg>'
                 )
             raster_wrapper = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact,
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact,
                  "--manifest", manifest], capture_output=True, text=True, check=False,
             )
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
@@ -931,9 +1171,9 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertIn("raster wrapper", raster_wrapper.stdout)
 
     def test_viz_quick_contract_distinguishes_planned_from_ship(self):
-        example = os.path.join(SUITE, "lj-viz/assets/quick-manifest.example.yaml")
+        example = os.path.join(SUITE, "lj-figure/assets/quick-manifest.example.yaml")
         planned = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_quick_manifest.py"), example],
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_quick_manifest.py"), example],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
@@ -950,7 +1190,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             shipped = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_quick_manifest.py"), path],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_quick_manifest.py"), path],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(shipped.returncode, 0)
@@ -958,7 +1198,7 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertIn("technical_preflight.status: pass", shipped.stdout)
 
     def test_viz_quick_ship_rejects_counterfeit_or_stale_reports(self):
-        with open(os.path.join(SUITE, "lj-viz/assets/quick-manifest.example.yaml"), encoding="utf-8") as handle:
+        with open(os.path.join(SUITE, "lj-figure/assets/quick-manifest.example.yaml"), encoding="utf-8") as handle:
             contract = yaml.safe_load(handle)
         with tempfile.TemporaryDirectory() as temp_dir:
             for name, content in (
@@ -980,7 +1220,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_quick_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_quick_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -997,7 +1237,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1013,7 +1253,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1021,7 +1261,7 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertIn("collision_check", result.stdout)
 
     def test_viz_nature_grid_uses_declared_physical_spacing(self):
-        theme_path = os.path.join(SUITE, "lj-viz/assets/theme_publication.py")
+        theme_path = os.path.join(SUITE, "lj-figure/assets/theme_publication.py")
         spec = importlib.util.spec_from_file_location("ljviz_test_theme", theme_path)
         self.assertIsNotNone(spec)
         self.assertIsNotNone(spec.loader)
@@ -1051,7 +1291,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_palette_roles_pass_and_low_contrast_fails(self):
         good = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_palette.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_palette.py"),
              os.path.join(FIX, "good_figure_manifest.yaml")],
             capture_output=True, text=True, check=False,
         )
@@ -1064,7 +1304,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             bad = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_palette.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_palette.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(bad.returncode, 0)
@@ -1084,7 +1324,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_palette.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_palette.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1092,7 +1332,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_census_does_not_require_inferential_n(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"),
              os.path.join(FIX, "good_census_manifest.yaml")],
             capture_output=True, text=True, check=False,
         )
@@ -1113,7 +1353,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 handle.write(content)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1123,7 +1363,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_bad_bar_manifest(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"),
              os.path.join(FIX, "bad_bar_manifest.yaml")],
             capture_output=True, text=True, check=False,
         )
@@ -1134,7 +1374,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_bad_map_manifest(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"),
              os.path.join(FIX, "bad_map_manifest.yaml")],
             capture_output=True, text=True, check=False,
         )
@@ -1144,7 +1384,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_success_cannot_name_a_counterfeit_artifact(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"),
              os.path.join(FIX, "bad_success_manifest.yaml")],
             capture_output=True, text=True, check=False, cwd=SUITE,
         )
@@ -1165,7 +1405,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 cwd=temp_dir, capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1187,7 +1427,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 cwd=temp_dir, capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1214,7 +1454,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 cwd=temp_dir, capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1229,7 +1469,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/validate_manifest.py"), manifest],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/validate_manifest.py"), manifest],
                 cwd=temp_dir, capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1237,7 +1477,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_preflight_missing_artifact(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"),
+            [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"),
              os.path.join(FIX, "does-not-exist.pdf")],
             capture_output=True, text=True, check=False,
         )
@@ -1253,7 +1493,7 @@ class OutputValidatorContracts(unittest.TestCase):
             document.save(artifact)
             document.close()
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1267,7 +1507,7 @@ class OutputValidatorContracts(unittest.TestCase):
                 check=True,
             )
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact],
                 capture_output=True, text=True, check=False,
             )
             self.assertIn("<5 pt", result.stdout)
@@ -1287,7 +1527,7 @@ class OutputValidatorContracts(unittest.TestCase):
             document.save(artifact)
             document.close()
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_layout.py"), artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_layout.py"), artifact],
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1304,11 +1544,11 @@ class OutputValidatorContracts(unittest.TestCase):
             document.save(artifact)
             document.close()
             unchecked = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_layout.py"), artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_layout.py"), artifact],
                 capture_output=True, text=True, check=False,
             )
             checked = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_layout.py"), artifact,
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_layout.py"), artifact,
                  "--pages", "1-2"],
                 capture_output=True, text=True, check=False,
             )
@@ -1326,7 +1566,7 @@ class OutputValidatorContracts(unittest.TestCase):
                     'viewBox="0 0 100 70"><text x="5" y="8" style="font-size:6pt">a</text></svg>'
                 )
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact,
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact,
                  "--manifest", os.path.join(FIX, "good_figure_manifest.yaml")],
                 capture_output=True, text=True, check=False,
             )
@@ -1335,7 +1575,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_compound_icon_label_passes_layout_audit(self):
         spec = importlib.util.spec_from_file_location(
-            "ljviz_theme", os.path.join(SUITE, "lj-viz/assets/theme_publication.py"))
+            "ljviz_theme", os.path.join(SUITE, "lj-figure/assets/theme_publication.py"))
         theme = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(theme)
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1352,7 +1592,7 @@ class OutputValidatorContracts(unittest.TestCase):
                 fig.savefig(artifact)
                 plt.close(fig)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/audit_layout.py"), artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_layout.py"), artifact],
                 capture_output=True, text=True, check=False,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1360,7 +1600,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_viz_canvas_grid_and_review_pack_preserve_declared_geometry(self):
         spec = importlib.util.spec_from_file_location(
-            "ljviz_canvas_theme", os.path.join(SUITE, "lj-viz/assets/theme_publication.py"))
+            "ljviz_canvas_theme", os.path.join(SUITE, "lj-figure/assets/theme_publication.py"))
         theme = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(theme)
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1381,14 +1621,14 @@ class OutputValidatorContracts(unittest.TestCase):
             self.assertAlmostEqual(left["left_mm"], 9)
             self.assertAlmostEqual(right["left_mm"] - left["left_mm"] - left["width_mm"], 4)
             metrics = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/craft_metrics.py"), artifact,
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/craft_metrics.py"), artifact,
                  "--layout", layout_path], capture_output=True, text=True, check=False,
             )
             self.assertEqual(metrics.returncode, 0, metrics.stdout + metrics.stderr)
             self.assertIn("declared_gap_values_mm=[4.0]", metrics.stdout)
             review_dir = os.path.join(temp_dir, "review")
             review = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/render_review_sheet.py"),
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/render_review_sheet.py"),
                  artifact, review_dir, "--layout", layout_path],
                 capture_output=True, text=True, check=False,
             )
@@ -1425,7 +1665,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(layout_path, "w", encoding="utf-8") as handle:
                 json.dump(layout, handle)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/craft_metrics.py"),
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/craft_metrics.py"),
                  artifact, "--layout", layout_path],
                 capture_output=True, text=True, check=False,
             )
@@ -1452,7 +1692,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(layout_path, "w", encoding="utf-8") as handle:
                 json.dump(layout, handle)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/craft_metrics.py"),
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/craft_metrics.py"),
                  artifact, "--layout", layout_path], capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(result.returncode, 0)
@@ -1476,7 +1716,7 @@ class OutputValidatorContracts(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 yaml.safe_dump(contract, handle, sort_keys=False)
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"),
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"),
                  artifact, "--manifest", manifest],
                 capture_output=True, text=True, check=False,
             )
@@ -1491,7 +1731,7 @@ class OutputValidatorContracts(unittest.TestCase):
                 check=True,
             )
             result = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact,
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact,
                  "--manifest", os.path.join(FIX, "good_figure_manifest.yaml")],
                 capture_output=True, text=True, check=False,
             )
@@ -1506,7 +1746,7 @@ class OutputValidatorContracts(unittest.TestCase):
             )
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             check = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"),
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"),
                  artifact, "--manifest", os.path.join(FIX, "good_figure_manifest.yaml")],
                 capture_output=True, text=True, check=False,
             )
@@ -1523,7 +1763,7 @@ class OutputValidatorContracts(unittest.TestCase):
             )
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             check = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-viz/scripts/preflight_figure.py"), artifact],
+                [sys.executable, os.path.join(SUITE, "lj-figure/scripts/preflight_figure.py"), artifact],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)

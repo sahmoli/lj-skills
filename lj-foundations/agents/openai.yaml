@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Foundations"
+  short_description: "Map a field's foundational commitments, typed derivations, and live controversies"
+  default_prompt: "Use $lj-foundations to map this field's foundational commitments, core principles, empirical anchors, typed derivation DAG, and unresolved controversies without false deductive closure."

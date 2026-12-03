@@ -5,7 +5,7 @@ import importlib.util
 from pathlib import Path
 import matplotlib.pyplot as plt
 
-theme_path = Path(__file__).resolve().parents[2] / "lj-viz" / "assets" / "theme_publication.py"
+theme_path = Path(__file__).resolve().parents[2] / "lj-figure" / "assets" / "theme_publication.py"
 spec = importlib.util.spec_from_file_location("ljviz_theme", theme_path)
 theme = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(theme)

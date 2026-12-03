@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Sync"
+  short_description: "CAS-safe hot-path sync of confirmed project status and tasks to local workbench"
+  default_prompt: "Use $lj-sync to sync confirmed decisions and next actions from this session into STATUS.md, TASKS.md, or the inbox sync queue with CAS conflict checks."

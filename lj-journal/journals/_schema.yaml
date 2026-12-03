@@ -1,6 +1,7 @@
 # lj-journal per-journal card schema.
-# RULE 1: every fact-bearing field is an object {value, confidence, source_url, last_verified}.
-#         confidence ∈ {official, secondary, unknown}. official = read off the publisher's own page.
+# RULE 1: every fact-bearing field is an object {value, confidence, source_url, last_verified, enforced_at?}.
+#         confidence ∈ {official_pdf, official, secondary, inferred, unknown}.
+#         enforced_at ∈ {initial_submission, revision_only, acceptance} (optional stage disambiguator).
 # RULE 2: `caps` is a MAP keyed by article_type. NEVER a scalar. Each cap leaf is its own {value,...} object.
 # RULE 3: `ai_disclosure.placement: inherit` → resolve from publisher_profiles[publisher]. Override only with evidence.
 # RULE 4: `my_notes` is Juan's FIRST-HAND layer only (what he observed submitting/reviewing). NEVER AI-fabricate it.

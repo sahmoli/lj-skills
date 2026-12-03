@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Synthesis"
+  short_description: "Multi-source Plain-Clarity dossiers, deduplicated evidence matrices, and waterline upgrades"
+  default_prompt: "Use $lj-synthesis to compile anchored local full texts into a Plain-Clarity dossier, deduplicated evidence matrix, or waterline diff with verified page locators."

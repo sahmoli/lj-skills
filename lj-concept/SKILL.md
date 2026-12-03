@@ -1,23 +1,20 @@
 ---
 name: lj-concept
-description: >-
-  Dissect and master a single concept, principle, or model across any discipline with surgical
-  clarity, primary-source honesty, discriminating examples, failure boundaries, and optional
-  active-learning transfer checks.
+description: "Dissect and master a single concept, principle, or model (define, distinguish, predict, intervene) with nearest confusable twin, thought experiments, failure boundaries, and transfer drills. Not for: whole-field axiom maps (lj-foundations), single papers (lj-read), or multi-paper synthesis (lj-synthesis)."
 ---
 
 # lj-concept
 
 Dissect a single concept, principle, or model so a learner or researcher can **define, distinguish, predict, and intervene** on a new case. Deliver directly in chat by default; write to a personal Wiki or note vault only when requested.
 
-- **Scope boundary:** Use `lj-concept` for one concept/principle and its nearest confusable twins; use `lj-backbone` for a whole field's axiom-to-theorem dependency graph; use `lj-read` for reconstructing a specific paper or book; use `lj-question` for research question selection.
+- **Scope boundary:** Use `lj-concept` for one concept/principle and its nearest confusable twins; use `lj-foundations` for a whole field's foundational commitments and derivation graph; use `lj-read` for reconstructing a specific paper or book; use `lj-question` for research question selection.
 
 ## 1. Classify the Proposition First (By Claim Type, Not Department Label)
 - **Formal / Logical:** exact definition, derivation chain, necessary conditions, and counterexample boundary.
 - **Empirical / Mechanistic:** generating process, measurement grain/unit, competing predictions, and breakdown boundary.
 - **Normative / Institutional:** explicit value premises, argument structure, affected parties, strongest opposing case, and crux of disagreement.
 - **Mixed:** separate formal, empirical, and normative layers explicitly.
-- Calibrate authority honestly: distinguish home-domain primary scholarship from cross-disciplinary synthesis (`⚠待核` where primary originals remain unread; see [rank-interface.md](references/rank-interface.md) when learner-level adaptation is requested).
+- Calibrate authority honestly: distinguish home-domain primary scholarship from cross-disciplinary synthesis (`⚠待核` where primary originals remain unread).
 
 ## 2. Core Dissection Bar (Accuracy Outranks Novelty)
 1. **Concrete before abstract:** anchor on a specific phenomenon or common misconception before introducing terminology; carry the same concrete case across variations rather than switching examples mid-stream. Never leak internal prompt labels into user-facing headings.
@@ -31,9 +28,8 @@ Dissect a single concept, principle, or model so a learner or researcher can **d
 - **Stop cleanly:** state what is established and what remains open (`⚠待核`) without inventing pseudo-axioms.
 
 ## 4. Progressive References
-- Analytical lenses: [references/lenses.md](references/lenses.md) · Learner calibration: [references/rank-interface.md](references/rank-interface.md)
+- Analytical lenses: [references/lenses.md](references/lenses.md)
 - General inference exclusions: [../_shared/exclusions.md](../_shared/exclusions.md) · Ecology-specific: [references/domain-ecology.md](references/domain-ecology.md)
-- Structured concept card template: [references/concept-page-template.md](references/concept-page-template.md)
-- Cross-concept mechanistic link audit ([validate_weave.py](scripts/validate_weave.py)): [references/weave-engine.md](references/weave-engine.md)
+- Structured Zettelkasten concept card template: [references/concept-page-template.md](references/concept-page-template.md)
 
-Follow the [suite honesty and authorization rules](../_shared/honesty-constitution.md) and [unified Markdown note contract](../_shared/note-output.md). Never overwrite human-authored judgment sections (`My Take` / `我的判断`) when updating local notes.
+Follow the [suite honesty and authorization rules](../_shared/honesty-constitution.md) and [unified Markdown note contract](../_shared/note-output.md). When writing to a local Wiki note on request, check existing neighbor notes first and route AI-only blocks through [note_hygiene.py](../_shared/note_hygiene.py) (`cleanroom-guard <file.md> --section "AI 苏格拉底追问" --expected-sha256 <hex>`) so `My Take` / `我的判断` stays untouched byte-for-byte.

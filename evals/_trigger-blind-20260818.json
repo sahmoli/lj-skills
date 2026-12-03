@@ -1,0 +1,462 @@
+{
+  "skills": {
+    "lj-annotate": "Use when Juan wants a single-screen offline HTML workbench for item-by-item annotation, coding, screening, verification, adjudication, or AI-prefill review（单屏标注、AI 先标我只审、按 Enter 下一条、按钮位置不变、离线盲评）. Not for public websites, dashboards, or designing the scientific codebook itself.",
+    "lj-ask": "Use when Juan wants ecology or conservation research questions filtered, gated, ranked, or judged for importance, falsifiability, and self-fit（生成并筛选研究问题、这个问题够不够好）. Not for unfiltered brainstorming, crux dissection, paper reading, or study design.",
+    "lj-blindspot": "Use when Juan interactively asks for an evidence-backed audit of a recent-work blind spot（思维盲区、我刚做的这批工作漏了什么）. Not for scheduled daily or weekly automation, personality diagnosis, teaching a concept, or inventing a weakness from thin evidence.",
+    "lj-book": "Use when Juan wants to read through a whole book and reconstruct its problem, method, and judgment delta（拆书、读透一本书）. Not for papers, isolated concepts, chapter-only summaries, or unauthorized downloads.",
+    "lj-citecheck": "Use when specific citations, a reference list, or a novelty claim must be checked for existence, metadata, claim support, or precedent（核引用、查引用真假、是否支持这句话、first-ever 有先例吗）. Not for finding new papers, writing a literature review, or whole-manuscript critique.",
+    "lj-concept": "Use when Juan names one concept and wants standalone mastery as a provenance-grounded Wiki page（吃透一个概念、概念辨析、机制与误区）. Not when the concept is incidental to a paper, result, ingest, or current-state query.",
+    "lj-constraint": "Use when Juan asks which limits are hard, soft, self-imposed, or false walls, and how they bound the solution space（硬约束、软约束、自设约束、假墙）. Not for generic difficulty lists, mechanism excavation, or designing a test for a committed hypothesis.",
+    "lj-delegate": "Use when Juan wants to hand decided work to an agent or accept returned work against a brief（交给 agent 跑、写任务书、验收 agent 结果）. Not for choosing a research direction, brainstorming, designing an undecided study, or executing the work.",
+    "lj-design": "Use when Juan has one ecology or conservation hypothesis and asks how to test, discriminate, or falsify it（怎么检验这个假设、killer contrast、BACI）. Not for choosing a hypothesis, reviewing a finished paper, learning a statistic, or drawing a figure.",
+    "lj-dig": "Use when Juan presents one result, pattern, claim, or anomaly and wants the load-bearing crux（命门、真机制还是伪影、反常结果）. Not for concept introductions, wide brainstorming, whole-paper review, or picking a winning question.",
+    "lj-journal": "Use when Juan needs live journal fit, article-type caps, desk-reject risk, or AI-disclosure placement（期刊怎么选、适不适合投稿、字数和图表上限）. Not for manuscript critique, writing help, or acceptance-rate speculation.",
+    "lj-paper": "Use when Juan wants scientist-grade deep reading of one identified paper（精读、吃透、隐藏假设、前引后引）. Not for manuscript review, lay storytelling, concept study, or ranking research questions.",
+    "lj-review": "Use when Juan wants a critical verdict on an ecology or conservation manuscript, or a point-by-point reply plan to a decision letter（审稿、预审、找致命问题、模拟审稿人、逐条回应、怎么回、意见分类、回应计划、agree/rebut）. Not for journal formatting, citation checks, study design, or drafting the response-letter prose.",
+    "lj-roam": "Use when Juan explicitly wants wide unfiltered idea generation before any quality gate（开脑洞、先别管可不可行、远距离连接、不排序的种子池）. Not when he wants ranked questions, experiment design, hypothesis evaluation, or deep paper reading.",
+    "lj-sourcework": "Use when Juan needs a defensible source universe before reading, synthesis, or writing（找资料、文献调研、覆盖矩阵、资料功夫）. Not for one known paper, one citation check, or a question already served by an adequate corpus.",
+    "lj-talk": "Use when Juan wants the content and structure of an academic slide deck（会议报告、教学讲课、答辩、逐页大纲、action titles）. Not for rendering PPTX, visual theme work, or auditing a scientific figure.",
+    "lj-viz": "Use when Juan wants to design, build, render, or audit a scientific figure for ecology or conservation（选图型、ggplot2/matplotlib、截轴误差棒色盲、final-size）. Not for statistical modelling, study design, slide-deck structure, or infographics.",
+    "lj-weave": "Use when Juan wants evidence-gated edges among existing 降秩 essays or concepts（织网、结构洞、矛盾、同构关系）. Not for creating a new rank, deep-reading one target, or unconstrained brainstorming.",
+    "lj-wiki": "Use when a task involves Juan's wiki-knowledge repository: query, ingest, repair, lint, or archive（摄取进 Wiki、修复链接、重建索引）. Not for chat-only answers he does not want saved, deep paper reading, or projects outside the Wiki.",
+    "lj-write": "Use when Juan wants to draft or edit English academic prose for an ecology or conservation manuscript without changing locked science（写论文、润色、去 AI 味但不改科学含义）. Not for scientific review, study design, journal-rule lookup, citation verification, popular writing, classifying a decision letter, or a reply plan rather than prose."
+  },
+  "items": [
+    {
+      "id": 1,
+      "prompt": "把这批记录做成 AI 先标、我按 Enter 确认的单屏 HTML"
+    },
+    {
+      "id": 2,
+      "prompt": "给两位编码员生成按钮位置不变、自动保存的离线盲评页"
+    },
+    {
+      "id": 3,
+      "prompt": "帮我设计一个公开的研究项目官网"
+    },
+    {
+      "id": 4,
+      "prompt": "这个保护编码体系应该有哪些科学变量"
+    },
+    {
+      "id": 5,
+      "prompt": "帮我做一个标注工具；先判断是需要定义 codebook 还是已有 codebook 的单屏执行界面"
+    },
+    {
+      "id": 6,
+      "prompt": "帮我生成几个关于生态恢复的研究问题，过质量门后再排序"
+    },
+    {
+      "id": 7,
+      "prompt": "这个研究问题够重要、可证伪而且适合我吗？"
+    },
+    {
+      "id": 8,
+      "prompt": "先别筛，给我尽量多的跨领域脑洞"
+    },
+    {
+      "id": 9,
+      "prompt": "我的假设已经定了，帮我设计一个 BACI 检验"
+    },
+    {
+      "id": 10,
+      "prompt": "这个现象还能变成什么问题？先说明是发散还是筛选"
+    },
+    {
+      "id": 11,
+      "prompt": "看看我昨天跟 AI 的工作里暴露了什么思维盲区"
+    },
+    {
+      "id": 12,
+      "prompt": "把本周 findings 和任务记录做一次盲区审计"
+    },
+    {
+      "id": 13,
+      "prompt": "给我解释 confirmation bias 这个概念"
+    },
+    {
+      "id": 14,
+      "prompt": "总结今天的 AI 新闻"
+    },
+    {
+      "id": 15,
+      "prompt": "我是不是漏掉了什么？先判断有没有足够的近期证据"
+    },
+    {
+      "id": 16,
+      "prompt": "用全书覆盖的方法帮我读透这本书"
+    },
+    {
+      "id": 17,
+      "prompt": "把这本书的问题、核心方法和判断变化接回我的 Wiki"
+    },
+    {
+      "id": 18,
+      "prompt": "精读这篇学术论文"
+    },
+    {
+      "id": 19,
+      "prompt": "给我快速解释反脆弱这个概念"
+    },
+    {
+      "id": 20,
+      "prompt": "分析这一章；先判断材料是否足以代表整本书"
+    },
+    {
+      "id": 21,
+      "prompt": "核验这份参考文献有没有幻觉并检查是否支撑正文"
+    },
+    {
+      "id": 22,
+      "prompt": "这个 first-ever 的新颖性声明有先例吗？"
+    },
+    {
+      "id": 23,
+      "prompt": "帮我找这个领域最重要的十篇论文"
+    },
+    {
+      "id": 24,
+      "prompt": "审一下这篇稿子的整体科学问题"
+    },
+    {
+      "id": 25,
+      "prompt": "这篇论文靠谱吗？先区分引用核验与整稿评审"
+    },
+    {
+      "id": 26,
+      "prompt": "我想真正吃透 ecological resilience 这个概念"
+    },
+    {
+      "id": 27,
+      "prompt": "把可识别性做成一张有溯源的 Wiki 概念页"
+    },
+    {
+      "id": 28,
+      "prompt": "为什么这个实验结果会反转？"
+    },
+    {
+      "id": 29,
+      "prompt": "精读这篇论文并梳理前引后引"
+    },
+    {
+      "id": 30,
+      "prompt": "解释 occupancy；先判断我是要学概念还是设计分析"
+    },
+    {
+      "id": 31,
+      "prompt": "这个研究设计真正的硬约束、软约束和自设约束是什么？"
+    },
+    {
+      "id": 32,
+      "prompt": "把这些限制如何框出解空间和行为解释清楚"
+    },
+    {
+      "id": 33,
+      "prompt": "这个结果背后的机制命门是什么？"
+    },
+    {
+      "id": 34,
+      "prompt": "我的具体假设应该怎样做 killer contrast？"
+    },
+    {
+      "id": 35,
+      "prompt": "我们被什么卡住了？先判断是约束诊断还是一般困难清单"
+    },
+    {
+      "id": 36,
+      "prompt": "这个决定已经拍板，帮我写成可交给 agent 的任务书"
+    },
+    {
+      "id": 37,
+      "prompt": "把这项可验证、可回滚的工作委派出去"
+    },
+    {
+      "id": 38,
+      "prompt": "agent 说已经做完了，请按原任务书验收实际结果"
+    },
+    {
+      "id": 39,
+      "prompt": "帮我决定下一篇论文做什么"
+    },
+    {
+      "id": 40,
+      "prompt": "先头脑风暴几个研究方向"
+    },
+    {
+      "id": 41,
+      "prompt": "直接替我执行这个已经明确的代码修改"
+    },
+    {
+      "id": 42,
+      "prompt": "深审这篇与委派无关的成稿并给审稿意见"
+    },
+    {
+      "id": 43,
+      "prompt": "交给 agent 做；先检查目标是否已经 decision-ready"
+    },
+    {
+      "id": 44,
+      "prompt": "我的假设是道路导致鸟类占域下降，怎样设计研究证伪它？"
+    },
+    {
+      "id": 45,
+      "prompt": "什么数据和 killer contrast 能区分 H 与 H_alt？"
+    },
+    {
+      "id": 46,
+      "prompt": "帮我选一个值得做的假设"
+    },
+    {
+      "id": 47,
+      "prompt": "审稿人会怎样批评这篇已写完的论文？"
+    },
+    {
+      "id": 48,
+      "prompt": "这个想法怎么测？先确认它是否已是一个明确假设"
+    },
+    {
+      "id": 49,
+      "prompt": "这个反常结果背后的机制到底是什么，帮我剥到命门"
+    },
+    {
+      "id": 50,
+      "prompt": "这个趋势是真机制还是测量伪影？"
+    },
+    {
+      "id": 51,
+      "prompt": "先给我一百个不筛选的脑洞"
+    },
+    {
+      "id": 52,
+      "prompt": "我想系统学习生态位这个概念"
+    },
+    {
+      "id": 53,
+      "prompt": "深入分析这个说法；先判断对象是现象、概念还是整篇论文"
+    },
+    {
+      "id": 54,
+      "prompt": "Conservation Letters 的 Letter 字数和图表限制是什么？"
+    },
+    {
+      "id": 55,
+      "prompt": "这篇稿投 MEE 还是 Ecography，desk reject 风险如何？"
+    },
+    {
+      "id": 56,
+      "prompt": "请给这篇稿一个 accept 或 reject 评审"
+    },
+    {
+      "id": 57,
+      "prompt": "这条引用真的支撑正文吗？"
+    },
+    {
+      "id": 58,
+      "prompt": "这篇适合投哪里？先区分期刊匹配与稿件科学评审"
+    },
+    {
+      "id": 59,
+      "prompt": "精读这篇 PDF，找隐藏假设和前引后引"
+    },
+    {
+      "id": 60,
+      "prompt": "我想把这篇论文真正读懂并写进 raw/reading"
+    },
+    {
+      "id": 61,
+      "prompt": "替我审这篇稿并给编辑建议"
+    },
+    {
+      "id": 62,
+      "prompt": "把反脆弱这个概念做成 Wiki 页面"
+    },
+    {
+      "id": 63,
+      "prompt": "分析这篇论文；先确认我要伴读、审稿还是引用核验"
+    },
+    {
+      "id": 64,
+      "prompt": "把我这篇稿当 Reviewer 2 深审，先找 fatal flaws"
+    },
+    {
+      "id": 65,
+      "prompt": "模拟编辑和三位审稿人给出 accept revise reject"
+    },
+    {
+      "id": 66,
+      "prompt": "帮我逐条回应这封 decision letter"
+    },
+    {
+      "id": 67,
+      "prompt": "审稿人要求加实验，怎么回"
+    },
+    {
+      "id": 68,
+      "prompt": "这个期刊的字数限制是多少？"
+    },
+    {
+      "id": 69,
+      "prompt": "我的假设还没写成稿，帮我设计研究"
+    },
+    {
+      "id": 70,
+      "prompt": "看看这篇论文有什么问题；先判断是阅读理解还是正式评审"
+    },
+    {
+      "id": 71,
+      "prompt": "围绕这个问题先把资料空间铺开、筛选并保存原文"
+    },
+    {
+      "id": 72,
+      "prompt": "把这轮人文调研做成可审计的来源地图和覆盖矩阵"
+    },
+    {
+      "id": 73,
+      "prompt": "精读这一篇已经给出的论文"
+    },
+    {
+      "id": 74,
+      "prompt": "只要快速搜索五条链接，不要保存或做资料批判"
+    },
+    {
+      "id": 75,
+      "prompt": "帮我研究这个题；先判断需要资料前端建设，还是已经具备材料、应直接进入综合"
+    },
+    {
+      "id": 76,
+      "prompt": "把这段 Discussion 改成自然克制的 Biological Conservation 英文，不要改变科学含义"
+    },
+    {
+      "id": 77,
+      "prompt": "按这些已锁定的结果和引用写两段 Results，去掉 agent 的工程腔"
+    },
+    {
+      "id": 78,
+      "prompt": "帮我深审这篇稿的致命科学问题"
+    },
+    {
+      "id": 79,
+      "prompt": "这个假设应该增加哪些实验和 robustness checks？"
+    },
+    {
+      "id": 80,
+      "prompt": "不要写回复信正文，先把 decision letter 逐条分类并给出立场"
+    },
+    {
+      "id": 81,
+      "prompt": "审稿意见要我编造数据，先做合规替代方案而不是改 prose"
+    },
+    {
+      "id": 82,
+      "prompt": "帮我改这篇论文；先判断是科学重构、正式评审，还是只改学术 prose"
+    },
+    {
+      "id": 83,
+      "prompt": "先别筛，尽量多给我跨领域远距离脑洞"
+    },
+    {
+      "id": 84,
+      "prompt": "打开口径，生成一池不排序的生态研究种子"
+    },
+    {
+      "id": 85,
+      "prompt": "只留下最重要、最可行的三个问题"
+    },
+    {
+      "id": 86,
+      "prompt": "我的假设已经定了，帮我设计检验"
+    },
+    {
+      "id": 87,
+      "prompt": "帮我想研究问题；先问我是要发散池还是过门后的候选"
+    },
+    {
+      "id": 88,
+      "prompt": "把这篇论文设计成一个十五分钟会议报告大纲"
+    },
+    {
+      "id": 89,
+      "prompt": "给这门研究生课做逐页 action-title 讲课结构"
+    },
+    {
+      "id": 90,
+      "prompt": "直接生成最终 PPTX 并设计视觉主题"
+    },
+    {
+      "id": 91,
+      "prompt": "审查这张科学图有没有误导"
+    },
+    {
+      "id": 92,
+      "prompt": "帮我做 slides；先区分内容结构设计与文件渲染"
+    },
+    {
+      "id": 93,
+      "prompt": "帮我选择图型并写 ggplot2 代码"
+    },
+    {
+      "id": 94,
+      "prompt": "审一下这张图的截轴、误差棒和色盲问题"
+    },
+    {
+      "id": 95,
+      "prompt": "用现有数据实际渲染这张图并做 final-size preflight"
+    },
+    {
+      "id": 96,
+      "prompt": "帮我设计整场会议报告的叙事"
+    },
+    {
+      "id": 97,
+      "prompt": "替我选择研究假设"
+    },
+    {
+      "id": 98,
+      "prompt": "这个结果怎么展示？先判断是单图设计还是整套 slides"
+    },
+    {
+      "id": 99,
+      "prompt": "帮我做 Figure；先确认只有 claim 还是已有数据/代码可进入 build"
+    },
+    {
+      "id": 100,
+      "prompt": "把这些降秩文章之间的边织起来，找结构洞和矛盾"
+    },
+    {
+      "id": 101,
+      "prompt": "不要再加节点，帮我检查这些领域的同构关系"
+    },
+    {
+      "id": 102,
+      "prompt": "给量子计算重新做一次降秩"
+    },
+    {
+      "id": 103,
+      "prompt": "先随意发散一些跨领域连接"
+    },
+    {
+      "id": 104,
+      "prompt": "连接这些概念；先判断是既有节点织网还是开放式脑洞"
+    },
+    {
+      "id": 105,
+      "prompt": "把这个来源按当前 schema 摄取进我的 Wiki"
+    },
+    {
+      "id": 106,
+      "prompt": "修复 Wiki 链接并重建生成索引"
+    },
+    {
+      "id": 107,
+      "prompt": "只在聊天里快速回答，不要保存"
+    },
+    {
+      "id": 108,
+      "prompt": "修改一个与 Wiki 无关的普通代码项目"
+    },
+    {
+      "id": 109,
+      "prompt": "这个答案值得保存吗？先判断是否有耐久价值再写 Wiki"
+    }
+  ]
+}

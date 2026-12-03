@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Validate the mode-specific mechanical contract of an lj-read paper companion.
+"""Validate the mode-specific mechanical contract of an lj-read companion (`v2`–`v4.0`).
 
-Supports both the portable v2 schema (`genre: paper`, optional `lane`) and legacy
-`lj-paper` companions (`genre: 精读 (lj-paper)`, `lane: raw/reading`).
+Supports:
+  - `lj-read v4.0` source-first companions (`genre: paper | book | archive | transcript`,
+    optional `reading_gear`, Clean-Room Scratchpad, ungated ledger, and `<details>` soft-fold)
+  - portable v2/v3 companions (`genre: paper`)
+  - legacy `lj-paper` companions (`genre: 精读 (lj-paper)`, `lane: raw/reading`).
 """
 from __future__ import annotations
 
@@ -18,15 +21,18 @@ LEGACY_MODE_TOKENS = {
 }
 PORTABLE_MODE_PATTERNS = {
     "complete": [
-        r"【证据链】|##\s*(?:Evidence|证据链)",
-        r"【解释模型】|##\s*(?:Model|Mechanism|解释模型|核心论断)",
-        r"【批判性评估】|##\s*(?:Appraisal|Critique|批判性评估|边界与局限)",
+        r"【证据链】|##\s*(?:Evidence|证据链)|###\s*【证据链】",
+        r"【解释模型】|##\s*(?:Model|Mechanism|解释模型|核心论断)|###\s*【解释模型】",
+        r"【批判性评估】|##\s*(?:Appraisal|Critique|批判性评估|边界与局限)|###\s*【批判性评估】",
         r"falsifier|weakening observation|证伪|削弱条件",
     ],
-    "parked": [r"【PARKED】|\bPARKED\b"],
-    "halted": [r"【HALTED】|\bHALTED\b", r"【概念缺口】|missing|缺口"],
+    "parked": [r"【PARKED】|\bPARKED\b|reading_gear:\s*Triage"],
+    "halted": [r"【HALTED】|\bHALTED\b", r"【概念缺口】|missing|缺口|partial|unocred|truncation"],
 }
-PLACEHOLDER = re.compile(r"<[^>]+>|\b(?:TODO|TBD)\b", re.I)
+PLACEHOLDER = re.compile(
+    r"<(?!/?(?:details|summary|div|span|code|br|sup|sub|svg|rect|text|g|path|title|desc)\b|!--)[A-Za-z][^>]*>|\b(?:TODO|TBD)\b",
+    re.I,
+)
 
 
 def main() -> int:
@@ -39,8 +45,13 @@ def main() -> int:
 
     if "type: reading-companion" not in text:
         errors.append("missing token: type: reading-companion")
-    if not re.search(r"(?m)^genre:\s*(?:paper|精读\s*\(lj-read\)|精读\s*\(lj-paper\))\s*$", text):
-        errors.append("missing or invalid genre (expected `genre: paper` or `genre: 精读 (lj-read)`)")
+    if not re.search(
+        r"(?m)^genre:\s*(?:paper|book|archive|transcript|精读\s*\(lj-read\)|精读\s*\(lj-paper\))\s*$",
+        text,
+    ):
+        errors.append(
+            "missing or invalid genre (expected `genre: paper | book | archive | transcript` or `genre: 精读 (lj-read)`)"
+        )
 
     is_legacy = "genre: 精读 (lj-paper)" in text
     if is_legacy:
@@ -69,13 +80,14 @@ def main() -> int:
         errors.append("complete companion lacks evidence-status language")
     if PLACEHOLDER.search(text):
         errors.append("template placeholder remains")
-    if "wiki/sources/" in str(path) or "20_wiki/notes/" in str(path).replace("\\", "/"):
+    norm_p = str(path).replace("\\", "/")
+    if "wiki/sources/" in norm_p or "20_wiki/notes/" in norm_p:
         errors.append("reading companion must not be written directly into durable Wiki notes")
 
     if errors:
         print("FAIL\n- " + "\n- ".join(errors))
         return 1
-    print(f"PASS: mechanical paper contract OK for reading_status={mode} (reading quality unverified)")
+    print(f"PASS: mechanical companion contract OK for reading_status={mode} (reading quality unverified)")
     return 0
 
 

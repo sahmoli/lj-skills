@@ -4,6 +4,7 @@ When completing a substantive LJ skill task without an explicit file destination
 
 ## Location
 
+- In a Hub task, resolve the authorized canonical artifact and pass an explicit destination. If it is unknown, return the draft in chat.
 - Environment override: `$LJ_NOTES_DIR` (if set, takes priority on all platforms).
 - Portable default: `~/Documents/lj-notes/` across Windows, macOS, and Linux (configured in [`note-settings.json`](note-settings.json)).
 - Keep notes flat in this directory, indexed by Denote-style filename tags rather than per-skill or per-month subfolders.

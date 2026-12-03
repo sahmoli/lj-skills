@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Deterministic 6-gate statistical & provenance validator for `lj-analyze` (v3.0, stdlib only).
+
+Validates `results-ledger.json` (optionally cross-checked against `design-spec.json`):
+  1. Per-model sample attrition conservation (`n_raw` -> `attrition_steps` -> `n_analysis`).
+  2. Cluster / pseudoreplication parity (`cluster_unit` vs `random_effects_or_cluster_se` & `n_clusters`).
+  3. Detection / sampling-effort handling (`detection_or_effort_handling` or justified N/A).
+  4. Circular-covariate DAG check against `forbidden_circular_covariates` (`dag_allowlist_justification`).
+  5. Null / synthetic / PPC sanity probe (`exploratory` allows deferred warning; `confirmatory` requires pass).
+  6. Discriminated `paradigm` completeness (`frequentist` | `bayesian` | `information_theoretic` | `qualitative_or_mixed`)
+     and canonical SHA-256 signature (`--write-hash` stamps `ledger_sha256` cleanly).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any
+
+VALID_STAGES = {"exploratory", "confirmatory"}
+VALID_PARADIGMS = {"frequentist", "bayesian", "information_theoretic", "qualitative_or_mixed"}
+VALID_CEILINGS = {
+    "associational/exploratory",
+    "observational_adjusted",
+    "quasi_experimental_contrast",
+    "randomized_causal",
+    "formal_or_simulation",
+    "qualitative_descriptive",
+}
+
+
+def compute_canonical_ledger_hash(data: dict[str, Any]) -> str:
+    payload = {
+        "stage": data.get("stage"),
+        "claim_ceiling": data.get("claim_ceiling"),
+        "data_sha256": data.get("data_sha256", ""),
+        "script_sha256": data.get("script_sha256", ""),
+        "models": data.get("models", []),
+    }
+    canon = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def _is_finite_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+
+def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    stage = data.get("stage")
+    if stage not in VALID_STAGES:
+        errors.append(f"`stage` must be one of {sorted(VALID_STAGES)}, got {stage!r}")
+        stage = "confirmatory"
+
+    ceiling = data.get("claim_ceiling")
+    if ceiling not in VALID_CEILINGS:
+        errors.append(f"`claim_ceiling` must be one of {sorted(VALID_CEILINGS)}, got {ceiling!r}")
+    if stage == "exploratory" and ceiling not in ("associational/exploratory", "qualitative_descriptive"):
+        errors.append("`stage: exploratory` must cap `claim_ceiling` at 'associational/exploratory' or 'qualitative_descriptive'")
+
+    if stage == "confirmatory":
+        for hk in ("data_sha256", "script_sha256"):
+            if not str(data.get(hk) or "").strip():
+                errors.append(f"confirmatory ledger requires non-empty `{hk}`")
+
+    models = data.get("models")
+    if not isinstance(models, list) or not models:
+        errors.append("`models` must be a non-empty list")
+        return errors, warnings
+
+    spec_cluster = str((design_spec or {}).get("cluster_unit") or "").strip().lower()
+    forbidden_covs = {str(c).strip().lower() for c in ((design_spec or {}).get("forbidden_circular_covariates") or []) if str(c).strip()}
+
+    for idx, m in enumerate(models, start=1):
+        mid = m.get("model_id") or f"model_{idx}"
+        paradigm = m.get("paradigm")
+        if paradigm not in VALID_PARADIGMS:
+            errors.append(f"[{mid}] invalid `paradigm`: {paradigm!r}")
+            continue
+
+        if paradigm == "qualitative_or_mixed":
+            if not m.get("n_analysis") or not str(m.get("coding_reliability_or_audit") or "").strip():
+                errors.append(f"[{mid}] qualitative_or_mixed model requires `n_analysis` and `coding_reliability_or_audit`")
+            continue
+
+        # Gate 1: Sample Attrition Conservation
+        n_raw = m.get("n_raw")
+        n_an = m.get("n_analysis")
+        reshape = m.get("reshape_mode", "row_filter")
+        steps = m.get("attrition_steps")
+        if not isinstance(n_raw, int) or not isinstance(n_an, int) or n_raw <= 0 or n_an <= 0:
+            errors.append(f"[{mid}] `n_raw` and `n_analysis` must be positive integers")
+        elif reshape == "row_filter":
+            if not isinstance(steps, list):
+                errors.append(f"[{mid}] `attrition_steps` must be a list")
+            else:
+                dropped_sum = 0
+                for st in steps:
+                    d = st.get("dropped")
+                    rsn = str(st.get("reason") or "").strip()
+                    if not isinstance(d, int) or d < 0 or not rsn:
+                        errors.append(f"[{mid}] each attrition step requires non-negative int `dropped` and non-empty `reason`")
+                    else:
+                        dropped_sum += d
+                if n_raw - dropped_sum != n_an:
+                    errors.append(f"[{mid}] Attrition mismatch: n_raw ({n_raw}) - sum(dropped) ({dropped_sum}) != n_analysis ({n_an})")
+        elif reshape == "aggregated_or_imputed":
+            if not str(m.get("unit_conversion_note") or "").strip():
+                errors.append(f"[{mid}] `reshape_mode: aggregated_or_imputed` requires non-empty `unit_conversion_note`")
+        else:
+            errors.append(f"[{mid}] unknown `reshape_mode`: {reshape!r}")
+
+        # Gate 2: Cluster / Pseudoreplication Parity
+        c_unit = str(m.get("cluster_unit") or "").strip()
+        re_spec = str(m.get("random_effects_or_cluster_se") or "").strip()
+        n_clus = m.get("n_clusters")
+        if not c_unit:
+            errors.append(f"[{mid}] missing `cluster_unit`")
+        elif spec_cluster and c_unit.lower() != spec_cluster:
+            errors.append(f"[{mid}] `cluster_unit` ({c_unit!r}) disagrees with design-spec.json ({spec_cluster!r})")
+        if isinstance(n_an, int) and isinstance(n_clus, int):
+            if n_clus > n_an or n_clus <= 0:
+                errors.append(f"[{mid}] invalid `n_clusters` ({n_clus}) relative to `n_analysis` ({n_an})")
+            if n_an > n_clus and (not re_spec or re_spec.lower() in ("none", "iid", "unclustered")):
+                errors.append(
+                    f"[{mid}] Pseudoreplication detected: n_analysis ({n_an}) > n_clusters ({n_clus} {c_unit}), "
+                    f"but `random_effects_or_cluster_se` is {re_spec!r}"
+                )
+        elif c_unit.lower() not in ("single_obs_per_unit", "independent_row"):
+            errors.append(f"[{mid}] must report integer `n_clusters` when `cluster_unit` is {c_unit!r}")
+
+        # Gate 3: Detection / Sampling-Effort Gate
+        det_eff = str(m.get("detection_or_effort_handling") or "").strip()
+        if not det_eff:
+            errors.append(f"[{mid}] missing `detection_or_effort_handling` (specify offset/detection model or 'N/A: <reason>')")
+
+        # Gate 4: Circular-Covariate DAG Gate
+        covs = [str(c).strip() for c in (m.get("covariates") or []) if str(c).strip()]
+        allow_just = str(m.get("dag_allowlist_justification") or "").strip()
+        overlap = [c for c in covs if c.lower() in forbidden_covs]
+        if overlap and not allow_just:
+            errors.append(f"[{mid}] Circular covariate violation: {overlap} listed in `forbidden_circular_covariates` without `dag_allowlist_justification`")
+
+        # Gate 5: Null / Synthetic / PPC Sanity Probe
+        probe = m.get("sanity_probe") or {}
+        if not isinstance(probe, dict) or not str(probe.get("method") or "").strip():
+            if stage == "confirmatory":
+                errors.append(f"[{mid}] confirmatory model requires `sanity_probe` (`method`, `passed`, `summary`)")
+            else:
+                warnings.append(f"[{mid}] exploratory model has no `sanity_probe` yet")
+        elif stage == "confirmatory" and probe.get("passed") is not True:
+            errors.append(f"[{mid}] confirmatory model `sanity_probe.passed` must be true")
+
+        # Gate 6: Paradigm-specific estimate checks
+        ests = m.get("estimates")
+        if not isinstance(ests, list) or not ests:
+            errors.append(f"[{mid}] `estimates` must be a non-empty list")
+            continue
+
+        if paradigm == "bayesian" and stage == "confirmatory" and m.get("ppc_status") != "passed":
+            errors.append(f"[{mid}] confirmatory Bayesian model requires `ppc_status: 'passed'`")
+
+        for est in ests:
+            term = est.get("term") or "?"
+            if not _is_finite_num(est.get("estimate")):
+                errors.append(f"[{mid}:{term}] `estimate` must be a finite number")
+            if paradigm in ("frequentist", "bayesian"):
+                iv = est.get("interval")
+                if not (isinstance(iv, list) and len(iv) == 2 and _is_finite_num(iv[0]) and _is_finite_num(iv[1]) and iv[0] <= iv[1]):
+                    errors.append(f"[{mid}:{term}] `interval` must be [low, high] with low <= high")
+            if paradigm == "frequentist":
+                pv = est.get("p_value")
+                if pv is not None and (not _is_finite_num(pv) or float(pv) < 0.0 or float(pv) > 1.0):
+                    errors.append(f"[{mid}:{term}] frequentist `p_value` must be in [0, 1]")
+            elif paradigm == "bayesian":
+                is_analytic = str(m.get("sampler") or "").lower() in ("analytic", "conjugate")
+                if not is_analytic:
+                    rhat = est.get("rhat")
+                    ess = est.get("ess_bulk")
+                    if not _is_finite_num(rhat) or float(rhat) > 1.05:
+                        if stage == "confirmatory":
+                            errors.append(f"[{mid}:{term}] confirmatory MCMC Bayesian `rhat` must be <= 1.05, got {rhat!r}")
+                        else:
+                            warnings.append(f"[{mid}:{term}] exploratory Bayesian `rhat` missing or > 1.05 ({rhat!r})")
+                    if not _is_finite_num(ess) or float(ess) < 100:
+                        if stage == "confirmatory":
+                            errors.append(f"[{mid}:{term}] confirmatory MCMC Bayesian `ess_bulk` must be >= 100, got {ess!r}")
+                        else:
+                            warnings.append(f"[{mid}:{term}] exploratory Bayesian `ess_bulk` missing or < 100 ({ess!r})")
+            elif paradigm == "information_theoretic":
+                if not _is_finite_num(est.get("delta_ic")) and not _is_finite_num(est.get("weight")):
+                    errors.append(f"[{mid}:{term}] information_theoretic entry requires `delta_ic` or `weight`")
+
+    return errors, warnings
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Validate results-ledger.json across 6 statistical & provenance gates.")
+    ap.add_argument("ledger", type=Path, help="Path to results-ledger.json")
+    ap.add_argument("--design-spec", type=Path, default=None, help="Optional design-spec.json to cross-check cluster_unit & circular covariates")
+    ap.add_argument("--write-hash", action="store_true", help="Compute and stamp canonical ledger_sha256 into ledger on PASS")
+    ap.add_argument("--json", action="store_true", help="Output JSON validation result")
+    args = ap.parse_args(argv)
+
+    if not args.ledger.is_file():
+        print(f"FAIL: ledger file not found: {args.ledger}", file=sys.stderr)
+        return 1
+    if args.design_spec is not None and not args.design_spec.is_file():
+        print(f"FAIL: --design-spec file not found: {args.design_spec}", file=sys.stderr)
+        return 1
+    data = json.loads(args.ledger.read_text(encoding="utf-8-sig"))
+    spec = json.loads(args.design_spec.read_text(encoding="utf-8-sig")) if args.design_spec else None
+
+    errors, warnings = validate_ledger(data, spec)
+    computed_sha = compute_canonical_ledger_hash(data)
+    existing_sha = str(data.get("ledger_sha256") or "").strip()
+
+    if not args.write_hash and existing_sha and existing_sha != computed_sha:
+        errors.append(f"`ledger_sha256` mismatch (recorded={existing_sha[:12]}, computed={computed_sha[:12]}). Re-run with --write-hash.")
+
+    if not errors and args.write_hash:
+        data["ledger_sha256"] = computed_sha
+        args.ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    ok = len(errors) == 0
+    payload = {"ok": ok, "stage": data.get("stage"), "ledger_sha256": computed_sha, "errors": errors, "warnings": warnings}
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        if ok:
+            print(f"PASS: results-ledger.json verified (stage={data.get('stage')}, models={len(data.get('models', []))}, sha256={computed_sha[:12]})")
+            for w in warnings:
+                print(f"  WARN: {w}")
+        else:
+            print("FAIL:\n- " + "\n- ".join(errors), file=sys.stderr)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

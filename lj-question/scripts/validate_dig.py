@@ -40,6 +40,17 @@ def main() -> int:
             errors.append("missing target pattern section")
         if not re.search(r"alternative|竞争解释|替代机制", text, re.I):
             errors.append("missing competing explanation / alternative process")
+        rival_m = re.search(
+            r"(?:^|\n)\s*[-*]?\s*(?:\*\*)?(?:alternative|竞争解释|替代机制|H_alt)(?:\*\*)?\s*[:：]\s*(.+)",
+            text,
+            re.I,
+        )
+        if rival_m and re.match(
+            r"^(?:there\s+is\s+|只是|纯属)?(?:the\s+)?(?:null(?:\s+hypothesis)?|no\s+(?:causal\s+|significant\s+)?(?:effect|relationship|difference)(?:\s+(?:of|on|in|between|across)\b[^;。！!]*)?|random\s+(?:chance|noise|variation)(?:\s+(?:in|across|between)\b[^;。！!]*)?|other(?:\s+unmeasured)?\s+factors?(?:\s+(?:in|across|affecting)\b[^;。！!]*)?|零假说|(?:无|没有)(?:因果|显著)?(?:效应|影响|关系)|随机(?:波动|噪声|变异)(?:所致)?|其他(?:未测)?因素(?:所致)?)[\s。.;；]*$",
+            rival_m.group(1).strip(),
+            re.I,
+        ) and not re.search(r"equivalence|sesoi|等效|最小实质效应", rival_m.group(1), re.I):
+            errors.append(f"pseudo-rival intercepted in explain report: {rival_m.group(1).strip()}")
         if halted:
             if not re.search(r"【下一证据】|missing evidence|所需证据", text, re.I):
                 errors.append("halted report must name the missing evidence required to proceed")

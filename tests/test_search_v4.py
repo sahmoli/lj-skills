@@ -1,0 +1,412 @@
+"""Offline CI regression tests for `lj-search` v4 (Multi-Search, Unicode dedup, stratified RRF, Chinese/CNKI & editorial HTML cockpit)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SUITE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SUITE / "_shared"))
+sys.path.insert(0, str(SUITE / "lj-search" / "scripts"))
+
+import analyze_landscape  # noqa: E402
+import corpus_schema  # noqa: E402
+import discover_sources  # noqa: E402
+import multi_frame  # noqa: E402
+import semantic_screen  # noqa: E402
+
+
+class SearchV4Tests(unittest.TestCase):
+    def test_unicode_multilingual_title_normalization_and_alias_back_registration(self):
+        # Russian Cyrillic, Japanese Kana+Kanji, French diacritics must NOT be stripped empty!
+        ru = corpus_schema.normalize_title_key("Монгольская империя и улус Джучи")
+        ja = corpus_schema.normalize_title_key("モンゴル帝国の駅伝制")
+        fr = corpus_schema.normalize_title_key("Équilibres du territoire et pastoralisme")
+        self.assertIn("монгольская", ru)
+        self.assertIn("モンゴル帝国の駅伝制", ja)
+        self.assertIn("équilibres", fr)
+
+        # Deduplicate must retain non-DOI Russian work AND back-register newly discovered published_doi
+        recs = [
+            {
+                "title": "Монгольская империя и улус Джучи",
+                "authors": ["Иван Иванов"],
+                "year": 2018,
+                "venue": "Вопросы истории",
+                "doi": None,
+                "published_doi": None,
+                "arxiv_id": None,
+                "cited_by_count": 12,
+                "is_retracted": False,
+                "work_type": "journal-article",
+                "routes": ["openalex:search"],
+                "matched_queries": [],
+            },
+            # Record 1: preprint with arxiv_id only
+            {
+                "title": "Adaptive Coexistence Modeling",
+                "authors": ["Jane Doe"],
+                "year": 2024,
+                "venue": "arXiv",
+                "doi": "10.48550/arXiv.2401.12345",
+                "published_doi": None,
+                "arxiv_id": "2401.12345",
+                "cited_by_count": 1,
+                "is_retracted": False,
+                "work_type": "preprint",
+                "routes": ["arxiv:search"],
+                "matched_queries": [],
+            },
+            # Record 2: bridge record with BOTH arxiv_id and published_doi
+            {
+                "title": "Adaptive Coexistence Modeling",
+                "authors": ["Jane Doe"],
+                "year": 2025,
+                "venue": "Conservation Biology",
+                "doi": "10.1111/cobi.99999",
+                "published_doi": "10.1111/cobi.99999",
+                "arxiv_id": "2401.12345",
+                "cited_by_count": 9,
+                "is_retracted": False,
+                "work_type": "journal-article",
+                "routes": ["s2:search"],
+                "matched_queries": [],
+            },
+            # Record 3: arrives later with ONLY published_doi and a slightly extended subtitle
+            {
+                "title": "Adaptive Coexistence Modeling: Extended Empirical Synthesis",
+                "authors": ["Jane Doe"],
+                "year": 2025,
+                "venue": "Conservation Biology",
+                "doi": "10.1111/cobi.99999",
+                "published_doi": "10.1111/cobi.99999",
+                "arxiv_id": None,
+                "cited_by_count": 14,
+                "is_retracted": False,
+                "work_type": "journal-article",
+                "routes": ["crossref:search"],
+                "matched_queries": [],
+            },
+        ]
+        deduped = discover_sources.deduplicate(recs)
+        self.assertEqual(len(deduped), 2)
+        ru_hit = next(r for r in deduped if "Монгольская" in r["title"])
+        self.assertEqual(ru_hit["year"], 2018)
+        merged = next(r for r in deduped if r["doi"] == "10.1111/cobi.99999")
+        self.assertEqual(merged["cited_by_count"], 14)
+        self.assertIn("crossref:search", merged["routes"])
+
+    def test_query_hygiene_and_blind_four_lineage_plan_compilation(self):
+        self.assertEqual(multi_frame.clean_search_phrase("元代杂剧研究"), "元代杂剧")
+        self.assertEqual(multi_frame.clean_search_phrase("study of wildlife compensation"), "wildlife compensation")
+        self.assertEqual(multi_frame.clean_search_phrase("craft of research"), "craft of research")
+        self.assertEqual(multi_frame.clean_search_phrase("瓷器", topic_anchor="元朝"), "元朝 瓷器")
+
+        frames = [
+            {
+                "lineage": "hydrogen", "model": "gemini-4-hydrogen-medium", "status": "ok", "elapsed_sec": 3.1,
+                "frame": {
+                    "coordinate_axes": ["Compensation moral hazard", "Shepherd labor stress"],
+                    "regional_languages": ["en", "fr", "zh"],
+                    "queries": [
+                        {"phrases": ["livestock compensation moral hazard"], "lang": "en", "bucket": "C", "granularity": "macro", "family": "moral_hazard"},
+                        {"phrases": ["effets loup sante bergers"], "lang": "fr", "bucket": "B", "granularity": "micro", "family": "alps_shepherds"},
+                    ],
+                    "cnki_terms": ["食肉动物家畜共存研究", "生态补偿"],
+                    "book_or_primary_leads": ["IUCN Canid Specialist Group Occasional Papers"],
+                },
+            },
+            {
+                "lineage": "codex", "model": "gpt-6.2-sol·medium", "status": "ok", "elapsed_sec": 4.2,
+                "frame": {
+                    "coordinate_axes": ["Compensation moral hazard", "Performance payments"],
+                    "regional_languages": ["en", "sv"],
+                    "queries": [
+                        {"phrases": ["livestock compensation moral hazard", "wildlife damage payment crowding out"], "lang": "en", "bucket": "C", "granularity": "macro", "family": "moral_hazard"},
+                        {"phrases": ["conservation performance payment wolverine"], "lang": "en", "bucket": "A", "granularity": "micro", "family": "perf_pay"},
+                    ],
+                    "cnki_terms": ["人兽冲突补偿"],
+                    "book_or_primary_leads": ["Swedish Sami village compensation archives"],
+                },
+            },
+            {
+                "lineage": "grok", "model": "DeepCheck", "status": "skipped", "error": "desktop closed", "frame": None,
+            },
+            {
+                "lineage": "deepseek", "model": "opencode-go/deepseek-v4.1-flash", "status": "ok", "elapsed_sec": 2.8,
+                "frame": {
+                    "coordinate_axes": ["青藏高原雪豹与牧民共存"],
+                    "regional_languages": ["zh", "en"],
+                    "queries": [
+                        {"phrases": ["雪豹 家畜 补偿 共存研究"], "lang": "zh", "bucket": "A", "granularity": "micro", "family": "tibetan_coexist"},
+                    ],
+                    "cnki_terms": ["青藏高原雪豹", "家畜损失补偿"],
+                    "book_or_primary_leads": ["三江源社区共管评估报告"],
+                },
+            },
+        ]
+        plan = multi_frame.compile_query_plan("食肉动物与家畜共存", frames, max_queries=12)
+        self.assertTrue(any(q["lang"] == "fr" and "hal" in q["target_sources"] for q in plan["queries"]))
+        self.assertTrue(any(q["lang"] == "zh" and "crossref" in q["target_sources"] for q in plan["queries"]))
+        self.assertTrue(any(len(q["framers"]) == 2 for q in plan["queries"]))
+        self.assertTrue(len(plan["cnki_queries"]) >= 1)
+        self.assertIn("SU='食肉动物家畜共存'", plan["cnki_queries"][0]["syntax"])
+
+    def test_source_query_adapter_and_stratified_rrf_prevents_english_flooding(self):
+        # Semantic Scholar strips Boolean syntax; OpenAlex preserves OR grouping
+        s2_q = discover_sources.compile_source_query(["wolf predation", "livestock guarding"], "s2")
+        oa_q = discover_sources.compile_source_query(["wolf predation", "livestock guarding"], "openalex")
+        self.assertNotIn(" OR ", s2_q)
+        self.assertIn(" OR ", oa_q)
+
+        # 5 near-duplicate English queries in SAME family vs 1 Rank-1 French hit
+        en_dup = {
+            "title": "Generic English Compensation Paper",
+            "language": "en",
+            "routes": ["openalex:search"],
+            "matched_queries": [
+                {"query_id": f"Q0{i}", "lang": "en", "bucket": "A", "family": "en:comp_dup", "framers": ["hydrogen"], "rank": 15}
+                for i in range(1, 6)
+            ],
+        }
+        fr_gem = {
+            "title": "Effets du loup sur le travail des bergers",
+            "language": "fr",
+            "routes": ["hal:search"],
+            "matched_queries": [
+                {"query_id": "Q09", "lang": "fr", "bucket": "B", "family": "fr:alps", "framers": ["hydrogen"], "rank": 1}
+            ],
+        }
+        discover_sources.compute_stratified_rrf([en_dup, fr_gem])
+        self.assertGreater(fr_gem["rrf_score"], en_dup["rrf_score"], "Family-capped RRF must not let 5 duplicate English queries beat 1 Rank-1 French hit")
+        self.assertTrue(fr_gem["is_blindspot_gem"])
+
+    def test_analyze_landscape_emits_valid_markdown_and_editorial_html_cockpit(self):
+        sample_ledger = {
+            "schema_version": "lj-search-ledger/v4",
+            "generated_at": "2026-11-26T11:30:00+00:00",
+            "mode": "landscape",
+            "query": "Carnivore-Livestock Coexistence / 食肉动物与家畜共存",
+            "plan_meta": {
+                "framers": [
+                    {"lineage": "hydrogen", "model": "gemini-4-hydrogen-medium", "status": "ok"},
+                    {"lineage": "codex", "model": "gpt-6.2-sol·medium", "status": "ok"},
+                    {"lineage": "grok", "model": "DeepCheck", "status": "ok"},
+                    {"lineage": "deepseek", "model": "opencode-go/deepseek-v4.1-flash", "status": "ok"},
+                ],
+                "cnki_queries": [
+                    {"label": "知网核心主题宽进式", "syntax": "SU='食肉动物' OR SU='雪豹家畜共存'"}
+                ],
+                "book_or_primary_leads": ["Rigg (2001) IUCN Livestock Guarding Dogs Occasional Paper"],
+            },
+            "global_landscape": {
+                "total_indexed": 4200,
+                "by_year": [
+                    {"key": str(y), "count": c}
+                    for y, c in [(2016, 12), (2017, 14), (2018, 15), (2019, 18), (2020, 20), (2021, 22), (2022, 48), (2023, 52), (2024, 58), (2025, 61), (2026, 29)]
+                ],
+            },
+            "query_ledger": [
+                {"query_id": "Q01", "phrases": ["livestock compensation moral hazard"], "lang": "en", "bucket": "C", "framers": ["hydrogen", "codex"], "fetched_total": 15, "clusters_hit": 10, "unique_clusters_contributed": 3, "runs": [{"source": "openalex", "status": "truncated", "count": 15, "total_available": 4200}]},
+                {"query_id": "Q02", "phrases": ["effets loup sante bergers"], "lang": "fr", "bucket": "B", "framers": ["hydrogen"], "fetched_total": 5, "clusters_hit": 4, "unique_clusters_contributed": 4, "runs": [{"source": "hal", "status": "ok", "count": 5, "total_available": 5}]},
+                {"query_id": "Q03", "phrases": ["雪豹 家畜 共存"], "lang": "zh", "bucket": "A", "framers": ["deepseek", "grok"], "fetched_total": 8, "clusters_hit": 6, "unique_clusters_contributed": 5, "runs": [{"source": "crossref", "status": "truncated", "count": 8, "total_available": 140}]},
+            ],
+            "results": [
+                {
+                    "slug": "2015-persson-wolverine", "title": "Paying for an Endangered Predator Leads to Population Recovery",
+                    "authors": ["Jens Persson", "Guillaume Chapron"], "year": 2015, "venue": "Conservation Letters",
+                    "doi": "10.1111/conl.12171", "cited_by_count": 210, "is_retracted": False, "work_type": "journal-article",
+                    "language": "en", "topics": ["Performance Payments", "Pastoral Labor Ergonomics"], "in_local_corpus": True,
+                    "rrf_score": 0.048, "matched_framers": ["hydrogen", "codex", "grok"], "matched_buckets": ["A", "C"],
+                    "matched_langs": ["en"], "is_blindspot_gem": False, "routes": ["openalex:search", "openalex:cocited(n=6)"],
+                    "matched_queries": [{"query_id": "Q01", "lang": "en", "bucket": "C", "framers": ["hydrogen", "codex"]}],
+                },
+                {
+                    "slug": "2022-nicolas-berger", "title": "Effets de la présence du loup sur le travail et la santé des bergers",
+                    "authors": ["Nicolas"], "year": 2022, "venue": "HAL INRAE", "doi": None, "cited_by_count": 4,
+                    "is_retracted": False, "work_type": "repository", "language": "fr", "topics": ["Pastoral Labor Ergonomics"],
+                    "in_local_corpus": False, "rrf_score": 0.031, "matched_framers": ["hydrogen"], "matched_buckets": ["B"],
+                    "matched_langs": ["fr"], "is_blindspot_gem": True, "routes": ["hal:search"],
+                    "matched_queries": [{"query_id": "Q02", "lang": "fr", "bucket": "B", "framers": ["hydrogen"]}],
+                },
+                {
+                    "slug": "2025-li-snow-leopard", "title": "青藏高原三江源雪豹与牧民家畜损失补偿机制评估",
+                    "authors": ["李明", "王华"], "year": 2025, "venue": "生态学报", "doi": "10.5846/stxb20250101",
+                    "cited_by_count": 2, "is_retracted": False, "work_type": "journal-article", "language": "zh",
+                    "topics": ["Tibetan Plateau Pastoralism", "Pastoral Labor Ergonomics"], "in_local_corpus": False,
+                    "rrf_score": 0.029, "matched_framers": ["deepseek", "grok"], "matched_buckets": ["A"],
+                    "matched_langs": ["zh"], "is_blindspot_gem": True, "routes": ["crossref:search"],
+                    "matched_queries": [{"query_id": "Q03", "lang": "zh", "bucket": "A", "framers": ["deepseek", "grok"]}],
+                },
+                {
+                    "slug": "2001-rigg-lgd", "title": "Livestock Guarding Dogs: Their Current Use World Wide",
+                    "authors": ["Robin Rigg"], "year": 2001, "venue": "IUCN", "doi": None, "cited_by_count": 320,
+                    "is_retracted": False, "work_type": "book", "language": "en", "topics": ["Livestock Guarding Dogs"],
+                    "in_local_corpus": False, "rrf_score": 0.025, "matched_framers": ["codex"], "matched_buckets": ["GENRE"],
+                    "matched_langs": ["en"], "is_blindspot_gem": False, "routes": ["doab:monograph"],
+                    "matched_queries": [],
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            lp = Path(tmp) / "ledger.json"
+            mp = Path(tmp) / "landscape.md"
+            hp = Path(tmp) / "landscape.html"
+            lp.write_text(json.dumps(sample_ledger, ensure_ascii=False), encoding="utf-8")
+            rc = analyze_landscape.main(["--ledger", str(lp), "--md-out", str(mp), "--html-out", str(hp)])
+            self.assertEqual(rc, 0)
+            md_txt = mp.read_text(encoding="utf-8")
+            html_txt = hp.read_text(encoding="utf-8")
+            self.assertIn("候选拐点", md_txt)
+            self.assertIn("SU='食肉动物'", md_txt)
+            self.assertIn("Pastoral Labor Ergonomics", md_txt)
+            # Editorial visual tokens & zero white-card rule
+            self.assertIn("#FBF9F6", html_txt)
+            self.assertIn('name="jl-carrier" content="web"', html_txt)
+            self.assertNotIn("#ffffff", html_txt.lower())
+            self.assertIn("exportManifest('fetch')", html_txt)
+            self.assertIn("exportManifest('transcribe')", html_txt)
+
+    def test_v41_relevance_gate_redaction_and_media_manifest(self):
+        self.assertNotIn("SECRET", discover_sources._redact_url("https://api.openalex.org/works?search=test&api_key=SECRET&per-page=5"))
+        recs = [
+            {
+                "title": "后张法预应力施工的关键技术及常见问题分析",
+                "authors": ["Anon"], "year": 2025, "venue": "工程", "work_type": "journal-article",
+                "routes": ["crossref:search"], "matched_framers": ["codex"], "is_blindspot_gem": True,
+            },
+            {
+                "title": "从自然科学基金项目申请看科学问题的凝练",
+                "authors": ["温明章"], "year": 2006, "venue": "科学通报", "work_type": "journal-article",
+                "routes": ["crossref:search"], "matched_framers": ["codex"], "is_blindspot_gem": True,
+            },
+            {
+                "title": "Night Science: How to ask a great scientific question",
+                "authors": ["Itai Yanai"], "year": 2023, "venue": "Night Science Podcast",
+                "work_type": "podcast-interview", "media_url": "https://example.org/ep1.mp3",
+                "routes": ["itunes:podcast"], "matched_framers": [],
+            },
+            {
+                "title": "How to Choose a Good Scientific Problem",
+                "authors": ["Uri Alon"], "year": 2009, "venue": "Molecular Cell",
+                "work_type": "journal-article", "routes": ["openalex:search"], "matched_framers": ["hydrogen"],
+            },
+            {
+                "title": "The Craft of Research, Fourth Edition",
+                "authors": ["Wayne C. Booth"], "year": 2016, "venue": "本地专著",
+                "work_type": "book", "in_local_corpus": True, "routes": ["local:books"],
+            },
+            {
+                "title": "The Craft of Research",
+                "authors": ["Wayne C. Booth"], "year": 1995, "venue": "University of Chicago Press",
+                "work_type": "book", "routes": ["openlibrary:book"],
+            },
+        ]
+        ded = discover_sources.deduplicate(recs)
+        self.assertEqual(len(ded), 5, "Local Fourth Edition and OpenLibrary Craft of Research must collapse into 1 book")
+        craft = next(r for r in ded if "Craft of Research" in r["title"])
+        self.assertTrue(craft.get("in_local_corpus"))
+        discover_sources.apply_relevance_gate(ded, "如何问一个好的科学问题 (How to choose a good scientific problem)", ["科学问题凝练", "good scientific question"])
+        by_t = {r["title"]: r for r in ded}
+        self.assertTrue(by_t["后张法预应力施工的关键技术及常见问题分析"]["is_noise"])
+        self.assertFalse(by_t["后张法预应力施工的关键技术及常见问题分析"]["is_blindspot_gem"])
+        self.assertFalse(by_t["从自然科学基金项目申请看科学问题的凝练"]["is_noise"])
+        self.assertFalse(by_t["Night Science: How to ask a great scientific question"]["is_noise"])
+        self.assertFalse(by_t["How to Choose a Good Scientific Problem"]["is_noise"], "Topic-aware stoplist must keep 'scientific problem'!")
+        mm = discover_sources.build_media_manifest(ded)
+        self.assertEqual(len(mm["items"]), 1)
+        self.assertEqual(mm["items"][0]["audio_url"], "https://example.org/ep1.mp3")
+
+    def test_v50_deep_research_seed_semantic_screening_and_facet_balanced_t1(self):
+        md_seed = (
+            "# Deep Research Report\n"
+            "- Seminal essay: [You and Your Research](https://www.cs.virginia.edu/~robins/YouAndYourResearch.html)\n"
+            "- Podcast: [Night Science Episode on Good Questions](https://podcasts.apple.com/us/podcast/night-science/id1555555555)\n"
+            "- Root link to ignore: [Google](https://google.com/)\n"
+            "- Key DOI: https://doi.org/10.1016/j.molcel.2009.09.013 and *Ignorance: How It Drives Science* by Stuart Firestein.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / "dr-seed.md"
+            sp.write_text(md_seed, encoding="utf-8")
+            recs, dois, books = discover_sources.parse_seed_report(sp)
+        self.assertIn("10.1016/j.molcel.2009.09.013", dois)
+        self.assertTrue(any("Ignorance: How It Drives Science" in b for b in books))
+        urls = [r.get("source_url") for r in recs]
+        self.assertNotIn("https://google.com/", urls)
+        self.assertTrue(any(r["work_type"] == "podcast-interview" and "deep-research:report" in r["routes"] for r in recs))
+
+        # Semantic screener JSON extraction & prompt builder
+        extracted = semantic_screen._extract_json_payload('```json\n{"scores":[{"id":0,"score":3,"facet":"monograph","reason":"经典选题专著"}]}\n```')
+        self.assertIsNotNone(extracted)
+        self.assertEqual(extracted["scores"][0]["score"], 3)
+        prompt = semantic_screen.build_screening_prompt("如何问好科学问题", "Exclude subfield question lists", [{"idx": 0, "title": "How to Choose a Good Scientific Problem", "work_type": "journal-article"}])
+        self.assertIn("subterranean biology", prompt)
+
+        # Facet-balanced T1 + strict semantic_score=0 noise quarantine
+        results = []
+        for i in range(8):
+            results.append({
+                "slug": f"p{i}", "title": f"Core Metascience Paper {i}", "authors": ["A"], "year": 2020,
+                "venue": "Nature", "cited_by_count": 500 - i * 10, "work_type": "journal-article",
+                "semantic_score": 3, "semantic_reason": "核心科学选题元研究", "routes": ["openalex:search"],
+            })
+        results.extend([
+            {
+                "slug": "b1", "title": "The Craft of Research", "authors": ["Booth"], "year": 2016,
+                "venue": "本地专著", "cited_by_count": 0, "work_type": "book", "in_local_corpus": True,
+                "semantic_score": 3, "semantic_reason": "经典研究方法专著", "routes": ["local:books"],
+            },
+            {
+                "slug": "m1", "title": "Stuart Firestein Interview on Ignorance", "authors": ["Firestein"], "year": 2024,
+                "venue": "Mindscape", "cited_by_count": 0, "work_type": "podcast-interview",
+                "semantic_score": 3, "semantic_reason": "高质量无知深度访谈", "routes": ["deep-research:report"],
+            },
+            {
+                "slug": "n1", "title": "Fundamental research questions in subterranean biology", "authors": ["X"], "year": 2020,
+                "venue": "Biol Rev", "cited_by_count": 116, "work_type": "journal-article",
+                "semantic_score": 0, "semantic_reason": "窄领域问题清单非方法论", "routes": ["openalex:search"],
+            },
+            {
+                "slug": "t3", "title": "General philosophy of logic", "authors": ["Y"], "year": 2019,
+                "venue": "Synthese", "cited_by_count": 30, "work_type": "journal-article",
+                "semantic_score": 1, "semantic_reason": "仅边缘背景相关", "routes": ["openalex:search"],
+            },
+        ])
+        stats = analyze_landscape.analyze_ledger({"query": "如何问一个好的科学问题", "results": results})
+        t1_papers = [r for r in stats["tier1"] if r["work_type"] == "journal-article"]
+        t1_slugs = {r["slug"] for r in stats["tier1"]}
+        noise_slugs = {r["slug"] for r in stats["noise_filtered"]}
+        t3_slugs = {r["slug"] for r in stats["tier3_excluded"]}
+        self.assertEqual(len(t1_papers), 6, "Facet cap must limit papers in T1 to 6 so books & interviews aren't crowded out")
+        self.assertIn("b1", t1_slugs)
+        self.assertIn("m1", t1_slugs)
+        self.assertIn("DR种子", next(r for r in stats["tier1"] if r["slug"] == "m1")["triage_reason"])
+        self.assertIn("n1", noise_slugs)
+        self.assertNotIn("n1", t1_slugs)
+        self.assertIn("t3", t3_slugs)
+
+    def test_v51_seed_first_yaml_aliases_and_url_local_dedup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw_root = Path(tmp) / "10_raw"
+            txt_dir = raw_root / "media" / "texts" / "good-scientific-questions"
+            txt_dir.mkdir(parents=True)
+            (txt_dir / "2004-07-01-MichaelNielsen-长文-有效研究的原则.md").write_text(
+                '---\ntitle: "Principles of Effective Research"\naliases: ["有效研究的原则", "Principles of Effective Research"]\nurl: "https://michaelnielsen.org/blog/principles-of-effective-research/"\n---\n# 有效研究的原则\n',
+                encoding="utf-8",
+            )
+            recs = [
+                {"title": "Principles of Effective Research", "authors": ["Michael Nielsen"], "year": 2004, "work_type": "talk-essay"},
+                {"title": "有效研究的原则", "authors": ["Michael Nielsen"], "year": 2004, "work_type": "talk-essay"},
+                {"title": "Brand New Unowned Paper", "authors": ["Jane Roe"], "year": 2025, "work_type": "journal-article"},
+            ]
+            discover_sources.mark_local_holdings(recs, None, raw_root)
+            self.assertTrue(recs[0]["in_local_corpus"], "English title must match YAML title in Chinese filename .md")
+            self.assertTrue(recs[1]["in_local_corpus"], "Chinese alias must match YAML aliases list")
+            self.assertFalse(recs[2]["in_local_corpus"])
+
+
+if __name__ == "__main__":
+    unittest.main()

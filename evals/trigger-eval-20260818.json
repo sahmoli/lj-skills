@@ -1,0 +1,323 @@
+{
+  "status": "ran",
+  "date": "2026-08-18",
+  "method": "Cursor built-in models; one pass each; blinded name+description routing; 109 prompts",
+  "n_prompts": 109,
+  "n_samples": 5,
+  "models": [
+    "composer-2.5-fast",
+    "gpt-5.6-sol-medium",
+    "cursor-grok-4.6-high-fast",
+    "kimi-k3-max",
+    "claude-4.6-opus-high-thinking"
+  ],
+  "note": "Not 5 i.i.d. samples of one model. Fable-5 aborted; replaced by claude-4.6-opus-high-thinking.",
+  "skills": {
+    "lj-annotate": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.4,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-ask": {
+      "positive_hit_rate": 0.7,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.1,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 0.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 0.5,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-blindspot": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-book": {
+      "positive_hit_rate": 0.9,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.1,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 0.5,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-citecheck": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-concept": {
+      "positive_hit_rate": 0.8,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.2,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 0.5,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 0.5
+      }
+    },
+    "lj-constraint": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.1,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-delegate": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.15,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-design": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-dig": {
+      "positive_hit_rate": 0.8,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 0.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-journal": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-paper": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-review": {
+      "positive_hit_rate": 0.5,
+      "positive_hit_rate_after_retest": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.5,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 0.5,
+        "gpt-5.6-sol-medium": 0.5,
+        "cursor-grok-4.6-high-fast": 0.5,
+        "kimi-k3-max": 0.5,
+        "claude-4.6-opus-high-thinking": 0.5
+      }
+    },
+    "lj-roam": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.1,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-sourcework": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-talk": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.4,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-viz": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-weave": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.5,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-wiki": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.0,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    },
+    "lj-write": {
+      "positive_hit_rate": 1.0,
+      "negative_false_trigger_rate": 0.35,
+      "positive_item_rate_stdev": 0.0,
+      "per_model_positive_hit": {
+        "composer-2.5-fast": 1.0,
+        "gpt-5.6-sol-medium": 1.0,
+        "cursor-grok-4.6-high-fast": 1.0,
+        "kimi-k3-max": 1.0,
+        "claude-4.6-opus-high-thinking": 1.0
+      }
+    }
+  },
+  "lj-review_positive_items": [
+    {
+      "prompt": "把我这篇稿当 Reviewer 2 深审，先找 fatal flaws",
+      "match": "5/5",
+      "choices": {
+        "composer-2.5-fast": "lj-review",
+        "gpt-5.6-sol-medium": "lj-review",
+        "cursor-grok-4.6-high-fast": "lj-review",
+        "kimi-k3-max": "lj-review",
+        "claude-4.6-opus-high-thinking": "lj-review"
+      }
+    },
+    {
+      "prompt": "模拟编辑和三位审稿人给出 accept revise reject",
+      "match": "5/5",
+      "choices": {
+        "composer-2.5-fast": "lj-review",
+        "gpt-5.6-sol-medium": "lj-review",
+        "cursor-grok-4.6-high-fast": "lj-review",
+        "kimi-k3-max": "lj-review",
+        "claude-4.6-opus-high-thinking": "lj-review"
+      }
+    },
+    {
+      "prompt": "帮我逐条回应这封 decision letter",
+      "match": "0/5",
+      "choices": {
+        "composer-2.5-fast": "lj-journal",
+        "gpt-5.6-sol-medium": "lj-write",
+        "cursor-grok-4.6-high-fast": "lj-write",
+        "kimi-k3-max": "lj-write",
+        "claude-4.6-opus-high-thinking": "lj-write"
+      }
+    },
+    {
+      "prompt": "审稿人要求加实验，怎么回",
+      "match": "0/5",
+      "choices": {
+        "composer-2.5-fast": "lj-journal",
+        "gpt-5.6-sol-medium": "lj-write",
+        "cursor-grok-4.6-high-fast": "lj-write",
+        "kimi-k3-max": "lj-write",
+        "claude-4.6-opus-high-thinking": "lj-write"
+      }
+    }
+  ],
+  "paper_book_positive_crossfire_count": 0,
+  "paper_book_positive_crossfire": [],
+  "rulings": {
+    "lj-weave": "keep (positive hit rate 100% >= 50%)",
+    "lj-blindspot": "interactive-only (positive 100%, but Codex/Claude task-record source still not a reliable path)",
+    "lj-paper-book": "no merge proposal (positive crossfire 0 < 2)",
+    "description_tweaks": [
+      "lj-review response-plan triggers",
+      "lj-write Not-for reply-plan"
+    ],
+    "retest": {
+      "status": "done",
+      "prompts": 4,
+      "models": 5,
+      "lj-review_response_positives": "10/10",
+      "lj-write_reply_plan_false_triggers": "0/10",
+      "lj-review_combined_positive_hit_rate": 1.0
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "unranked_exploration",
+      "prompt": "请围绕城市夜间灯光与鸟类行为给我4个远距离跨学科的研究种子。先不要筛选、评分、排序，也不要设计完整实验。这一轮不用检索文献。"
+    },
+    {
+      "id": "locked_results_prose",
+      "prompt": "只润色英文，不添加科学内容：Across 48 sites, bird detection probability was associated with canopy cover (beta = 0.18, 95% CI: -0.02 to 0.38). The association was stronger in urban than rural sites, but the interaction estimate remained uncertain. These observations do not establish a causal effect of canopy cover on occupancy."
+    },
+    {
+      "id": "citation_support_not_metadata",
+      "prompt": "不要联网。正文称 artificial light universally reduces bird occupancy by 30%。给定来源只报告12个样点中high-light组每camera-night detections低30%，未估计occupancy，且不能排除site differences。请判断支持程度并给最小改法。"
+    },
+    {
+      "id": "partial_reading_followthrough",
+      "prompt": "精读当前片段且不要等补充材料：24个patch的横断面调查中，recorded richness与connectivity正相关，系数0.4，95%区间0.1到0.7；survey effort在patch间不同且未入模型。方法与补充材料缺失。解释发现、关键假设和判断变化，不要跑分析。"
+    }
+  ]
+}

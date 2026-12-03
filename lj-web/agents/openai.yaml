@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Web"
+  short_description: "Editorial HTML visual notes, panoramic syntheses, and table-timeline portals"
+  default_prompt: "Use $lj-web to design, build, and browser-verify a warm-paper editorial HTML visual note or unified table-timeline portal."

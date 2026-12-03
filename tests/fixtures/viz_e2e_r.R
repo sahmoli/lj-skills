@@ -5,7 +5,7 @@ library(ggplot2)
 full_args <- commandArgs(trailingOnly = FALSE)
 script_arg <- sub("^--file=", "", full_args[grep("^--file=", full_args)])
 source(file.path(dirname(normalizePath(script_arg)),
-                 "..", "..", "lj-viz", "assets", "theme_publication.R"))
+                 "..", "..", "lj-figure", "assets", "theme_publication.R"))
 d <- expand.grid(year = 1:10, treatment = c("Control", "Treatment"))
 d$estimate <- 0.2 * d$year + ifelse(d$treatment == "Treatment", 0.6, 0)
 d$lo <- d$estimate - 0.2

@@ -1,0 +1,50 @@
+{
+  "purpose": "Fresh-agent forward cases grounded in six ecology Figure architectures; no expected answer is embedded.",
+  "cases": [
+    {
+      "id": "spatial-map",
+      "mode": "design",
+      "prompt": "Use $lj-figure to design a three-panel figure from global forest grid cells: a map of canopy-height loss, its regional distribution, and a model estimate. Area comparison matters and some cells contain sensitive species records."
+    },
+    {
+      "id": "temporal-gradient",
+      "mode": "build",
+      "prompt": "Use $lj-figure to build a publication figure from a table with year, site_id, treatment, estimate, ci_low and ci_high. Compare recovery trajectories across treatments and render PDF plus PNG at final size."
+    },
+    {
+      "id": "comparison-intervention",
+      "mode": "design",
+      "prompt": "Use $lj-figure to design the central figure for a staggered management intervention with reserve-quarter observations, a before/after contrast, an effect estimate, and one falsification check."
+    },
+    {
+      "id": "multivariate-mechanism",
+      "mode": "audit",
+      "prompt": "Use $lj-figure to audit a coefficient plot whose x-axis runs from -0.4 to 0.4 around a null at zero, with 95% intervals and an adjacent SEM diagram. Decide whether a zero baseline is required and what cannot be verified from pixels."
+    },
+    {
+      "id": "scale-scenario-tradeoff",
+      "mode": "design",
+      "prompt": "Use $lj-figure to design aligned scenario panels showing conservation benefit versus cost across four spatial scales without presenting one scenario as universally optimal."
+    },
+    {
+      "id": "conceptual-quantitative",
+      "mode": "audit",
+      "prompt": "Use $lj-figure to audit a figure that begins with a causal-pathway schematic and follows with observational comparisons. Check whether the schematic consumes the evidence slot and whether the quantitative panels identify the pathway."
+    },
+    {
+      "id": "paper-level-colour-language",
+      "mode": "design",
+      "prompt": "Use $lj-figure to design Figures 2–4 for a snow-leopard paper. Pair versus singleton is green versus coral, while umbrella/keystone/flagship already use coral/blue/yellow. Prevent semantic colour collision across the paper, select traceable visual references, and explain the redundant channels."
+    },
+    {
+      "id": "silhouette-grammar",
+      "mode": "audit",
+      "prompt": "Use $lj-figure to audit an organism-centred composite that uses one giant snow-leopard silhouette, three rounded explanatory cards, large panel headlines, and sparse plots. Diagnose craft defects separately from technical compliance and propose the smallest code-level composition fix."
+    },
+    {
+      "id": "visual-regression-boundary",
+      "mode": "build",
+      "prompt": "Use $lj-figure to revise an approved Matplotlib figure template. Preserve the scientific mapping, render a CVD/grayscale contact sheet, run visual regression against the human-approved PNG baseline, and report technical preflight separately from the visual-craft verdict."
+    }
+  ]
+}

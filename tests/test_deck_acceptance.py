@@ -21,8 +21,8 @@ from pptx import Presentation
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DECK = ROOT / "lj-talk" / "scripts" / "deck.py"
-RENDER = ROOT / "lj-talk" / "scripts" / "render_deck.py"
+DECK = ROOT / "lj-pptx" / "scripts" / "deck.py"
+RENDER = ROOT / "lj-pptx" / "scripts" / "render_deck.py"
 
 
 def digest(path: Path) -> str:

@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Cite"
+  short_description: "Dual-registry citation verification, retraction screening, and passage-support audit"
+  default_prompt: "Use $lj-cite to extract citations and attached claims, verify bibliographic integrity and retractions across registries, audit full-text passage support and denominators, and emit verified.bib."

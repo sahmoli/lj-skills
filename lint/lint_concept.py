@@ -1,4 +1,4 @@
-"""Lint a lj-concept output page (legacy wiki/concepts/<slug>.md OR D:/hub/20_wiki/notes/<slug>.md).
+"""Lint a lj-concept output page (legacy wiki/concepts/<slug>.md OR <vault-root>/20_wiki/notes/<slug>.md).
 
 Hard gates (FAIL):
   Legacy wiki-knowledge format (type: concept without Hub privacy/provenance fields):
@@ -6,7 +6,7 @@ Hard gates (FAIL):
     - every '## Key Claims' bullet carries a provenance marker
     - no unfilled template tell-tale
 
-  D:/hub/20_wiki clean-room Zettelkasten format (type: zettel, or Hub provenance/privacy keys present):
+  Vault 20_wiki clean-room Zettelkasten format (type: zettel, or Hub provenance/privacy keys present):
     - YAML frontmatter with title / type / provenance / privacy
     - provenance in {ai-draft, source, meeting, juan-confirmed}
     - privacy in {private, lab-internal, public-candidate, published}

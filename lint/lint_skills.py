@@ -177,16 +177,18 @@ def validate_skills(suite: str):
             missing = set(entries) - set(skills)
             if missing:
                 findings.append(Finding(FAIL, "skill.profile_source", profile, f"missing source skills: {sorted(missing)}"))
-        # Profile link-closure check: core skills and their references must not link into optional-only skills
+        # Profile link-closure check: core skills (docs + scripts) must not relative-link or import optional-only skills
         for cname in sorted(expected & set(skills)):
             cdir = skills[cname]
-            md_files = [os.path.join(cdir, "SKILL.md")]
-            rdir = os.path.join(cdir, "references")
-            if os.path.isdir(rdir):
-                for root_d, _, fns in os.walk(rdir):
-                    md_files.extend(os.path.join(root_d, fn) for fn in fns if fn.endswith(".md"))
-            for mf in md_files:
-                mtxt = open(mf, encoding="utf-8", errors="ignore").read()
+            scan_files = [os.path.join(cdir, "SKILL.md")]
+            for sub in ("references", "scripts"):
+                sdir = os.path.join(cdir, sub)
+                if os.path.isdir(sdir):
+                    for root_d, _, fns in os.walk(sdir):
+                        scan_files.extend(os.path.join(root_d, fn) for fn in fns if fn.endswith((".md", ".py")))
+            for mf in scan_files:
+                with open(mf, encoding="utf-8", errors="ignore") as mfh:
+                    mtxt = mfh.read()
                 for opt_name in sorted(optional_set):
                     if re.search(rf"(?:\.\./)+{re.escape(opt_name)}/", mtxt):
                         rel_mf = os.path.relpath(mf, suite)

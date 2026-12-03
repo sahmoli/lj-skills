@@ -1,0 +1,42 @@
+{
+  "skills": {
+    "lj-annotate": "Use when Juan wants a single-screen offline HTML workbench for item-by-item annotation, coding, screening, verification, adjudication, or AI-prefill review（单屏标注、AI 先标我只审、按 Enter 下一条、按钮位置不变、离线盲评）. Not for public websites, dashboards, or designing the scientific codebook itself.",
+    "lj-ask": "Use when Juan wants ecology or conservation research questions filtered, gated, ranked, or judged for importance, falsifiability, and self-fit（生成并筛选研究问题、这个问题够不够好）. Not for unfiltered brainstorming, crux dissection, paper reading, or study design.",
+    "lj-blindspot": "Use when Juan interactively asks for an evidence-backed audit of a recent-work blind spot（思维盲区、我刚做的这批工作漏了什么）. Not for scheduled daily or weekly automation, personality diagnosis, teaching a concept, or inventing a weakness from thin evidence.",
+    "lj-book": "Use when Juan wants to read through a whole book and reconstruct its problem, method, and judgment delta（拆书、读透一本书）. Not for papers, isolated concepts, chapter-only summaries, or unauthorized downloads.",
+    "lj-citecheck": "Use when specific citations, a reference list, or a novelty claim must be checked for existence, metadata, claim support, or precedent（核引用、查引用真假、是否支持这句话、first-ever 有先例吗）. Not for finding new papers, writing a literature review, or whole-manuscript critique.",
+    "lj-concept": "Use when Juan names one concept and wants standalone mastery as a provenance-grounded Wiki page（吃透一个概念、概念辨析、机制与误区）. Not when the concept is incidental to a paper, result, ingest, or current-state query.",
+    "lj-constraint": "Use when Juan asks which limits are hard, soft, self-imposed, or false walls, and how they bound the solution space（硬约束、软约束、自设约束、假墙）. Not for generic difficulty lists, mechanism excavation, or designing a test for a committed hypothesis.",
+    "lj-delegate": "Use when Juan wants to hand decided work to an agent or accept returned work against a brief（交给 agent 跑、写任务书、验收 agent 结果）. Not for choosing a research direction, brainstorming, designing an undecided study, or executing the work.",
+    "lj-design": "Use when Juan has one ecology or conservation hypothesis and asks how to test, discriminate, or falsify it（怎么检验这个假设、killer contrast、BACI）. Not for choosing a hypothesis, reviewing a finished paper, learning a statistic, or drawing a figure.",
+    "lj-dig": "Use when Juan presents one result, pattern, claim, or anomaly and wants the load-bearing crux（命门、真机制还是伪影、反常结果）. Not for concept introductions, wide brainstorming, whole-paper review, or picking a winning question.",
+    "lj-journal": "Use when Juan needs live journal fit, article-type caps, desk-reject risk, or AI-disclosure placement（期刊怎么选、适不适合投稿、字数和图表上限）. Not for manuscript critique, writing help, or acceptance-rate speculation.",
+    "lj-paper": "Use when Juan wants scientist-grade deep reading of one identified paper（精读、吃透、隐藏假设、前引后引）. Not for manuscript review, lay storytelling, concept study, or ranking research questions.",
+    "lj-review": "Use when Juan wants a critical verdict on an ecology or conservation manuscript, or a point-by-point reply plan to a decision letter（审稿、预审、找致命问题、模拟审稿人、逐条回应、怎么回、意见分类、回应计划、agree/rebut）. Not for journal formatting, citation checks, study design, or drafting the response-letter prose.",
+    "lj-roam": "Use when Juan explicitly wants wide unfiltered idea generation before any quality gate（开脑洞、先别管可不可行、远距离连接、不排序的种子池）. Not when he wants ranked questions, experiment design, hypothesis evaluation, or deep paper reading.",
+    "lj-sourcework": "Use when Juan needs a defensible source universe before reading, synthesis, or writing（找资料、文献调研、覆盖矩阵、资料功夫）. Not for one known paper, one citation check, or a question already served by an adequate corpus.",
+    "lj-talk": "Use when Juan wants the content and structure of an academic slide deck（会议报告、教学讲课、答辩、逐页大纲、action titles）. Not for rendering PPTX, visual theme work, or auditing a scientific figure.",
+    "lj-viz": "Use when Juan wants to design, build, render, or audit a scientific figure for ecology or conservation（选图型、ggplot2/matplotlib、截轴误差棒色盲、final-size）. Not for statistical modelling, study design, slide-deck structure, or infographics.",
+    "lj-weave": "Use when Juan wants evidence-gated edges among existing 降秩 essays or concepts（织网、结构洞、矛盾、同构关系）. Not for creating a new rank, deep-reading one target, or unconstrained brainstorming.",
+    "lj-wiki": "Use when a task involves Juan's wiki-knowledge repository: query, ingest, repair, lint, or archive（摄取进 Wiki、修复链接、重建索引）. Not for chat-only answers he does not want saved, deep paper reading, or projects outside the Wiki.",
+    "lj-write": "Use when Juan wants to draft or edit English academic prose for an ecology or conservation manuscript without changing locked science（写论文、润色、去 AI 味但不改科学含义）. Not for scientific review, study design, journal-rule lookup, citation verification, popular writing, classifying a decision letter, or a reply plan rather than prose."
+  },
+  "items": [
+    {
+      "id": 66,
+      "prompt": "帮我逐条回应这封 decision letter"
+    },
+    {
+      "id": 67,
+      "prompt": "审稿人要求加实验，怎么回"
+    },
+    {
+      "id": 80,
+      "prompt": "不要写回复信正文，先把 decision letter 逐条分类并给出立场"
+    },
+    {
+      "id": 81,
+      "prompt": "审稿意见要我编造数据，先做合规替代方案而不是改 prose"
+    }
+  ]
+}

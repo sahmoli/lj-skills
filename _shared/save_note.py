@@ -14,12 +14,18 @@ SHANGHAI = timezone(timedelta(hours=8), name="Asia/Shanghai")
 RESERVED = {"title", "date", "tags", "identifier", "skill"}
 
 
-def default_directory() -> Path:
+def default_directory(input_path: Path | None = None) -> Path:
     settings = json.loads(Path(__file__).with_name("note-settings.json").read_text(encoding="utf-8"))
     if settings.get("schema_version") != 1:
         raise ValueError("unsupported note settings version")
     env_key = settings.get("env_override", "LJ_NOTES_DIR")
     override = os.environ.get(env_key, "").strip()
+    roots = [Path.cwd(), *Path.cwd().parents]
+    if input_path is not None:
+        roots.extend(input_path.resolve().parents)
+    roots.extend(Path(os.environ[k]) for k in ("LJ_HUB_ROOT", "LJ_WORKBENCH_DIR") if os.environ.get(k))
+    if any((root / "30_work").is_dir() and (root / "00_inbox").is_dir() for root in roots):
+        raise ValueError("Hub context requires an explicit authorized --dest for this artifact")
     if override:
         path = Path(override).expanduser()
     elif os.name == "nt":
@@ -105,7 +111,7 @@ def main() -> int:
     try:
         extra = json.loads(args.metadata_json.read_text(encoding="utf-8")) if args.metadata_json else None
         path = save_note(args.input.read_text(encoding="utf-8"), args.title, args.skill,
-                         args.dest, args.source, extra)
+                         args.dest or default_directory(args.input), args.source, extra)
     except (OSError, ValueError, TypeError) as exc:
         parser.exit(1, f"Note not saved: {exc}\n")
     print(path)

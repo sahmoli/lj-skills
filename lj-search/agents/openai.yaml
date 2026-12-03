@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Search"
+  short_description: "Blind 4-lineage Multi-Search, multilingual query ledgers, and bibliometric cockpit"
+  default_prompt: "Use $lj-search to run blind parallel Multi-Search framing, multi-database discovery with full query-to-hit provenance, and render a one-screen bibliometric landscape dashboard plus manifest.json."

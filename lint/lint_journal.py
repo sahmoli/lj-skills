@@ -108,13 +108,17 @@ def lint_journal(path):
                 if not isinstance(cap_entry, dict):
                     out.append(Finding(FAIL, "journal.caps_shape", name, f"caps.{art_type} must be a mapping of limit fields"))
 
-    allowed_conf = {"official", "secondary", "inferred", "unknown"}
+    allowed_conf = {"official_pdf", "official", "secondary", "inferred", "unknown"}
+    allowed_enforced = {"initial_submission", "revision_only", "acceptance", None, ""}
     backlog = 0
     for p, leaf in _walk(data):
         conf, val = leaf.get("confidence"), leaf.get("value")
         if conf not in allowed_conf:
             out.append(Finding(FAIL, "journal.confidence_enum", name, f"{p}: invalid confidence={conf!r}"))
-        if conf in ("official", "secondary") and not _empty(val):
+        enf = leaf.get("enforced_at")
+        if enf not in allowed_enforced:
+            out.append(Finding(FAIL, "journal.enforced_at_enum", name, f"{p}: invalid enforced_at={enf!r}"))
+        if conf in ("official_pdf", "official", "secondary") and not _empty(val):
             if _empty(leaf.get("source_url")):
                 out.append(Finding(WARN, "journal.provenance", name, f"{p}: confidence={conf} but no source_url"))
             if _empty(leaf.get("last_verified")):

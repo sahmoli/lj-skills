@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Fetch"
+  short_description: "Legal OA full-text cascade, dual-axis PDF verification, and local OCR"
+  default_prompt: "Use $lj-fetch to acquire verified legal full-text PDFs/JATS XML from a manifest or wanted note, separate supplements, convert to page-anchored Markdown with auto-OCR, and log provenance."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Workflow"
+  short_description: "Orchestrate the 5 canonical end-to-end lj-skills research, synthesis, manuscript, review, and teaching workflows"
+  default_prompt: "Use $lj-workflow to select the right WF01-WF05 playbook, run each atomic lj-* stage with disk-artifact handoffs, and pause at every human gate."

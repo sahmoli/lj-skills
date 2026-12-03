@@ -1,0 +1,4 @@
+interface:
+  display_name: "LJ Analyze"
+  short_description: "Quantitative & Bayesian analysis audit, pseudoreplication guard, and SHA-256 results ledger"
+  default_prompt: "Use $lj-analyze to audit data cleaning and statistical models against design-spec.json, verify attrition, clustering, circularity, and sanity probes, and emit a locked results-ledger.json."

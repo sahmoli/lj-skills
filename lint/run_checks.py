@@ -36,69 +36,106 @@ from lint_concept import lint_concept   # noqa: E402
 from lint_journal import lint_journal   # noqa: E402
 from lint_skills import validate_routing_contracts, validate_skills  # noqa: E402
 
-DEFAULT_CONCEPTS = os.environ.get("LJ_WIKI_NOTES_DIR", "D:/hub/20_wiki/notes")
+DEFAULT_CONCEPTS = os.environ.get("LJ_WIKI_NOTES_DIR", "wiki/notes")
 FIXTURES = os.path.join(SUITE, "tests", "fixtures")
 
-# Advisory phrase audit across the 12 active public skills. Missing phrases emit WARN only;
+# Advisory phrase audit across the 18 active public skills. Missing phrases emit WARN only;
 # structural checks, routing contracts, and behavior fixtures remain the blocking gate.
 GUARDRAILS = {
     "lj-question/SKILL.md": [
         "Explore", "Select", "Explain", "Constraints",
         "roam-engine.md", "question-engine.md", "dig-engine.md", "constraint-lenses.md",
-        "precedent check",
+        "precedent check", "Proxy-Circularity",
     ],
-    "lj-evidence/SKILL.md": [
-        "Build", "Fulltext", "Verify",
-        "fetch_oa.py", "pdf_to_md.py", "resolve_citation.py",
-        "Metadata establishes identity, not claim support",
-        "Never automate Sci-Hub or bypass paywalls",
-        "OA access does not grant public redistribution",
+    "lj-search/SKILL.md": [
+        "discover_sources.py", "search_local_corpus.py", "validate_dossier.py",
+        "work_cluster_id", "privacy: private", "manifest.json",
     ],
-    "lj-design/SKILL.md": [
-        "estimand", "competing predictions", "falsifier", "decisive contrast",
-        "design-engine.md", "Do not invent sample size",
-    ],
-    "lj-review/SKILL.md": [
-        "distinguish defects from preferences", "smallest honest repair",
-        "lj-evidence", "lj-write",
-        "Grant-review material remains out of scope", "validate_report.py",
-    ],
-    "lj-write/SKILL.md": [
-        "Render the supplied science faithfully", "prose-engine.md",
-        "content gap", "citation attachment", "Do not fill gaps with new analyses",
-    ],
-    "lj-viz/SKILL.md": [
-        "Medium & Palette Scope Guard", "medium: paper",
-        "Do not invent data", "Inspect the actual render at its intended size",
-        "validate_manifest.py", "preflight_figure.py",
-    ],
-    "lj-concept/SKILL.md": [
-        "define / distinguish / predict / intervene",
-        "exclusions.md", "domain-ecology.md",
-        "⚠待核", "references/weave-engine.md",
-    ],
-    "lj-talk/SKILL.md": [
-        "Medium Scope Guard", "editable `.pptx`",
-        "engineplan", "teaching-handoff.md", "deck-acceptance.md",
-        "Preserve scientific claims",
+    "lj-fetch/SKILL.md": [
+        "fetch_oa.py", "verify_pdf.py", "pdf_to_md.py", "ingest_local.py",
+        "Sci-Hub", "fetch-state.json", "_provenance.jsonl",
     ],
     "lj-read/SKILL.md": [
         "partial coverage", "paper-engine.md", "coverage-map.md",
-        "x → f → f(x)",
+        "x → f → f(x)", "extract_rcs.py",
         "validate_companion.py", "validate_note.py",
+    ],
+    "lj-synthesis/SKILL.md": [
+        "dossier", "matrix", "waterline",
+        "build_matrix.py", "verify_synthesis.py", "validate_weave.py",
+        "work_cluster_id",
+    ],
+    "lj-design/SKILL.md": [
+        "estimand", "competing predictions", "falsifier", "decisive contrast",
+        "design-engine.md", "design-spec.json", "Do not invent sample size",
+    ],
+    "lj-analyze/SKILL.md": [
+        "exploratory", "confirmatory", "frequentist", "bayesian",
+        "validate_analysis.py", "results-ledger.json", "Pseudoreplication",
+    ],
+    "lj-figure/SKILL.md": [
+        "Medium & Palette Scope Guard", "medium: paper",
+        "Do not invent data", "preflight_figure.py", "validate_manifest.py",
+    ],
+    "lj-write/SKILL.md": [
+        "Render the supplied science faithfully", "prose-engine.md",
+        "content gap", "check_drift.py", "Do not fill gaps with unrequested analyses",
+    ],
+    "lj-cite/SKILL.md": [
+        "Existence ≠ Support", "extract_citations.py", "verify_claims.py",
+        "validate_report.py", "resolve_citation.py", "--confidential",
+    ],
+    "lj-review/SKILL.md": [
+        "distinguish defects from preferences", "smallest honest repair",
+        "lj-cite", "lj-write",
+        "Grant-review material remains strictly out of scope", "validate_report.py",
+    ],
+    "lj-concept/SKILL.md": [
+        "define, distinguish, predict, and intervene",
+        "exclusions.md", "domain-ecology.md", "⚠待核",
+    ],
+    "lj-foundations/SKILL.md": [
+        "foundations-schema.md", "validate_foundations.py",
+        "Counterexample search exposes invalid derivations",
+        "never write an unchecked DOI",
+    ],
+    "lj-reframe/SKILL.md": [
+        "Quick", "Standard", "Research",
+        "workflow-and-modes.md", "lens-library.md", "quality-gates.md",
     ],
     "lj-journal/SKILL.md": [
         "my_notes", "⚠待核", "landscape-workflow.md", "biodiversity-entry-map.md",
-        "Do not predict acceptance", "Do not mix JIF",
+        "check_guideline_pdf.py", "Do not predict acceptance", "Do not mix JIF",
     ],
-    "lj-annotate/SKILL.md": [
-        "An untouched answer is not a negative answer", "offline and self-contained",
-        "human-review state", "fail closed", "Never reduce human confirmation",
-        "interface-contract.md",
+    "lj-pptx/SKILL.md": [
+        "Medium Scope Guard", "editable `.pptx`",
+        "deck-plan.md", "teaching-handoff.md", "deck-acceptance.md",
+        "Preserve scientific claims",
     ],
-    "lj-backbone/SKILL.md": [
-        "backbone-engine.md", "counterexample search finds errors",
-        "never write an unchecked DOI", "Keep the field's real disagreements visible",
+    "lj-panel/SKILL.md": [
+        "independent baseline", "run-panel.ps1", "run-multi-check.mjs",
+        "Confidentiality Gate", "Anti-Sycophancy",
+    ],
+    "lj-sync/SKILL.md": [
+        "sync_workbench.py", "STATUS.md", "TASKS.md",
+        "409 Conflict", "adapter-hub.md",
+    ],
+    "lj-transcribe/SKILL.md": [
+        "fetch_audio.py", "faster-whisper", "asr_unproofread",
+        "<!-- audio-tHH:MM:SS -->", "_provenance.jsonl",
+    ],
+    "lj-workflow/SKILL.md": [
+        "01-spark-to-proposal.md", "02-wide-search-to-synthesis.md",
+        "03-data-to-manuscript.md", "04-review-to-submission.md",
+        "05-knowledge-to-teaching-and-web.md", "Human Gate",
+    ],
+    "lj-slides/SKILL.md": [
+        "Whole-System Map", "Process Before Formula", "Lock the Invariant",
+        "verify_scene.py", "motion-and-visual-craft.md", "1280 × 720",
+    ],
+    "lj-web/SKILL.md": [
+        "表图合一", "editorial-and-portal-craft.md", "verify_web_layout.py",
+        "#FBF9F6", "prefers-reduced-motion",
     ],
 }
 
