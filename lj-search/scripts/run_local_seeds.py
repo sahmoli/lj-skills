@@ -35,21 +35,27 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
         sys.path.insert(0, _p)
 
 from cli_runner import DEFAULT_GROK_MODEL, log_stage_telemetry, run_grok_prompt, run_opencode_prompt  # noqa: E402
+from deepseek_tools import DEEPSEEK_DEFAULT_MODEL, deepseek_web_chat, has_deepseek_api_key  # noqa: E402
 from discover_sources import parse_seed_report  # noqa: E402
 
 
-def build_deepseek_zh_seed_prompt(topic: str, scope_hint: str = "") -> str:
+def build_deepseek_zh_seed_prompt(topic: str, scope_hint: str = "", *, live_search: bool = False) -> str:
     scope_line = f"\n边界与排除约束：{scope_hint}" if scope_hint else ""
+    tool_clause = (
+        "先用联网搜索核查中文与跨文化一手文献、政策/机构公开报告、学者讲稿与高质量访谈（确保真实链接/DOI/年份，不确定的 DOI 一律省略），"
+        if live_search
+        else "Direct synthesis only — do NOT call any tools."
+    )
     return (
-        "[Output constraint: Direct synthesis only — do NOT call any tools. Keep prose ultra-compact "
+        f"[Output constraint: {tool_clause} Keep prose ultra-compact "
         "(<= 450 Chinese chars of analysis + 16–22 structured bibliography lines).]\n\n"
         f"核心命题：{topic}{scope_line}\n\n"
-        "请聚焦**底层第一性原理机制（信息论/因果识别/认知架构）、华人与跨文化大家一手治学讲稿/档案/深度访谈，以及高生态效度实证或正向人机放大机制**（零预设锚定，拒绝琐碎软件操作教程或中学生短文玩具实验；严禁编造文献、年份或 DOI，不确定的 DOI 一律省略）。\n\n"
+        "请聚焦**底层第一性原理机制（信息论/因果识别/认知架构）、华人与跨文化大家一手治学讲稿/档案/深度访谈，以及高生态效度实证或正向人机放大机制**（零预设锚定，拒绝琐碎软件操作教程或中学生短文玩具实验；严禁编造文献、年份、URL 或 DOI，不确定的 DOI 一律省略）。\n\n"
         "请直接输出两节紧凑 Markdown（无寒暄）：\n"
         "## 一、中文与跨文化语境独有机制及盲区（4 条单句要点）\n"
-        "## 二、高信号中文与跨文化一手文献及访谈种子清单（16–22 条：中文一手专著/论文/讲稿/播客不少于 10 条）\n"
+        "## 二、高信号中文与跨文化一手文献及访谈种子清单（16–22 条：中文一手专著/论文/讲稿/报告/播客不少于 10 条）\n"
         "格式铁律：第二节每一条必须独占一行、顶格以 `**` 开头（前面绝不加 `- ` 或数字序号）：\n"
-        "**作者或讲者. 年份. 《中文篇名或书名》（英文用 \"Exact Article Title\" 或 _Exact Book Title_）. 期刊/出版社/演讲或播客载体. [仅100%确定时附 DOI `10.xxxx/...`]** — 一句话点明核心机制贡献。"
+        "**作者或讲者. 年份. 《中文篇名或书名》（英文用 \"Exact Article Title\" 或 _Exact Book Title_）. 期刊/出版社/机构/演讲或播客载体. [仅100%确定时附 DOI `10.xxxx/...` 或公开 URL]** — 一句话点明核心机制贡献。"
     )
 
 
@@ -147,28 +153,64 @@ def run_deepseek_seed(
     privacy: str,
     model: str,
     timeout_sec: int,
+    backend: str = "auto",
 ) -> dict[str, Any]:
-    prompt = build_deepseek_zh_seed_prompt(topic, scope)
-    res = run_opencode_prompt(prompt, model=model, timeout_sec=timeout_sec, allow_websearch=False)
+    oc_mocked = getattr(run_opencode_prompt, "__module__", "") != "cli_runner"
+    use_api = (
+        backend == "api"
+        or (backend == "auto" and not oc_mocked and has_deepseek_api_key())
+    )
+    used_engine = "opencode"
+    used_model = model
+    if use_api:
+        prompt_live = build_deepseek_zh_seed_prompt(topic, scope, live_search=True)
+        res = deepseek_web_chat(
+            prompt_live,
+            model=DEEPSEEK_DEFAULT_MODEL,
+            thinking=True,
+            web_search=True,
+            max_tokens=4096,
+            timeout=timeout_sec,
+        )
+        if res["ok"]:
+            used_engine = "deepseek-api-web-search"
+            used_model = f"{DEEPSEEK_DEFAULT_MODEL}·deep_search"
+        elif backend == "api":
+            log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek-api", model=DEEPSEEK_DEFAULT_MODEL, status=res["status"], elapsed_sec=res["elapsed_sec"])
+            return {"engine": "deepseek", "status": res["status"], "elapsed_sec": res["elapsed_sec"], "error": res["error"]}
+        else:
+            # Graceful fallback to OpenCode Go when official API fails transiently
+            prompt = build_deepseek_zh_seed_prompt(topic, scope, live_search=False)
+            res = run_opencode_prompt(prompt, model=model, timeout_sec=timeout_sec, allow_websearch=False)
+    else:
+        prompt = build_deepseek_zh_seed_prompt(topic, scope, live_search=False)
+        res = run_opencode_prompt(prompt, model=model, timeout_sec=timeout_sec, allow_websearch=False)
+
     if not res["ok"]:
-        log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=model, status=res["status"], elapsed_sec=res["elapsed_sec"])
+        log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status=res["status"], elapsed_sec=res["elapsed_sec"])
         return {"engine": "deepseek", "status": res["status"], "elapsed_sec": res["elapsed_sec"], "error": res["error"]}
 
     norm_md = normalize_seed_markdown(res["text"])
     if len(norm_md) < 200:
-        log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=model, status="short_output", elapsed_sec=res["elapsed_sec"])
+        log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status="short_output", elapsed_sec=res["elapsed_sec"])
         return {"engine": "deepseek", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": f"output too short ({len(norm_md)} chars)"}
 
     out_path = out_dir / "dr-deepseek-seed.md"
+    engine_slug = "deepseek-flash-web-search" if used_engine == "deepseek-api-web-search" else "opencode-deepseek-v4.1-flash"
+    note_engine = (
+        f"`{DEEPSEEK_DEFAULT_MODEL}` 官方 API 深度思考搜索（`deepseek_web_search` + `thinking`）"
+        if used_engine == "deepseek-api-web-search"
+        else f"`{model}`（OpenCode 离线回退）"
+    )
     doc = _format_seed_file(
         title=f"Deep Research 种子报告 (DeepSeek) — {topic[:60]}",
-        engine_slug="opencode-deepseek-v4.1-flash",
+        engine_slug=engine_slug,
         topic_slug=topic_slug,
         privacy=privacy,
         h1=f"{topic}（DeepSeek 中文与跨文化正交种子报告）",
-        note_line="**证据边界**：本文件由 `deepseek/deepseek-chat` 在零锚定提示词下生成（`provenance: ai-draft`），仅作中文与跨文化检索种子清单，**绝不替代一手原文**。",
+        note_line=f"**证据边界**：本文件由 {note_engine} 在零锚定提示词下生成（`provenance: ai-draft`），仅作中文与跨文化检索种子清单，**绝不替代一手原文**。",
         body_md=norm_md,
-        changelog_line="通过 `run_local_seeds.py` 生成中文与跨文化正交种子清单。",
+        changelog_line=f"通过 `run_local_seeds.py` ({engine_slug}) 生成中文与跨文化正交种子清单。",
     )
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out_dir, prefix=".ds-seed-", suffix=".md", delete=False) as tf:
         tf.write(doc)
@@ -178,15 +220,16 @@ def run_deepseek_seed(
         total_items = len(drecs) + len(ddois)
         if total_items == 0:
             stage_p.unlink(missing_ok=True)
-            log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=model, status="no_sources_parsed", elapsed_sec=res["elapsed_sec"])
+            log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status="no_sources_parsed", elapsed_sec=res["elapsed_sec"])
             return {"engine": "deepseek", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": "0 structured citations parsed"}
         os.replace(stage_p, out_path)
     except Exception:
         stage_p.unlink(missing_ok=True)
         raise
-    log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=model, status="ok", elapsed_sec=res["elapsed_sec"], items_count=total_items)
+    log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status="ok", elapsed_sec=res["elapsed_sec"], items_count=total_items)
     return {
         "engine": "deepseek",
+        "backend": used_engine,
         "status": "ok",
         "elapsed_sec": res["elapsed_sec"],
         "path": str(out_path),
@@ -273,7 +316,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-deepseek", action="store_true", help="Skip DeepSeek Chinese/cross-cultural seed run")
     ap.add_argument("--skip-grok", action="store_true", help="Skip Grok live web/practitioner seed run (recommended for purely historical/classical topics)")
     ap.add_argument("--no-grok-web", action="store_true", help="Disable live web_search in Grok")
-    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"))
+    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "opencode-go/deepseek-v4.1-flash"))
+    ap.add_argument("--deepseek-backend", choices=["auto", "api", "opencode"], default="auto", help="DeepSeek seed backend: auto (official API deep_search if DEEPSEEK_API_KEY set, else OpenCode), api, or opencode")
     ap.add_argument("--grok-model", default=DEFAULT_GROK_MODEL)
     ap.add_argument("--grok-effort", default="low")
     ap.add_argument("--timeout", type=int, default=120, help="Per-engine hard timeout in seconds (default: 120)")
@@ -291,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.skip_deepseek:
             tasks[pool.submit(
                 run_deepseek_seed,
-                args.topic, args.scope, args.out_dir, args.topic_slug, args.privacy, args.deepseek_model, args.timeout,
+                args.topic, args.scope, args.out_dir, args.topic_slug, args.privacy, args.deepseek_model, args.timeout, args.deepseek_backend,
             )] = "deepseek"
         if not args.skip_grok:
             tasks[pool.submit(

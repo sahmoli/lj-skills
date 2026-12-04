@@ -49,6 +49,7 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
 from cli_runner import log_stage_telemetry  # noqa: E402
+from deepseek_tools import compress_search_query, deepseek_search, has_deepseek_api_key  # noqa: E402
 from local_cache import SampleCache, metadata_get
 from transport import transport
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper  # noqa: E402
@@ -123,6 +124,9 @@ def compile_source_query(phrases: list[str], source: str) -> str:
     if src == "arxiv":
         # Concise top phrase for arXiv Atom query
         return clean[0][:140]
+    if src in ("deepseek", "deepseek-search"):
+        plain = re.sub(r"\b(?:AND|OR|NOT)\b", " ", " ".join(clean[:2]))
+        return compress_search_query(plain, max_chars=104)
     if len(clean) == 1:
         return clean[0]
     # OpenAlex / Europe PMC / HAL support clean OR grouping across 2-3 phrases
@@ -991,6 +995,105 @@ def search_itunes_podcasts(query: str, limit: int = 8, cache_dir: Path | None = 
     return recs, log
 
 
+def search_deepseek_web(
+    query: str,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    limit: int = 15,
+    lang_filter: str = "",
+    min_score: float = 1.2,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Query DeepSeek official Search API (`POST /v1/tools/search`) for Chinese/grey/open-web sources."""
+    log: dict[str, Any] = {
+        "source": "deepseek-search",
+        "route": "deepseek:search",
+        "query_sent": "",
+        "http_status": 0,
+        "error": None,
+        "count": 0,
+        "total_available": None,
+        "status": "ok",
+    }
+    if not has_deepseek_api_key():
+        log["status"] = "skipped"
+        log["error"] = "DEEPSEEK_API_KEY not set"
+        return [], log
+
+    q_parts = [query.strip()]
+    if lang_filter and lang_filter in ("zh", "en", "fr", "de", "ja", "es", "ru"):
+        q_parts.append(f"lang:{lang_filter}")
+    if year_from:
+        q_parts.append(f"after:{int(year_from)}")
+    if year_to:
+        q_parts.append(f"before:{int(year_to)}")
+    q_built = compress_search_query(" ".join(p for p in q_parts if p), max_chars=128)
+    log["query_sent"] = q_built
+
+    res = deepseek_search(q_built, count=max(1, min(50, int(limit))), need_content=False, timeout=25, retries=2)
+    log["http_status"] = int(res.get("http_status") or 0)
+    if not res["ok"]:
+        log["status"] = res.get("status") or "error"
+        log["error"] = res.get("error") or "deepseek search failed"
+        return [], log
+
+    recs: list[dict[str, Any]] = []
+    for it in res.get("results") or []:
+        url = str(it.get("url") or "").strip()
+        title = str(it.get("title") or "").strip()
+        if not url or not title:
+            continue
+        score = float(it.get("rerank_score") or 0.0)
+        if score < min_score:
+            continue
+        low_u = url.lower()
+        low_t = title.lower()
+        parsed_u = urllib.parse.urlparse(url)
+        site_name = (it.get("site_name") or parsed_u.netloc or "Open Web").strip()
+        date_str = str(it.get("date") or "")
+        yr = int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None
+        summary = re.sub(r"\s+", " ", str(it.get("summary") or it.get("snippet") or "")).strip()
+        doi_m = re.search(r"10\.\d{4,9}/[^\s\)\]>\"',;]+", f"{url} {summary}")
+        doi = clean_doi(doi_m.group(0)) if doi_m else None
+        ax_id = extract_arxiv_id(url) or extract_arxiv_id(doi)
+
+        if any(k in low_u for k in ("youtube.com", "youtu.be", "ted.com/talks", "podcasts.apple.com", "xiaoyuzhoufm.com", "podcast")) or any(k in low_t for k in ("podcast", "interview", "访谈", "播客", "演讲")):
+            wtype = "podcast-interview"
+        elif any(k in low_u for k in ("openlibrary.org", "/book", "doabooks.org")) or any(k in low_t for k in ("专著", "monograph")):
+            wtype = "book"
+        elif doi or ax_id or ".pdf" in low_u or any(k in low_u for k in ("arxiv.org", "ncbi.nlm.nih.gov", "europepmc.org", "nature.com", "science.org", "springer.com", "wiley.com", "ora.ox.ac.uk", "irgrid.ac.cn", "hal.")):
+            wtype = "journal-article"
+        else:
+            wtype = "talk-essay"
+
+        recs.append({
+            "title": title,
+            "authors": [site_name] if site_name else [],
+            "year": yr,
+            "venue": f"{site_name} (DeepSeek Search)",
+            "doi": doi,
+            "published_doi": doi,
+            "arxiv_id": ax_id,
+            "openalex_id": None,
+            "cited_by_count": 0,
+            "is_retracted": False,
+            "work_type": wtype,
+            "language": "zh" if re.search(r"[\u4e00-\u9fff]", title + summary[:120]) else (lang_filter or "en"),
+            "topics": [],
+            "oa_pdf_url": url if (".pdf" in low_u or ax_id or "/bitstreams/" in low_u) else None,
+            "source_url": url,
+            "media_url": url if wtype == "podcast-interview" else "",
+            "abstract_snippet": summary[:420],
+            "rerank_score": round(score, 3),
+            "authority": int(it.get("authority") if it.get("authority") is not None else -1),
+            "routes": ["deepseek:search"],
+            "matched_queries": [],
+        })
+    log["count"] = len(recs)
+    log["total_available"] = len(res.get("results") or [])
+    log["status"] = "zero_hits" if not recs else "ok"
+    return recs, log
+
+
 def load_web_hits(web_hits_path: Path) -> list[dict[str, Any]]:
     """Ingest curated/open web search hits (seminal talks, Nobel interviews, essays, syllabi, podcasts)."""
     raw = json.loads(web_hits_path.read_text(encoding="utf-8-sig"))
@@ -1805,7 +1908,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--forward", action="store_true", help="Include forward citing works from --seed-doi")
     ap.add_argument("--cocitation", action="store_true", help="Include works co-cited alongside --seed-doi")
     ap.add_argument("--bib-coupling", action="store_true", help="Include bibliographic-coupled works sharing >=2 refs with --seed-doi")
-    ap.add_argument("--sources", default="openalex,s2,arxiv", help="Comma-separated sources (openalex,s2,europepmc,arxiv,hal,doab,datacite,crossref,aminer)")
+    ap.add_argument("--sources", default="openalex,s2,arxiv", help="Comma-separated sources (openalex,s2,europepmc,arxiv,hal,doab,datacite,crossref,aminer,deepseek)")
     ap.add_argument("--mode", choices=["exploratory", "systematic", "landscape", "crosscut"], default="exploratory", help="Discovery mode")
     ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
     ap.add_argument("--local-dir", default=os.environ.get("LJ_PAPERS_DIR", ""), help="Local papers dir to flag in_local_corpus")
@@ -1911,6 +2014,10 @@ def main(argv: list[str] | None = None) -> int:
             return search_openlibrary(q_str, min(args.limit, 8), cache_dir=cache_dir)
         if src_name in ("podcasts", "itunes"):
             return search_itunes_podcasts(q_str, min(args.limit, 8), cache_dir=cache_dir)
+        if src_name in ("deepseek", "deepseek-search"):
+            if args.privacy == "private":
+                return [], {"source": "deepseek-search", "route": "deepseek:search", "http_status": 0, "error": "blocked under --privacy private", "count": 0, "status": "skipped"}
+            return search_deepseek_web(q_str, args.year_from, args.year_to, args.limit, lang_filter=lang)
         return [], {"source": src_name, "route": "unknown", "http_status": 0, "error": "unsupported source", "count": 0, "status": "error"}
 
     # Build deterministic `(q_idx, src)` schedule and execute concurrently across hosts

@@ -460,7 +460,7 @@ def extract_opencode_text(raw_stdout: str) -> str:
 def run_opencode_prompt(
     prompt: str,
     *,
-    model: str = os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"),
+    model: str = os.environ.get("LJ_OPENCODE_MODEL", "opencode-go/deepseek-v4.1-flash"),
     timeout_sec: int = 60,
     allow_websearch: bool = False,
     prefer_baseline: bool = True,

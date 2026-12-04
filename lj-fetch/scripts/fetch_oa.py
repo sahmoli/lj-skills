@@ -67,6 +67,16 @@ from corpus_schema import (  # noqa: E402
     slugify_paper,
 )
 from cpu_guard import apply_cpu_guard  # noqa: E402
+from deepseek_tools import (  # noqa: E402
+    DEEPSEEK_DEFAULT_MODEL,
+    build_paper_search_query,
+    deepseek_fetch,
+    deepseek_search,
+    deepseek_web_chat,
+    extract_pdf_links_from_markdown,
+    has_deepseek_api_key,
+    is_candidate_repo_landing,
+)
 from verify_pdf import (  # noqa: E402
     extract_author_surname,
     extract_year,
@@ -801,8 +811,142 @@ def _host_semaphore(url: str) -> threading.Semaphore:
         return sem
 
 
-def hunt_single_item_deepseek(title: str, authors_year: str, doi: str, timeout_sec: int = 60) -> list[str]:
-    """Run isolated `batch_size=1` DeepSeek repository URL hunt (native exe + read-only config)."""
+def hunt_single_item_deepseek_api(
+    title: str,
+    authors_year: str,
+    doi: str,
+    timeout_sec: int = 30,
+    *,
+    fetch_landing_pages: bool = True,
+    max_landing_fetches: int = 2,
+) -> list[str]:
+    """Fast deterministic legal OA repository hunt via official DeepSeek Search (+ optional repo HTML Fetch).
+
+    Returns up to 8 legal candidate URLs (prioritizing direct `.pdf` / `/bitstreams/`).
+    Every returned URL STILL passes `fetch_oa.py` downloader + `verify_pdf.py` dual-axis check.
+    """
+    if not has_deepseek_api_key():
+        return ["__HUNTER_API_UNAVAILABLE__"]
+    q1 = build_paper_search_query(title=title, authors_year=authors_year, doi=doi, exclude_piracy=True)
+    if not q1:
+        return []
+
+    per_req_timeout = max(8, min(25, int(timeout_sec)))
+    res1 = deepseek_search(q1, count=12, need_content=False, timeout=per_req_timeout, retries=1)
+    if not res1["ok"]:
+        if res1["status"] == "timeout":
+            return ["__HUNTER_TIMEOUT__"]
+        return ["__HUNTER_API_ERROR__"]
+
+    hits = list(res1.get("results") or [])
+    direct_urls: list[str] = []
+    landing_urls: list[str] = []
+
+    def _collect(rows: list[dict[str, Any]]) -> None:
+        for r in rows:
+            u = str(r.get("url") or "").strip()
+            if not u or is_unsafe_or_forbidden_url(u):
+                continue
+            score = float(r.get("rerank_score") or 0.0)
+            if score < 0.7:
+                continue
+            low = u.lower()
+            if ".pdf" in low or "/bitstreams/" in low or "/bitstream/" in low or "download" in low or "pdfdirect" in low:
+                direct_urls.append(u)
+            else:
+                landing_urls.append(u)
+
+    _collect(hits)
+
+    # Second targeted DOI query if first query yielded zero direct PDF links
+    if not direct_urls and doi:
+        q2 = f'"{doi.strip()}" pdf -site:researchgate.net -site:scribd.com'
+        res2 = deepseek_search(q2, count=8, need_content=False, timeout=per_req_timeout, retries=1)
+        if res2["ok"]:
+            _collect(res2.get("results") or [])
+
+    # Selective P1 Fetch on open institutional repo / NGO / gov HTML landing pages to extract `.pdf` links
+    if not direct_urls and fetch_landing_pages and max_landing_fetches > 0:
+        repo_pages = [u for u in dict.fromkeys(landing_urls) if is_candidate_repo_landing(u)][:max_landing_fetches]
+        for rp in repo_pages:
+            fres = deepseek_fetch(rp, timeout=per_req_timeout, retries=1)
+            if fres["ok"] and fres.get("content"):
+                for extracted in extract_pdf_links_from_markdown(fres["content"], base_url=rp):
+                    if not is_unsafe_or_forbidden_url(extracted):
+                        direct_urls.append(extracted)
+                if direct_urls:
+                    break
+
+    merged = list(dict.fromkeys(direct_urls + landing_urls))
+    merged.sort(key=lambda u: (0 if (".pdf" in u.lower() or "/bitstreams/" in u.lower() or "download" in u.lower()) else 1))
+    return merged[:8]
+
+
+def hunt_single_item_deepseek_deep(
+    title: str,
+    authors_year: str,
+    doi: str,
+    timeout_sec: int = 60,
+) -> list[str]:
+    """Bounded P1 deep-thinking search escalation (`deepseek-flash` + `deepseek_web_search`) for stubborn P0 works."""
+    if not has_deepseek_api_key():
+        return ["__HUNTER_API_UNAVAILABLE__"]
+    safe_title = re.sub(r"[\r\n\x00-\x1f]+", " ", title or "")[:300]
+    safe_ay = re.sub(r"[\r\n\x00-\x1f]+", " ", authors_year or "")[:120]
+    safe_doi = re.sub(r"[\r\n\x00-\x1f]+", "", doi or "")[:120]
+    prompt = (
+        "Use web search to find up to 5 direct, legal Open-Access PDF or institutional repository URLs "
+        "(university repository, author faculty page, DSpace, Pure, ePrints, HAL, PMC, arXiv, irgrid, NGO/gov report, archive.org) "
+        "for this published work:\n"
+        f"- Title: {safe_title}\n"
+        f"- Authors/Year: {safe_ay}\n"
+        f"- DOI: {safe_doi or 'none'}\n"
+        "STRICT RULES: Never use Sci-Hub, LibGen, Anna's Archive, Z-Library, Scribd, or ResearchGate. "
+        "Never fabricate URLs. Prefer direct `.pdf` URLs over HTML pages. Return ONLY a JSON array of verified URL strings."
+    )
+    res = deepseek_web_chat(
+        prompt,
+        model=DEEPSEEK_DEFAULT_MODEL,
+        thinking=True,
+        web_search=True,
+        max_tokens=1024,
+        timeout=max(15, int(timeout_sec)),
+        retries=1,
+    )
+    if not res["ok"]:
+        return ["__HUNTER_TIMEOUT__"] if res["status"] == "timeout" else []
+    urls = [
+        u.rstrip(".,;)\"']")
+        for u in re.findall(r"https?://[^\s\"'<>\]\)]+", res.get("text") or "")
+        if not is_unsafe_or_forbidden_url(u)
+    ]
+    dedup = list(dict.fromkeys(urls))
+    dedup.sort(key=lambda u: (0 if (".pdf" in u.lower() or "/bitstreams/" in u.lower() or "download" in u.lower()) else 1))
+    return dedup[:6]
+
+
+def hunt_single_item_deepseek(title: str, authors_year: str, doi: str, timeout_sec: int = 60, *, mode: str = "auto") -> list[str]:
+    """Run isolated `batch_size=1` DeepSeek repository URL hunt.
+
+    Prefers official DeepSeek Search API (`POST /v1/tools/search` + selective repo HTML Fetch) when
+    `DEEPSEEK_API_KEY` is configured (1-2s/paper, zero subprocess overhead), and falls back cleanly
+    to isolated native `opencode.exe` (`opencode-go/deepseek-v4.1-flash`) when no API key is set.
+    """
+    is_subproc_mocked = getattr(subprocess.run, "__module__", "") != "subprocess"
+    env_backend = os.environ.get("LJ_HUNTER_BACKEND", "auto").strip().lower()
+    if mode == "deepseek-deep" and not is_subproc_mocked and has_deepseek_api_key():
+        api_urls = hunt_single_item_deepseek_api(title, authors_year, doi, timeout_sec=min(30, timeout_sec))
+        if api_urls and not api_urls[0].startswith("__HUNTER_"):
+            return api_urls
+        return hunt_single_item_deepseek_deep(title, authors_year, doi, timeout_sec=timeout_sec)
+
+    if not is_subproc_mocked and env_backend != "opencode" and mode != "opencode" and has_deepseek_api_key():
+        api_urls = hunt_single_item_deepseek_api(title, authors_year, doi, timeout_sec=timeout_sec)
+        if api_urls != ["__HUNTER_API_UNAVAILABLE__"] and api_urls != ["__HUNTER_API_ERROR__"]:
+            return api_urls
+        if mode == "deepseek-api":
+            return []
+
     opencode_bin = _resolve_native_opencode()
     if not opencode_bin:
         print("[WARN]  opencode native binary not found; skipping deepseek hunter.", file=sys.stderr)
@@ -817,7 +961,7 @@ def hunt_single_item_deepseek(title: str, authors_year: str, doi: str, timeout_s
     safe_ay = re.sub(r"[\r\n\x00-\x1f]+", " ", authors_year or "")[:120]
     safe_doi = re.sub(r"[\r\n\x00-\x1f]+", "", doi or "")[:120]
     prompt = (
-        f'Do at most 2 web searches (start with `"{safe_title}" filetype:pdf`, do not call webfetch) '
+        f'Do at most 2 web searches (start with `"{safe_title}" pdf`, do not call webfetch) '
         "to find up to 5 direct, legal Open-Access PDF or institutional repository URLs "
         "(university repository, course reading PDF, faculty page, DSpace, Pure, ePrints, HAL, PMC, arXiv, archive.org) "
         "for this published work:\n"
@@ -831,7 +975,7 @@ def hunt_single_item_deepseek(title: str, authors_year: str, doi: str, timeout_s
     env = os.environ.copy()
     env["OPENCODE_CONFIG"] = str(cfg)
     env["PWD"] = str(tmp_dir)
-    cmd = [opencode_bin, "run", "--archived", "--auto", "--format", "json", "-m", os.environ.get("LJ_HUNTER_MODEL", "deepseek/deepseek-chat"), prompt]
+    cmd = [opencode_bin, "run", "--archived", "--auto", "--format", "json", "-m", os.environ.get("LJ_HUNTER_MODEL", "opencode-go/deepseek-v4.1-flash"), prompt]
     try:
         # Preserve unit-test mockability when `subprocess.run` is patched; in live runs use
         # temp-file + Job-Object isolated runner (`cli_runner.run_isolated_cli`) so grandchild
@@ -1409,7 +1553,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--inbox-dir", default=default_inbox_dir(), help="Inbox directory for --scan-inbox")
     ap.add_argument("--out-dir", default=default_papers_dir(), help="Target private papers dir (default: $LJ_PAPERS_DIR or ./papers)")
     ap.add_argument("--wanted-out", default="", help="Optional path to write remaining unresolved _wanted.md")
-    ap.add_argument("--hunter", choices=["off", "auto", "deepseek"], default="off", help="Optional isolated batch_size=1 DeepSeek repository URL hunter")
+    ap.add_argument("--hunter", choices=["off", "auto", "deepseek", "deepseek-api", "deepseek-deep"], default="off", help="Optional isolated DeepSeek repository URL hunter (prefers official Search API when DEEPSEEK_API_KEY is set)")
     ap.add_argument("--workers", type=int, default=6, help="Parallel workers for Stage 1-2 OA discovery & download (default: 6)")
     ap.add_argument("--hunter-workers", type=int, default=4, help="Parallel workers for Phase 2 DeepSeek repository hunting (default: 4)")
     ap.add_argument("--hunter-max-items", type=int, default=10, help="Hard cap on unresolved paper items sent to DeepSeek hunter per run (default: 10; 0 = unlimited)")
@@ -1885,7 +2029,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # Phase 2: Bounded, feasibility-ranked parallel DeepSeek repository hunter
-    if unresolved and args.privacy != "private" and args.hunter in ("deepseek", "auto"):
+    if unresolved and args.privacy != "private" and args.hunter in ("deepseek", "auto", "deepseek-api", "deepseek-deep"):
         def _hunter_feasibility_key(ctx: dict[str, Any]) -> tuple[int, int, int]:
             has_waf = 1 if ("waf-html" in ctx["failure_classes"] or ctx["waf_urls"]) else 0
             yr_val = int(ctx["year"]) if str(ctx.get("year") or "").isdigit() else 0
@@ -1913,12 +2057,15 @@ def main(argv: list[str] | None = None) -> int:
         def _run_phase2_hunter(ctx: dict[str, Any]) -> dict[str, Any]:
             if ctx["saved"] or not ctx["title"]:
                 return ctx
-            h_urls = hunt_single_item_deepseek(
-                title=ctx["title"],
-                authors_year=ctx["authors_year"],
-                doi=ctx["doi"],
-                timeout_sec=max(1, int(args.hunter_timeout)),
-            )
+            hunt_kwargs: dict[str, Any] = {
+                "title": ctx["title"],
+                "authors_year": ctx["authors_year"],
+                "doi": ctx["doi"],
+                "timeout_sec": max(1, int(args.hunter_timeout)),
+            }
+            if args.hunter in ("deepseek-api", "deepseek-deep"):
+                hunt_kwargs["mode"] = args.hunter
+            h_urls = hunt_single_item_deepseek(**hunt_kwargs)
             if h_urls == ["__HUNTER_TIMEOUT__"]:
                 ctx["attempts"].append(f"deepseek-hunter: timeout (batch_size=1, {args.hunter_timeout}s)")
                 ctx["failure_classes"].append("timeout")

@@ -330,6 +330,7 @@ def compile_query_plan(
     *,
     max_queries: int = 18,
     include_aminer: bool = False,
+    include_deepseek_search: bool = False,
 ) -> dict[str, Any]:
     """Merge independent blind frames with hygiene cleaning, lineage attribution, and balanced stratum budget."""
     axes: list[dict[str, Any]] = []
@@ -413,6 +414,8 @@ def compile_query_plan(
                     target_srcs.append("datacite")
                 if lang == "zh" and include_aminer and "aminer" not in target_srcs:
                     target_srcs.append("aminer")
+                if include_deepseek_search and (lang == "zh" or bucket == "C" or genre_hint == "primary") and "deepseek" not in target_srcs:
+                    target_srcs.append("deepseek")
                 merged_q[key] = {
                     "phrases": cleaned[:4],
                     "lang": lang,
@@ -490,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--codex-model", default=os.environ.get("LJ_CODEX_MODEL", "o3-mini"), help="Codex model ID (default: $LJ_CODEX_MODEL)")
     ap.add_argument("--codex-effort", default="medium", help="Codex reasoning effort (default: medium)")
     ap.add_argument("--grok-bot", default=os.environ.get("LJ_GROK_BOT", "ResearchCheck"), help="Grok Bot target name")
-    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"), help="OpenCode CLI model ID ($LJ_OPENCODE_MODEL)")
+    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "opencode-go/deepseek-v4.1-flash"), help="OpenCode CLI model ID ($LJ_OPENCODE_MODEL)")
     ap.add_argument("--timeout", type=int, default=55, help="Hard per-lineage timeout in seconds (default: 55)")
     ap.add_argument("--max-queries", type=int, default=18, help="Max bounded executable queries in plan (default: 18)")
     ap.add_argument("--out", required=True, help="Output path for compiled query-plan.json")
@@ -531,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
         results,
         max_queries=args.max_queries,
         include_aminer=bool(os.environ.get("AMINER_API_KEY", "").strip()),
+        include_deepseek_search=bool(os.environ.get("DEEPSEEK_API_KEY", "").strip()) and args.privacy != "private",
     )
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
