@@ -86,6 +86,10 @@ GUARDRAILS = {
         "lj-cite", "lj-write", "multi-model-panel.md",
         "Grant-review material remains strictly out of scope", "validate_report.py",
     ],
+    "lj-panel/SKILL.md": [
+        "Confidentiality Gate", "Anti-Sycophancy", "run-multi-check.mjs",
+        "majority vote",
+    ],
     "lj-journal/SKILL.md": [
         "my_notes", "⚠待核", "landscape-workflow.md", "biodiversity-entry-map.md",
         "check_guideline_pdf.py", "Do not predict acceptance", "Do not mix JIF",

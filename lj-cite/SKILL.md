@@ -12,9 +12,11 @@ Verify every cited source and attached empirical claim along four independent ax
 - **Independent Registry Lineage:** OpenAlex ingests Crossref metadata; [`../_shared/resolve_citation.py`](../_shared/resolve_citation.py) tracks `independent_registries` (`crossref`, `pubmed`, `arxiv`, `datacite`, `openalex`) so single-source echoes are distinguished from true multi-registry corroboration (`multi-registry-verified`), while flagging retractions, corrections, and preprints superseded by a published `published_doi`.
 - **Confidentiality Gate (`--confidential`):** For unpublished third-party peer-review manuscripts, verify against local corpus/offline caches or DOI-only lookups without ever sending unpublished manuscript sentences to external search APIs.
 
-## Deterministic Scripts
-1. **Extract In-Text Claims & Citations:** [scripts/extract_citations.py](scripts/extract_citations.py) parses Markdown/LaTeX drafts into structured `{id, claim, cited_as, doi?, author?, year?}` JSON records.
-2. **Verify Registry + Local Full-Text Support:** [scripts/verify_claims.py](scripts/verify_claims.py) runs [`../_shared/resolve_citation.py`](../_shared/resolve_citation.py), cross-checks local anchored Markdown, exports clean `--bibtex-out verified.bib` (excluding retracted/unresolved entries), and writes `--wanted-out unverified-wanted.md`.
-3. **Validate Citation Audit Report:** [scripts/validate_report.py](scripts/validate_report.py) (`--mode citation`) enforces non-empty 5-field `C1..Cn` audit cards and locator evidence on every `supports` verdict.
+## Deterministic Verification (Plugin-First, Portable CLI Fallback)
+- **Host IDE Plugin Fast-Path:** When an official scientific citation plugin (`citation-checker` + `citation-check-viewer`) is installed in your IDE, delegate bibliography metadata verification and interactive PDF claim-evidence auditing to it first (respecting `--confidential` on unpublished manuscripts).
+- **Portable Offline/CLI Scripts:**
+  1. **Extract In-Text Claims & Citations:** [scripts/extract_citations.py](scripts/extract_citations.py) parses Markdown/LaTeX drafts into structured `{id, claim, cited_as, doi?, author?, year?}` JSON records.
+  2. **Verify Registry + Local Full-Text Support:** [scripts/verify_claims.py](scripts/verify_claims.py) runs [`../_shared/resolve_citation.py`](../_shared/resolve_citation.py), cross-checks local anchored Markdown, exports clean `--bibtex-out verified.bib` (excluding retracted/unresolved entries), and writes `--wanted-out unverified-wanted.md`.
+  3. **Validate Citation Audit Report:** [scripts/validate_report.py](scripts/validate_report.py) (`--mode citation`) enforces non-empty 5-field `C1..Cn` audit cards and locator evidence on every `supports` verdict.
 
 Follow the [suite honesty and authorization rules](../_shared/honesty-constitution.md), [shared inference exclusions](../_shared/exclusions.md), [disk handoff protocol](../_shared/handoff-protocol.md), and [unified Markdown note contract](../_shared/note-output.md).

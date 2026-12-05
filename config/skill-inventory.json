@@ -13,7 +13,8 @@
       "lj-figure",
       "lj-write",
       "lj-cite",
-      "lj-review"
+      "lj-review",
+      "lj-panel"
     ],
     "full": [
       "lj-workflow",
@@ -28,6 +29,7 @@
       "lj-write",
       "lj-cite",
       "lj-review",
+      "lj-panel",
       "lj-journal",
       "lj-concept",
       "lj-slides",
@@ -52,7 +54,6 @@
     "lj-dig",
     "lj-evidence",
     "lj-foundations",
-    "lj-panel",
     "lj-paper",
     "lj-pptx",
     "lj-reframe",

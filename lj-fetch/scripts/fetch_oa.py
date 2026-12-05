@@ -113,7 +113,14 @@ VERSION_RANK = {
 
 def default_papers_dir() -> str:
     env_dir = os.environ.get("LJ_PAPERS_DIR", "").strip()
-    return env_dir if env_dir else str(Path.cwd() / "papers")
+    if env_dir:
+        return env_dir
+    hub_root = os.environ.get("LJ_HUB_ROOT", "").strip()
+    if hub_root:
+        cand = Path(hub_root).expanduser() / "10_raw" / "papers"
+        if cand.is_dir():
+            return str(cand)
+    return str(Path.cwd() / "papers")
 
 
 def default_inbox_dir() -> str:

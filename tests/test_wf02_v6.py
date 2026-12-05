@@ -72,7 +72,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
         self.assertIn("resume", res["stderr"].lower())
 
     def test_grok_runner_enforces_strict_tool_allowlist_and_denies_shell_read_write(self):
-        self.assertEqual(cli_runner.DEFAULT_GROK_MODEL, "grok-3")
+        self.assertEqual(cli_runner.DEFAULT_GROK_MODEL, "grok-4.7")
         captured: dict[str, object] = {}
 
         def fake_iso(cmd, **kwargs):
@@ -85,10 +85,10 @@ class Wf02V6HardeningTests(unittest.TestCase):
             res = cli_runner.run_grok_prompt("Test topic", search_only=True, effort="low")
 
         self.assertTrue(res["ok"])
-        self.assertEqual(res["model"], "grok-3")
+        self.assertEqual(res["model"], "grok-4.7")
         cmd = captured["cmd"]
         self.assertIn("-p", cmd)
-        self.assertIn("grok-3", cmd)
+        self.assertIn("grok-4.7", cmd)
         self.assertNotIn("grok-4.7-build-fast", cmd)
         self.assertNotIn("--add-dir", cmd)
         # Must strictly lock tools to web_search AND explicitly deny Bash/Edit/Write/Read/WebFetch/MCPTool

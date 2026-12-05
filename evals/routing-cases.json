@@ -213,5 +213,19 @@
     "ambiguous": [
       "我想做一个新方向的研究；先区分是要先做单步问题发散（lj-question）还是启动完整的 WF01 立项流或 WF02 卷宗流（lj-workflow）"
     ]
+  },
+  "lj-panel": {
+    "positive": [
+      "对这个重构方案做一次多模型 check，让 Codex、Grok、Muse 和 DeepSeek 一起找反例",
+      "用 lj-panel 综合检查一下这套贝叶斯分层模型设定有没有隐性漏洞",
+      "Run /multi-check on this architecture design before we commit"
+    ],
+    "negative": [
+      "帮我审一篇刚收到的保密同行评审手稿，不要发给外部模型",
+      "把这一段文字里的错别字改掉就行"
+    ],
+    "ambiguous": [
+      "帮我检查这篇稿子：先区分是我自己的草稿（可用 lj-panel 多模型交叉核查）还是保密外审稿（仅本地 lj-review，严禁外发）"
+    ]
   }
 }

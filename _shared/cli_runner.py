@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-DEFAULT_GROK_MODEL = os.environ.get("LJ_GROK_MODEL", "grok-3")
+DEFAULT_GROK_MODEL = os.environ.get("LJ_GROK_MODEL", "grok-4.7")
 
 if os.name == "nt":
     class _IO_COUNTERS(ctypes.Structure):
