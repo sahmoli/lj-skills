@@ -23,6 +23,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -235,6 +236,10 @@ def _resume_windows_process_threads(pid: int) -> bool:
     return _resume_windows_process(pid)
 
 
+# Set only by callers that own a short-lived group of speculative CLI jobs.
+CLI_CANCEL_EVENT = ContextVar("lj_cli_cancel_event", default=None)
+
+
 def run_isolated_cli(
     cmd: list[str],
     *,
@@ -309,7 +314,15 @@ def run_isolated_cli(
                         "stderr": "Failed to resume suspended Windows child process",
                     }
             try:
-                rc = proc.wait(timeout=max(1, int(timeout_sec)))
+                cancel = CLI_CANCEL_EVENT.get()
+                if cancel is None:
+                    rc = proc.wait(timeout=max(1, int(timeout_sec)))
+                else:
+                    deadline = t0 + max(1, timeout_sec)
+                    while (rc := proc.poll()) is None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0 or cancel.wait(min(remaining, 0.1)):
+                            raise subprocess.TimeoutExpired(cmd, timeout_sec)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 if os.name != "nt":

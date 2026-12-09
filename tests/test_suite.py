@@ -771,19 +771,21 @@ class OutputValidatorContracts(unittest.TestCase):
             r_fg = subprocess.run([sys.executable, os.path.join(SUITE, "lj-concept/scripts/validate_foundations.py"), str(fg)], capture_output=True, text=True)
             self.assertEqual(r_fg.returncode, 0, r_fg.stdout + r_fg.stderr)
 
-            # 5) lj-sync CAS conflict check
-            wb = td / "wb"
-            wb.mkdir()
-            r_sy = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-sync/scripts/sync_workbench.py"), "--workbench", str(wb), "--project", "demo-proj", "--changelog", "Locked v3 schema", "--task", "Run smoke check"],
-                capture_output=True, text=True,
+            # 5) Exercise the public CAS primitive. The private workbench
+            # command is intentionally not shipped in this checkout.
+            cas = (
+                "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
+                "from file_cas import atomic_write; path=Path(sys.argv[2]);"
+                "atomic_write(path, 'Locked v3 schema', 'missing');"
+                "assert path.read_text() == 'Locked v3 schema'\n"
+                "try: atomic_write(path, 'Stale write', '0000bad')\n"
+                "except RuntimeError as exc: assert '409' in str(exc)\n"
+                "else: raise AssertionError('stale write accepted')\n"
+                "assert path.read_text() == 'Locked v3 schema'\n"
             )
-            self.assertEqual(r_sy.returncode, 0, r_sy.stdout + r_sy.stderr)
-            r_conflict = subprocess.run(
-                [sys.executable, os.path.join(SUITE, "lj-sync/scripts/sync_workbench.py"), "--workbench", str(wb), "--project", "demo-proj", "--changelog", "Stale write", "--expected-status-sha256", "0000bad"],
-                capture_output=True, text=True,
-            )
-            self.assertEqual(r_conflict.returncode, 49)
+            r_cas = subprocess.run([sys.executable, "-c", cas, os.path.join(SUITE, "_shared"), str(td / "STATUS.md")],
+                                   capture_output=True, text=True)
+            self.assertEqual(r_cas.returncode, 0, r_cas.stdout + r_cas.stderr)
 
     def test_viz_good_manifest(self):
         self.assert_validator_passes(

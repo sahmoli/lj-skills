@@ -122,7 +122,8 @@ def make_snippet(text: str, terms: list[str], phrase: str, max_chars: int = 340)
 
 def _is_excluded_md(md_path: Path) -> bool:
     name_low = md_path.name.lower()
-    if name_low.startswith("_") or name_low.endswith(("dossier.md", "wanted.md")) or "wanted" in name_low:
+    if (name_low.startswith("_") or name_low.endswith("dossier.md") or "wanted" in name_low
+            or name_low in {"readme.md", "index.md"}):
         return True
     posix = md_path.as_posix().lower()
     if "/30_work/life/" in posix or "/_rejected/" in posix or "/_needs_review/" in posix:
@@ -141,7 +142,7 @@ def _iter_md_files(dirs: list[Path], recursive: bool = False) -> list[Path]:
             if _is_excluded_md(p):
                 continue
             rp = p.resolve()
-            if rp not in seen:
+            if rp not in seen and not _is_excluded_md(rp) and rp.is_relative_to(d.resolve()):
                 seen.add(rp)
                 out.append(p)
     return out
@@ -194,7 +195,16 @@ def search_corpus(
     qmd_slugs = _qmd_boost_slugs(query, hub_root) if use_qmd else set()
 
     hits: list[dict[str, Any]] = []
-    for md_path in _iter_md_files(dirs, recursive=recursive):
+    import sqlite3
+    from corpus_index import search_fts_pages
+    try:
+        candidates = search_fts_pages(dirs, query, limit=max(limit * 3, 30),
+                                      slug_filter=slug_filter, recursive=recursive, refresh=True)
+    except (OSError, sqlite3.Error):
+        candidates = []
+    if not candidates:
+        candidates = _iter_md_files(dirs, recursive=recursive)
+    for md_path in candidates:
         if slug_filter and slug_filter.lower() not in md_path.stem.lower():
             continue
         try:
@@ -266,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     extra = [Path(p) for p in args.extra_dir]
     recursive = False
     if args.all_raw and corpus_dir.parent.name == "10_raw":
-        for sib in ("books", "media"):
+        for sib in ("books", "media/texts", "media/transcripts", "media/courses", "web"):
             cand = corpus_dir.parent / sib
             if cand.is_dir() and cand != corpus_dir:
                 extra.append(cand)

@@ -14,7 +14,9 @@ plus ready-to-paste CNKI / monograph retrieval cards, enforcing Privacy Gate 0.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
+import queue
+import threading
+import time
 import datetime as dt
 import json
 import os
@@ -32,7 +34,9 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
-from cli_runner import DEFAULT_GROK_MODEL, log_stage_telemetry, run_grok_prompt, run_isolated_cli, run_opencode_prompt  # noqa: E402
+from cpu_guard import recommended_io_workers
+from deepseek_tools import JSONChatError, deepseek_json_chat, gemini_json_chat, grok_json_chat, openai_json_chat
+from cli_runner import CLI_CANCEL_EVENT, DEFAULT_GROK_MODEL, log_stage_telemetry, run_grok_prompt, run_isolated_cli, run_opencode_prompt  # noqa: E402
 
 DEAD_ZH_SUFFIX_RE = re.compile(r"(?:研究|分析|探讨|综述|初探|浅析|试论|考察|进展|现状)+$")
 DEAD_EN_PREFIX_RE = re.compile(r"^(?:a\s+|the\s+)?(?:study|research|analysis|review|investigation|survey)\s+(?:of|on|into|about)\s+", re.IGNORECASE)
@@ -202,6 +206,83 @@ def _resolve_grokbot_cmd() -> list[str] | None:
                 return [node, str(js)]
     g = shutil.which("grokbot.cmd") or shutil.which("grokbot")
     return [g] if g else None
+
+
+_CLI_RUNNERS = (run_isolated_cli, run_opencode_prompt, run_grok_prompt)
+
+
+def _valid_frame(frame):
+    return isinstance(frame, dict) and isinstance(frame.get("queries"), list) and any(
+        isinstance(query, dict) and isinstance(query.get("phrases"), list)
+        and any(isinstance(phrase, str) and phrase.strip() for phrase in query["phrases"])
+        for query in frame["queries"])
+
+
+def _frame_lineage(lineage, prompt, timeout, runner, runner_args, api, key_env, model):
+    start = time.monotonic()
+    if api and os.environ.get(key_env, "").strip() and (run_isolated_cli, run_opencode_prompt, run_grok_prompt) == _CLI_RUNNERS:
+        try:
+            options = {"model": model} if model else {}
+            frame = api("Return a single JSON object matching the user's framing schema.", prompt,
+                        max_tokens=4096, timeout=min(timeout, 15), retries=0, **options)
+            if _valid_frame(frame):
+                return {"lineage": lineage, "model": model or lineage + "-rest", "status": "ok",
+                        "elapsed_sec": time.monotonic() - start, "frame": frame}
+        except JSONChatError:
+            pass
+    cancel = CLI_CANCEL_EVENT.get()
+    elapsed = time.monotonic() - start
+    if (cancel and cancel.is_set()) or elapsed >= timeout:
+        return {"lineage": lineage, "model": model or "", "status": "timeout", "frame": None}
+    return runner(*runner_args, max(1, int(timeout - elapsed)))
+
+
+def _collect_frames(jobs, results, quorum_wait, timeout):
+    """Daemon collectors let unresponsive integrations outlive only the result deadline."""
+    todo, done = queue.Queue(), queue.Queue()
+    cancel = threading.Event()
+    start = time.monotonic()
+    pending = set(jobs)
+    for name, args in jobs.items():
+        todo.put((name, args))
+
+    def worker():
+        CLI_CANCEL_EVENT.set(cancel)
+        while not cancel.is_set():
+            try:
+                name, args = todo.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                result = _frame_lineage(name, *args)
+            except Exception:
+                result = {"lineage": name, "status": "error", "error": "framing adapter failed", "frame": None}
+            done.put((name, result))
+
+    threads = []
+    for _ in range(min(len(jobs), recommended_io_workers())):
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        threads.append(thread)
+    enough = False
+    try:
+        while pending:
+            enough = sum(r.get("status") == "ok" and _valid_frame(r.get("frame")) for r in results) >= 2
+            stop_at = start + min(timeout, quorum_wait if enough else timeout)
+            try:
+                name, result = done.get(timeout=max(0, stop_at - time.monotonic()))
+            except queue.Empty:
+                break
+            pending.remove(name)
+            results.append(result)
+    finally:
+        cancel.set()
+        # Give owned CLI groups a short opportunity to observe cancellation.
+        cleanup_deadline = time.monotonic() + 0.25
+        for thread in threads:
+            thread.join(timeout=max(0, cleanup_deadline - time.monotonic()))
+    results.extend({"lineage": name, "status": "quorum-skipped" if enough else "timeout", "frame": None}
+                   for name in sorted(pending))
 
 
 def _run_hydrogen_framer(prompt: str, model: str, timeout_sec: int) -> dict[str, Any]:
@@ -493,8 +574,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--codex-model", default=os.environ.get("LJ_CODEX_MODEL", "o3-mini"), help="Codex model ID (default: $LJ_CODEX_MODEL)")
     ap.add_argument("--codex-effort", default="medium", help="Codex reasoning effort (default: medium)")
     ap.add_argument("--grok-bot", default=os.environ.get("LJ_GROK_BOT", "ResearchCheck"), help="Grok Bot target name")
-    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "opencode-go/deepseek-v4.1-flash"), help="OpenCode CLI model ID ($LJ_OPENCODE_MODEL)")
+    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"), help="OpenCode CLI model ID ($LJ_OPENCODE_MODEL)")
     ap.add_argument("--timeout", type=int, default=55, help="Hard per-lineage timeout in seconds (default: 55)")
+    ap.add_argument("--quorum-wait", type=float, default=18, help="Stop waiting for stragglers after this many seconds if two frames are valid")
     ap.add_argument("--max-queries", type=int, default=18, help="Max bounded executable queries in plan (default: 18)")
     ap.add_argument("--out", required=True, help="Output path for compiled query-plan.json")
     args = ap.parse_args(argv)
@@ -511,19 +593,20 @@ def main(argv: list[str] | None = None) -> int:
         results.append({"lineage": "hydrogen", "model": "active-session", "status": "ok", "elapsed_sec": 0.0, "frame": pframe})
         requested = [x for x in requested if x != "hydrogen"]
 
-    futures = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(requested))) as pool:
-        for lin in requested:
-            if lin == "hydrogen":
-                futures[pool.submit(_run_hydrogen_framer, prompt, args.hydrogen_model, args.timeout)] = lin
-            elif lin == "codex":
-                futures[pool.submit(_run_codex_framer, prompt, args.codex_model, args.codex_effort, args.timeout)] = lin
-            elif lin == "grok":
-                futures[pool.submit(_run_grok_framer, prompt, args.grok_bot, args.timeout)] = lin
-            elif lin == "deepseek":
-                futures[pool.submit(_run_deepseek_framer, prompt, args.deepseek_model, args.timeout)] = lin
-        for fut in concurrent.futures.as_completed(futures):
-            results.append(fut.result())
+    if args.timeout <= 0 or args.quorum_wait < 0:
+        ap.error("--timeout must be positive and --quorum-wait cannot be negative")
+    adapters = {
+        "hydrogen": (_run_hydrogen_framer, (prompt, args.hydrogen_model), gemini_json_chat,
+                     "GEMINI_API_KEY", args.hydrogen_model),
+        "codex": (_run_codex_framer, (prompt, args.codex_model, args.codex_effort), openai_json_chat,
+                  "OPENAI_API_KEY", os.environ.get("LJ_OPENAI_MODEL")),
+        "deepseek": (_run_deepseek_framer, (prompt, args.deepseek_model), deepseek_json_chat,
+                     "DEEPSEEK_API_KEY", os.environ.get("LJ_DEEPSEEK_MODEL")),
+        "grok": (_run_grok_framer, (prompt, args.grok_bot), grok_json_chat,
+                 "XAI_API_KEY", os.environ.get("LJ_GROK_REST_MODEL")),
+    }
+    jobs = {name: (prompt, args.timeout, *adapters[name]) for name in requested if name in adapters}
+    _collect_frames(jobs, results, args.quorum_wait, args.timeout)
 
     # Deterministic order: hydrogen, codex, grok, deepseek
     order_rank = {"hydrogen": 0, "codex": 1, "grok": 2, "deepseek": 3}

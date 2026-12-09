@@ -608,3 +608,99 @@ def deepseek_web_chat(
         "elapsed_sec": elapsed,
         "error": err,
     }
+
+class JSONChatError(RuntimeError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def _json_chat(url, headers, payload, extract, timeout, retries):
+    from transport import transport
+
+    status, raw, _ = transport().get(
+        url, headers={"Content-Type": "application/json", **headers},
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        timeout=timeout, retries=retries,
+    )
+    if status != 200:
+        raise JSONChatError(status, f"JSON chat failed (HTTP {status})")
+    try:
+        result = json.loads(extract(json.loads(raw)))
+        if isinstance(result, dict):
+            return result
+    except (ValueError, KeyError, IndexError, TypeError):
+        pass
+    raise JSONChatError(status, "JSON chat returned no valid object")
+
+
+def _chat_key(name, explicit):
+    key = (explicit or os.environ.get(name) or "").strip()
+    if not key:
+        raise JSONChatError(401, f"{name} not configured")
+    return key
+
+
+def _chat_payload(model, system_prompt, user_prompt):
+    return {"model": model, "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": system_prompt},
+                         {"role": "user", "content": user_prompt}]}
+
+
+def _chat_content(body):
+    return body["choices"][0]["message"]["content"]
+
+
+def deepseek_json_chat(system_prompt, user_prompt, *, model=DEEPSEEK_DEFAULT_MODEL,
+                       thinking=False, reasoning_effort=None, max_tokens=1024,
+                       timeout=30, retries=2, api_key=None):
+    key = _chat_key("DEEPSEEK_API_KEY", api_key)
+    body = _chat_payload(model, system_prompt, user_prompt)
+    body.update(max_tokens=max_tokens, thinking={"type": "enabled" if thinking else "disabled"})
+    if not thinking:
+        body["temperature"] = 0
+    elif reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
+    return _json_chat("https://api.deepseek.com/chat/completions", {"Authorization": f"Bearer {key}"},
+                      body, _chat_content, timeout, retries)
+
+
+def openai_json_chat(system_prompt, user_prompt, *, model="gpt-4.1-mini",
+                     max_tokens=1024, timeout=30, retries=2, api_key=None):
+    key = _chat_key("OPENAI_API_KEY", api_key)
+    body = _chat_payload(model, system_prompt, user_prompt)
+    body["max_completion_tokens"] = max_tokens
+    return _json_chat("https://api.openai.com/v1/chat/completions", {"Authorization": f"Bearer {key}"},
+                      body, _chat_content, timeout, retries)
+
+
+def gemini_json_chat(system_prompt, user_prompt, *, model="gemini-2.5-flash",
+                     max_tokens=1024, timeout=30, retries=2, api_key=None):
+    from urllib.parse import quote
+
+    key = _chat_key("GEMINI_API_KEY", api_key)
+    body = {"systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json",
+                                 "maxOutputTokens": max_tokens, "temperature": 0}}
+    if model.startswith("gemini-2.5-flash"):
+        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+    url = "https://generativelanguage.googleapis.com/v1beta/models/" + quote(model, safe="") + ":generateContent"
+    return _json_chat(url, {"x-goog-api-key": key}, body,
+                      lambda response: "".join(p.get("text", "") for p in
+                                               response["candidates"][0]["content"]["parts"]
+                                               if not p.get("thought")),
+                      timeout, retries)
+
+
+def grok_json_chat(system_prompt, user_prompt, *, model="grok-4.6",
+                   max_tokens=1024, timeout=30, retries=2, api_key=None):
+    key = _chat_key("XAI_API_KEY", api_key)
+    body = {"model": model, "input": _chat_payload(model, system_prompt, user_prompt)["messages"],
+            "text": {"format": {"type": "json_object"}}, "max_output_tokens": max_tokens,
+            "store": False}
+    return _json_chat("https://api.x.ai/v1/responses", {"Authorization": f"Bearer {key}"}, body,
+                      lambda response: "".join(part["text"] for item in response["output"]
+                                               if item.get("type") == "message"
+                                               for part in item["content"] if part.get("type") == "output_text"),
+                      timeout, retries)

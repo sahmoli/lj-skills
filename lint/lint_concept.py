@@ -85,7 +85,7 @@ def lint_concept(path, force_hub=False):
                 out.append(Finding(FAIL, "concept.hub_privacy", name, f"invalid privacy '{priv}'"))
 
             my_take = _strip_html_comments(section(text, r"我的判断|My Take"))
-            if (prov == "author-confirmed" or prov.endswith("-confirmed")) and not my_take:
+            if prov and prov.endswith("-confirmed") and not my_take:
                 out.append(Finding(
                     FAIL,
                     "concept.fake_confirmed",

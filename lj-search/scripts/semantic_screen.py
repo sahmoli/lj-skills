@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,8 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
+from cpu_guard import recommended_io_workers
+from deepseek_tools import JSONChatError, deepseek_json_chat, gemini_json_chat
 from cli_runner import log_stage_telemetry, resolve_opencode_bin, run_isolated_cli, run_opencode_prompt  # noqa: E402
 
 
@@ -68,7 +71,7 @@ def _extract_json_payload(raw_text: str) -> dict[str, Any] | None:
         return None
 
 
-def build_screening_prompt(topic: str, scope_hint: str, batch: list[dict[str, Any]]) -> str:
+def _screening_items(batch: list[dict[str, Any]]) -> str:
     lines = []
     for item in batch:
         idx = item["idx"]
@@ -81,7 +84,10 @@ def build_screening_prompt(topic: str, scope_hint: str, batch: list[dict[str, An
         au = ", ".join((item.get("authors") or [])[:2])[:50]
         snip = re.sub(r"\s+", " ", (item.get("abstract_snippet") or "").strip())[:180]
         lines.append(f"[{idx}] ({loc}|{wt}|{yr}|{cites}c) {title} — {au} ({venue}) :: {snip}")
-    items_block = "\n".join(lines)
+    return "Items to score:\n" + "\n".join(lines) + "\n"
+
+
+def _screening_system(topic: str, scope_hint: str) -> str:
     scope_line = f"\nScope / Intent: {scope_hint}" if scope_hint else ""
     return (
         "Verification & relevance scoring only; do not run tools or edit files.\n"
@@ -106,8 +112,11 @@ def build_screening_prompt(topic: str, scope_hint: str, batch: list[dict[str, An
         "And a crisp Chinese reason (<= 16 Chinese chars).\n\n"
         "Return ONLY valid JSON (no markdown fences, no prose):\n"
         '{"scores": [{"id": 0, "score": 3, "facet": "monograph", "reason": "经典科研选题方法专著"}]}\n\n'
-        f"Items to score:\n{items_block}\n"
     )
+
+
+def build_screening_prompt(topic: str, scope_hint: str, batch: list[dict[str, Any]]) -> str:
+    return _screening_system(topic, scope_hint) + _screening_items(batch)
 
 
 def _filter_valid_batch_rows(parsed: dict[str, Any] | None, valid_ids: set[int]) -> list[dict[str, Any]]:
@@ -160,17 +169,77 @@ def _run_llm_batch(prompt: str, model: str, backend: str, timeout: int) -> tuple
     return None, (res.get("stderr") or res.get("stdout") or f"exit={res['returncode']}")[:180]
 
 
+_CLI_RUNNERS = (_run_llm_batch, run_opencode_prompt, run_isolated_cli)
+
+
+def _checkpoint_key(item, context):
+    identity = (item.get("work_cluster_id") or item.get("doi") or item.get("openalex_id")
+                or item.get("arxiv_id") or item.get("source_url") or item.get("local_path")
+                or item.get("slug") or [item.get("title"), item.get("year"), item.get("authors")])
+    # Ignore ledger order but invalidate if evidence shown to the judge changes.
+    evidence = _screening_items([{**item, "idx": 0}])
+    return hashlib.sha256(json.dumps([context, identity, evidence], ensure_ascii=False).encode()).hexdigest()
+
+
+def _load_checkpoint(handle):
+    rows = {}
+    while True:
+        offset = handle.tell()
+        line = handle.readline()
+        if not line:
+            return rows
+        if not line.endswith(b"\n"):
+            # A crash may leave the final append incomplete.
+            handle.seek(offset)
+            handle.truncate()
+            return rows
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("key"), str) and isinstance(entry.get("row"), dict):
+            rows[entry["key"]] = entry["row"]
+
+
 def screen_records(
     records: list[dict[str, Any]],
     topic: str,
     scope_hint: str = "",
-    batch_size: int = 25,
-    max_items: int = 225,
+    batch_size: int | None = None,
+    max_items: int | None = None,
     timeout: int = 60,
     opencode_model: str = os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"),
     agy_model: str = os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"),
+    *,
+    mode: str = "exploratory",
+    checkpoint: Path | None = None,
+    workers: int | None = None,
+    allow_rest: bool = True,
 ) -> dict[str, Any]:
     """Run parallel LLM-as-Judge batches over candidate records and update them in place."""
+    rest = None
+    rest_model = {}
+    if allow_rest and (_run_llm_batch, run_opencode_prompt, run_isolated_cli) == _CLI_RUNNERS:
+        if os.environ.get("DEEPSEEK_API_KEY", "").strip():
+            rest = deepseek_json_chat
+            if os.environ.get("LJ_DEEPSEEK_MODEL"):
+                rest_model["model"] = os.environ["LJ_DEEPSEEK_MODEL"]
+        elif os.environ.get("GEMINI_API_KEY", "").strip():
+            rest = gemini_json_chat
+            rest_model["model"] = agy_model
+    if mode not in {"exploratory", "systematic"}:
+        raise ValueError("invalid screening mode")
+    if (batch_size is not None and batch_size < 1 or max_items is not None and max_items < 0
+            or workers is not None and workers < 1):
+        raise ValueError("batch size and workers must be positive and max items nonnegative")
+    batch_size = 1 if mode == "systematic" else (batch_size or (10 if rest else 25))
+    if max_items is None:
+        max_items = 0 if mode == "systematic" else 225
+    workers = workers or min(16 if rest else 4, recommended_io_workers())
+    system = _screening_system(topic, scope_hint)
+    context = hashlib.sha256((mode + "\n" + system).encode()).hexdigest()
+    fatal = threading.Event()
+
     candidates: list[dict[str, Any]] = []
     for idx, r in enumerate(records):
         if r.get("is_retracted"):
@@ -190,13 +259,24 @@ def screen_records(
         return (tier_boost, float(it.get("rrf_score") or 0.0), int(it.get("cited_by_count") or 0))
 
     candidates.sort(key=_priority, reverse=True)
-    to_score = candidates[:max_items]
-    batches = [to_score[i : i + batch_size] for i in range(0, len(to_score), batch_size)]
+    to_score = candidates[:max_items] if max_items else candidates
     opencode_tripped = threading.Event()
 
     def _exec_batch(bi: int, b: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
-        prompt = build_screening_prompt(topic, scope_hint, b)
+        user = _screening_items(b)
+        prompt = system + user
         valid_ids = {int(it["idx"]) for it in b}
+        if fatal.is_set():
+            return [], "skipped"
+        if rest:
+            try:
+                parsed = rest(system, user, timeout=timeout, max_tokens=1024, **rest_model)
+            except JSONChatError as exc:
+                if exc.status in (401, 402):
+                    fatal.set()
+                    return [], f"fatal:HTTP {exc.status}"
+                return [], f"rest:{exc}"
+            return _filter_valid_batch_rows(parsed, valid_ids), "rest:ok"
         min_expected = max(1, len(b) // 2)
         partial_oc_rows: list[dict[str, Any]] = []
 
@@ -220,14 +300,56 @@ def screen_records(
 
     scored_map: dict[int, dict[str, Any]] = {}
     batch_statuses: list[str] = []
-    if batches:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(batches))) as ex:
-            futs = [ex.submit(_exec_batch, i, b) for i, b in enumerate(batches)]
-            for fut in concurrent.futures.as_completed(futs):
-                rows, st = fut.result()
-                batch_statuses.append(st)
-                for row in rows:
-                    scored_map[int(row["id"])] = row
+    handle = None
+    try:
+        keys = {}
+        if checkpoint is not None:
+            checkpoint = Path(checkpoint)
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            handle = checkpoint.open("a+b")
+            handle.seek(0)
+            previous = _load_checkpoint(handle)
+            keys = {it["idx"]: _checkpoint_key(it, context) for it in to_score}
+            scored_map.update({idx: {**previous[key], "id": idx} for idx, key in keys.items() if key in previous})
+        resumed = len(scored_map)
+        pending = [it for it in to_score if it["idx"] not in scored_map]
+        batches = [pending[i:i + batch_size] for i in range(0, len(pending), batch_size)]
+        if batches:
+            last_fsync = time.monotonic()
+            dirty_fsync = False
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(batches))) as ex:
+                    queue = iter(enumerate(batches))
+                    active = {ex.submit(_exec_batch, i, b) for i, b in
+                              [next(queue) for _ in range(min(workers, len(batches)))]}
+                    while active:
+                        done, active = concurrent.futures.wait(active, return_when=concurrent.futures.FIRST_COMPLETED)
+                        for fut in done:
+                            rows, status = fut.result()
+                            batch_statuses.append(status)
+                            for row in rows:
+                                idx = row["id"]
+                                scored_map[idx] = row
+                                if handle is not None:
+                                    handle.write((json.dumps({"key": keys[idx], "row": row}, ensure_ascii=False)
+                                                  + "\n").encode("utf-8"))
+                            if handle is not None and rows:
+                                handle.flush()
+                                dirty_fsync = True
+                                now_s = time.monotonic()
+                                if now_s - last_fsync >= 2.0:
+                                    os.fsync(handle.fileno())
+                                    last_fsync = now_s
+                                    dirty_fsync = False
+                            if not fatal.is_set() and (job := next(queue, None)) is not None:
+                                active.add(ex.submit(_exec_batch, *job))
+            finally:
+                if handle is not None and dirty_fsync:
+                    handle.flush()
+                    os.fsync(handle.fileno())
+    finally:
+        if handle is not None:
+            handle.close()
 
     counts = {0: 0, 1: 0, 2: 0, 3: 0}
     for idx, row in scored_map.items():
@@ -254,7 +376,9 @@ def screen_records(
 
     return {
         "screened_count": len(scored_map),
-        "batches": len(batches),
+        "batches": len(batch_statuses),
+        "resumed_count": resumed,
+        "fatal_error": next((st for st in batch_statuses if st.startswith("fatal:")), None),
         "batch_statuses": batch_statuses,
         "score_distribution": counts,
     }
@@ -267,8 +391,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="", help="Output path (defaults to overwriting --ledger)")
     ap.add_argument("--topic", default="", help="Override topic/research question")
     ap.add_argument("--scope", default="", help="Explicit scope/exclusion guidance for the semantic judge")
-    ap.add_argument("--batch-size", type=int, default=25)
-    ap.add_argument("--max-items", type=int, default=225)
+    ap.add_argument("--batch-size", type=int)
+    ap.add_argument("--max-items", type=int, help="0 is unlimited (the systematic default)")
+    ap.add_argument("--mode", choices=["exploratory", "systematic"])
+    ap.add_argument("--checkpoint", type=Path, help="Append-only score journal for crash-safe resume")
+    ap.add_argument("--workers", type=int, help="Override the portable worker default")
     ap.add_argument("--timeout", type=int, default=60)
     ap.add_argument("--manifest-out", default="", help="Optional: re-export noise-free lj-fetch manifest.json after screening")
     ap.add_argument("--media-manifest-out", default="", help="Optional: re-export noise-free lj-fetch (Track B) media-manifest.json after screening")
@@ -286,7 +413,15 @@ def main(argv: list[str] | None = None) -> int:
         batch_size=args.batch_size,
         max_items=args.max_items,
         timeout=args.timeout,
+        workers=args.workers,
+        mode=args.mode or ("systematic" if payload.get("mode") == "systematic" else "exploratory"),
+        checkpoint=args.checkpoint,
+        allow_rest=payload.get("privacy") != "private",
     )
+    if summary["fatal_error"]:
+        print(f"Screening stopped ({summary['fatal_error']}); completed scores retained in checkpoint if configured.",
+              file=sys.stderr)
+        return 1
     payload["semantic_screening"] = summary
     out_p = Path(args.out) if args.out else args.ledger
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out_p.parent, prefix=".ledger-", suffix=".tmp", delete=False) as tf:

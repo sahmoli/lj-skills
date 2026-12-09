@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
+import subprocess
+import sys
 import threading
 from typing import Any
 
@@ -91,6 +94,65 @@ def recommended_ocr_threads(default_cap: int = 4) -> int:
         return int(raw)
     logical = os.cpu_count() or 4
     return max(2, min(default_cap, logical // 6))
+
+
+def available_memory_mb() -> int:
+    """Estimate available physical memory, without requiring a native extension."""
+    try:
+        if sys.platform == "win32":
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                    (name, ctypes.c_uint64) for name in (
+                        "total_phys", "avail_phys", "total_page", "avail_page",
+                        "total_virtual", "avail_virtual", "avail_extended")]
+            state = MemoryStatus()
+            state.length = ctypes.sizeof(state)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state)):
+                return state.avail_phys // 1048576
+        elif sys.platform.startswith("linux"):
+            with open("/proc/meminfo", encoding="ascii") as source:
+                for line in source:
+                    if line.startswith("MemAvailable:"):
+                        return int(line.split()[1]) // 1024
+        elif sys.platform == "darwin":
+            stats = subprocess.check_output(["vm_stat"], text=True, timeout=2)
+            page = re.search(r"page size of (\d+) bytes", stats)
+            size = int(page[1]) if page else int(subprocess.check_output(
+                ["sysctl", "-n", "hw.pagesize"], text=True, timeout=2))
+            counts = re.findall(r"(?m)^Pages (?:free|inactive|speculative):\s+(\d+)", stats)
+            if counts:
+                return sum(map(int, counts)) * size // 1048576
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        pass
+    return 4096
+
+
+def _worker_override(name: str) -> int:
+    try:
+        return max(0, int(os.environ.get(name, "")))
+    except ValueError:
+        return 0
+
+
+def recommended_pdf_workers(default_cap: int = 4) -> int:
+    return _worker_override("LJ_PDF_WORKERS") or max(
+        1, min(default_cap, (os.cpu_count() or 1) // 4, max(1, available_memory_mb() // 2048)))
+
+
+def recommended_io_workers(default_cap: int = 16) -> int:
+    return _worker_override("LJ_IO_WORKERS") or max(
+        4, min(default_cap, (os.cpu_count() or 1) * 2, max(4, available_memory_mb() // 512)))
+
+
+def pdf_pool_options(workers: int) -> dict:
+    """Share spawn/recycling policy between PDF batch entry points."""
+    from multiprocessing import get_context
+
+    options = dict(max_workers=min(workers, 61) if os.name == "nt" else workers,
+                   mp_context=get_context("spawn"), initializer=apply_cpu_guard)
+    if sys.version_info >= (3, 11):
+        options["max_tasks_per_child"] = 20
+    return options
 
 
 def _set_windows_below_normal_priority() -> bool:

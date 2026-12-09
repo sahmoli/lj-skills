@@ -4,14 +4,92 @@ import concurrent.futures
 import datetime as dt
 import email.utils
 import http.client
+import http.cookiejar
+import importlib
+import importlib.util
+import os
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 import io
 import queue
+import socket
 import ssl
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.response
+
+
+from cpu_guard import recommended_io_workers
+from pdf_facts import PdfFacts, scan_stream
+
+
+HOST_POLICIES = {
+    **dict.fromkeys(("pmc-oa-opendata.s3.amazonaws.com", "storage.googleapis.com"), (12, .02)),
+    **dict.fromkeys(("api.openalex.org", "content.openalex.org"), (8, .04)),
+    "api.deepseek.com": (16, .02),
+    **dict.fromkeys(("api.crossref.org", "www.ebi.ac.uk", "api.openaire.eu",
+                    "api.archives-ouvertes.fr"), (6, .08)),
+    **dict.fromkeys(("pmc.ncbi.nlm.nih.gov", "eutils.ncbi.nlm.nih.gov"), (6, .11)),
+    "api.semanticscholar.org": (1, 1.1),
+    "export.arxiv.org": (1, 3.1),
+    "arxiv.org": (1, 3.1),
+}
+
+
+def host_policy(host):
+    if host in ("api.openalex.org", "content.openalex.org") and not os.getenv("OPENALEX_API_KEY"):
+        return 4, .12
+    if host in ("pmc.ncbi.nlm.nih.gov", "eutils.ncbi.nlm.nih.gov") and not os.getenv("NCBI_API_KEY"):
+        return 3, .35
+    return HOST_POLICIES.get(host, (2, .15))
+
+
+class PublisherCircuitBreaker:
+    def __init__(self, cooldown=1800, threshold=3):
+        self.cooldown = cooldown
+        self.threshold = threshold
+        self._states = {}
+        self._lock = threading.Lock()
+
+    def wait_hint(self, key):
+        with self._lock:
+            return max(0., self._states.get(key, (0, 0.))[1] - time.monotonic())
+
+    def available(self, key):
+        return self.wait_hint(key) == 0.
+
+    def record(self, key, status, is_primary=True):
+        if not is_primary:
+            return
+        with self._lock:
+            failures, until = self._states.get(key, (0, 0.))
+            now = time.monotonic()
+            if until > now:
+                return
+            if status not in (403, 429, "waf", "waf-html", "waf_blocked", "rate-limited"):
+                self._states.pop(key, None)
+                return
+            failures = (0 if until else failures) + 1
+            self._states[key] = (failures, now + self.cooldown if failures >= self.threshold else 0.)
+
+
+@dataclass
+class StreamResult:
+    status: int = 0
+    url: str = ""
+    headers: object = None
+    facts: PdfFacts | None = None
+    preview: bytes = b""
+    error: str = ""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def retry_after(value, now=None):
@@ -31,39 +109,99 @@ class Connections:
         self.lock = threading.Lock()
         self.tls = ssl.create_default_context()
 
-    def open(self, request):
+    @contextmanager
+    def response(self, request):
         tls = request.type == "https"
         headers = dict(request.header_items())
-        key = (request.type, request.host, request._tunnel_host, request.timeout)
+        tunnel = getattr(request, "_tunnel_host", None)
+        auth = headers.pop("Proxy-authorization", None) if tunnel else None
+        addresses = () if tunnel or request.has_proxy() else getattr(request, "_lj_addresses", ())
+        key = (request.type, request.host, tunnel, auth, request.timeout, addresses)
         with self.lock:
-            pool = self.pools.setdefault(key, queue.LifoQueue(4))
-        try:
-            conn = pool.get_nowait()
-        except queue.Empty:
+            pool = self.pools.get(key)
+            if pool is None:
+                if len(self.pools) >= 48:
+                    old = self.pools.pop(next(iter(self.pools)))
+                    while not old.empty():
+                        try:
+                            old.get_nowait().close()
+                        except queue.Empty:
+                            break
+                pool = self.pools.setdefault(key, queue.LifoQueue(4))
+
+        def connect():
             cls = http.client.HTTPSConnection if tls else http.client.HTTPConnection
             kwargs = {"context": self.tls} if tls else {}
             conn = cls(request.host, timeout=request.timeout, **kwargs)
-            if request._tunnel_host:
-                auth = headers.pop("Proxy-authorization", None)
-                conn.set_tunnel(request._tunnel_host, headers={"Proxy-Authorization": auth} if auth else {})
-        if request._tunnel_host:
-            headers.pop("Proxy-authorization", None)
+            if tunnel:
+                conn.set_tunnel(tunnel, headers={"Proxy-Authorization": auth} if auth else {})
+            elif addresses:
+                # Pin direct connections to the DNS answers the caller
+                # validated. HTTP Host and the TLS certificate/SNI still use
+                # the original host name.
+                def connect_address(target, timeout, source_address):
+                    last = None
+                    for address in addresses:
+                        try:
+                            return socket.create_connection((address, target[1]), timeout, source_address)
+                        except OSError as exc:
+                            last = exc
+                    raise last
+                conn._create_connection = connect_address
+            return conn
+
         try:
-            conn.request(request.get_method(), request.selector, request.data, headers)
-            response = conn.getresponse()
-            body = response.read()
-            if not response.will_close:
-                try:
-                    pool.put_nowait(conn)
-                    conn = None
-                except queue.Full:
-                    pass
-            result = urllib.response.addinfourl(io.BytesIO(body), response.headers, request.full_url, response.status)
-            result.msg = response.reason
-            return result
+            conn = pool.get_nowait()
+            reused = True
+        except queue.Empty:
+            conn, reused = connect(), False
+        try:
+            def begin():
+                conn.request(request.get_method(), request.selector, request.data, headers)
+                return conn.getresponse()
+
+            try:
+                response = begin()
+            except (http.client.RemoteDisconnected, ConnectionResetError):
+                replayable = request.get_method() in {"GET", "HEAD"} or (
+                    request.host == "api.semanticscholar.org" and request.selector.startswith("/graph/v1/paper/batch?"))
+                if not reused or not replayable:
+                    raise
+                conn.close()
+                conn = connect()
+                response = begin()
+            try:
+                yield response
+            finally:
+                if response.isclosed() and not response.will_close:
+                    with self.lock:
+                        if self.pools.get(key) is pool:
+                            try:
+                                pool.put_nowait(conn)
+                                conn = None
+                            except queue.Full:
+                                pass
+                response.close()
         finally:
             if conn:
                 conn.close()
+
+    def open(self, request):
+        if getattr(request, "_lj_stream", False):
+            manager = self.response(request)
+            response = manager.__enter__()
+            # addinfourl closes its file object, not the connection pool.
+            result = urllib.response.addinfourl(response, response.headers, request.full_url, response.status)
+            result.close = lambda: manager.__exit__(None, None, None)
+            result.msg = response.reason
+            return result
+        with self.response(request) as response:
+            body = response.read(32 * 1024 * 1024 + 1)
+            if len(body) > 32 * 1024 * 1024:
+                raise OSError("Metadata response exceeds size limit")
+            result = urllib.response.addinfourl(io.BytesIO(body), response.headers, request.full_url, response.status)
+            result.msg = response.reason
+            return result
 
 
 class PooledHTTP(urllib.request.HTTPHandler):
@@ -81,7 +219,8 @@ class PooledHTTPS(urllib.request.HTTPSHandler):
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if target and urllib.parse.urlsplit(req.full_url).netloc != urllib.parse.urlsplit(newurl).netloc:
+        old, new = map(urllib.parse.urlsplit, (req.full_url, newurl))
+        if target and (old.scheme, old.netloc) != (new.scheme, new.netloc):
             for key in tuple(target.headers):
                 if key.lower() not in {"user-agent", "accept", "accept-language"}:
                     target.remove_header(key)
@@ -92,7 +231,12 @@ class Transport:
     def __init__(self):
         pool = Connections()
         self.opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), SafeRedirect())
-        self.workers = concurrent.futures.ThreadPoolExecutor(12, thread_name_prefix="lj-http")
+        self.stream_opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
+        self.pacing_lock = threading.Lock()
+        self.stream_hosts = {}
+        self._http2_checked = False
+        self._http2 = None
+        self.workers = concurrent.futures.ThreadPoolExecutor(recommended_io_workers(default_cap=20), thread_name_prefix="lj-http")
         self.loop = asyncio.new_event_loop()
         self.hosts = {}
         self.thread = threading.Thread(target=self.loop.run_forever, daemon=True, name="lj-scheduler")
@@ -101,17 +245,21 @@ class Transport:
     def attempt(self, req, timeout):
         try:
             with self.opener.open(req, timeout=timeout) as response:
+                req._lj_response_headers = response.headers
                 return response.status, response.read(), 0
         except urllib.error.HTTPError as exc:
             with exc:
+                req._lj_response_headers = exc.headers
                 return exc.code, None, retry_after(exc.headers.get("Retry-After"))
         except (OSError, http.client.HTTPException):
             return 0, None, 0
 
-    async def request(self, url, *, headers, timeout, retries, interval, data):
+    async def request(self, url, *, headers, timeout, retries, interval, data, response_headers=None):
         host = urllib.parse.urlsplit(url).hostname
+        slots, default_interval = host_policy(host)
+        interval = default_interval if interval is None else interval
         state = self.hosts.setdefault(host, {"ready": 0., "failures": 0, "until": 0., "cooldown": 0., "probe": False,
-                                             "slots": asyncio.Semaphore(2)})
+                                             "slots": asyncio.Semaphore(slots)})
         for attempt in range(retries + 1):
             async with state["slots"]:
                 now = self.loop.time()
@@ -135,6 +283,8 @@ class Transport:
                     status, body, wait = await self.loop.run_in_executor(self.workers, self.attempt, req, timeout)
                 finally:
                     state["probe"] = False
+                if response_headers is not None:
+                    response_headers.update({k.lower(): v for k, v in getattr(req, "_lj_response_headers", {}).items()})
                 if status and status not in (408, 425, 429) and status < 500:
                     state.update(failures=0, until=0.)
                     return status, body, None if status == 200 else f"HTTP {status}"
@@ -143,13 +293,207 @@ class Transport:
                 state["cooldown"] = max(state["cooldown"], self.loop.time() + wait)
                 if state["failures"] >= 3:
                     state["until"] = self.loop.time() + max(10., wait)
-                if wait > timeout or attempt >= retries or state["until"] > self.loop.time():
+                non_idempotent_ambiguous = data is not None and status in (0, 504)
+                if non_idempotent_ambiguous or wait > timeout or attempt >= retries or state["until"] > self.loop.time():
                     return status, None, "deferred"
         return 0, None, "deferred"
 
-    def get(self, url, *, headers=None, timeout=25, retries=2, interval=.15, data=None):
-        task = self.request(url, headers=headers or {}, timeout=timeout, retries=retries, interval=interval, data=data)
+    def get(self, url, *, headers=None, timeout=25, retries=2, interval=None, data=None, response_headers=None):
+        task = self.request(url, headers=headers or {}, timeout=timeout, retries=retries, interval=interval, data=data, response_headers=response_headers)
         return asyncio.run_coroutine_threadsafe(task, self.loop).result()
+
+    @contextmanager
+    def pace(self, url, interval=None, timeout=35):
+        host = urllib.parse.urlsplit(url).hostname
+        slots, default_interval = host_policy(host)
+        interval = default_interval if interval is None else interval
+        if host == "api.wiley.com":
+            slots, interval = 1, max(interval, 1.)
+        with self.pacing_lock:
+            if host not in self.stream_hosts:
+                self.stream_hosts[host] = [threading.BoundedSemaphore(slots), 0.]
+            state = self.stream_hosts[host]
+        deadline = time.monotonic() + timeout
+        if not state[0].acquire(timeout=timeout):
+            raise TimeoutError("host busy")
+        try:
+            while True:
+                with self.pacing_lock:
+                    now = time.monotonic()
+                    delay = state[1] - now
+                    if now + max(0., delay) >= deadline:
+                        raise TimeoutError("host cooldown")
+                    if delay <= 0:
+                        state[1] = now + interval
+                        break
+                time.sleep(delay)
+            yield
+        finally:
+            state[0].release()
+
+    @contextmanager
+    def _stream_response(self, req, timeout):
+        # Use a private low-level pool so there is no global HTTPX cookie jar.
+        # Configured proxies keep using the stdlib proxy manager and TLS tunnel.
+        known_api = req.host in {"content.openalex.org", "api.elsevier.com", "api.wiley.com", "api.springernature.com"}
+        use_http2 = ((known_api or not getattr(req, "_lj_addresses", ()))
+                     and req.host not in {"pmc-oa-opendata.s3.amazonaws.com", "storage.googleapis.com"})
+        with self.pacing_lock:
+            if use_http2 and not self._http2_checked:
+                self._http2_checked = True
+                if not any(k != "no" for k in urllib.request.getproxies()):
+                    try:
+                        mod = importlib.import_module("httpx")
+                        if importlib.util.find_spec("h2"):
+                            self._http2 = (mod, mod.HTTPTransport(http2=True))
+                    except (ImportError, OSError, ValueError, RuntimeError):
+                        pass
+        # Keep DNS pinning for arbitrary repository/publisher URLs. Optional
+        # HTTP/2 is useful on fixed API endpoints, but not needed for buckets.
+        if use_http2 and self._http2 is not None:
+            mod, pool = self._http2
+            try:
+                request = mod.Request("GET", req.full_url, headers=dict(req.header_items()),
+                                      extensions={"timeout": dict.fromkeys(("connect", "read", "write", "pool"), timeout)})
+                response = pool.handle_request(request)
+            except (mod.HTTPError, ValueError):
+                # Fall back on connection/protocol errors, never HTTP denials.
+                pass
+            else:
+                from email.message import Message
+                headers = Message()
+                for key, value in response.headers.multi_items():
+                    headers[key] = value
+                raw = _ChunkReader(response.iter_bytes(chunk_size=65536), mod.HTTPError)
+                try:
+                    yield response.status_code, headers, raw
+                finally:
+                    response.close()
+                return
+        req._lj_stream = True
+        try:
+            response = self.stream_opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            yield response.code, response.headers, response
+
+    def download_stream(self, url, *, dest_path=None, headers=None, timeout=35,
+                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6):
+        """Stream a bounded response, with a separate ephemeral cookie jar per call.
+
+        A validator returns True or vetted IPs for allowed URLs, before each hop.
+        The result retains only a bounded preview and the streaming content facts.
+        """
+        jar = http.cookiejar.CookieJar()
+        outgoing = dict(headers or {})
+        outgoing.setdefault("Accept-Encoding", "identity")
+        deadline = time.monotonic() + timeout
+        dest = Path(dest_path) if dest_path is not None else None
+        wrote = False
+        try:
+            for _ in range(max_redirects + 1):
+                parsed = urllib.parse.urlsplit(url)
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+                    return StreamResult(url=url, error="forbidden-redirect")
+                allowed = url_validator(url) if url_validator is not None else True
+                if not allowed:
+                    return StreamResult(url=url, error="forbidden-redirect")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                req = urllib.request.Request(url, headers=outgoing)
+                if isinstance(allowed, tuple):
+                    req._lj_addresses = allowed
+                jar.add_cookie_header(req)
+                with self.pace(url, timeout=remaining), self._stream_response(req, remaining) as (status, hdrs, raw):
+                    jar.extract_cookies(urllib.response.addinfourl(io.BytesIO(), hdrs, url), req)
+                    if status in {301, 302, 303, 307, 308} and hdrs.get("Location"):
+                        target = urllib.parse.urljoin(url, hdrs["Location"])
+                        next_hop = urllib.parse.urlsplit(target)
+                        if (parsed.scheme, parsed.netloc) != (next_hop.scheme, next_hop.netloc):
+                            outgoing = {k: v for k, v in outgoing.items()
+                                        if k.lower() in {"user-agent", "accept", "accept-language", "accept-encoding"}}
+                        length = hdrs.get("Content-Length", "")
+                        if length.isdigit() and int(length) <= 8192:
+                            try:
+                                raw.read(8192)
+                            except (OSError, http.client.HTTPException):
+                                pass
+                        url = target
+                        continue
+                    if status == 429:
+                        wait = retry_after(hdrs.get("Retry-After")) or 2.
+                        with self.pacing_lock:
+                            state = self.stream_hosts[parsed.hostname]
+                            state[1] = max(state[1], time.monotonic() + wait)
+                    if status != 200:
+                        # Keep explicit HTTP denials even if their body is truncated.
+                        try:
+                            preview = raw.read(min(max_bytes, 65536))
+                        except (OSError, http.client.HTTPException):
+                            preview = b""
+                        return StreamResult(status, url, hdrs, preview=preview)
+                    length = hdrs.get("Content-Length", "")
+                    if length.isdigit() and int(length) > max_bytes:
+                        raise ValueError
+                    preview = raw.read(min(max_bytes, 65536))
+                    source = _DeadlineReader(raw, deadline)
+                    if dest is None:
+                        facts = scan_stream(source, limit=max_bytes, initial=preview)
+                    else:
+                        with dest.open("wb") as out:
+                            wrote = True
+                            facts = scan_stream(source, out, max_bytes, initial=preview)
+                    if length.isdigit() and not hdrs.get("Content-Encoding") and facts.size != int(length):
+                        raise OSError("incomplete transfer")
+                    return StreamResult(status, url, hdrs, facts, preview)
+            return StreamResult(url=url, error="forbidden-redirect")
+        except (ValueError, UnicodeError):
+            error = "size-limit-or-invalid-url"
+        except TimeoutError:
+            error = "timeout"
+        except (ssl.SSLError, urllib.error.URLError) as exc:
+            reason = getattr(exc, "reason", exc)
+            # Do not retry failed certification with another client.
+            error = ("tls" if isinstance(reason, ssl.SSLError) and not isinstance(reason, ssl.SSLCertVerificationError)
+                     else "timeout" if isinstance(reason, TimeoutError) else "network")
+        except (OSError, http.client.HTTPException):
+            error = "network"
+        if wrote:
+            dest.unlink(missing_ok=True)
+        return StreamResult(url=url, error=error)
+
+
+class _ChunkReader:
+    """Adapt decoded HTTPX chunks to the bounded file-like streaming contract."""
+    def __init__(self, chunks, error_type):
+        self.chunks = chunks
+        self.error_type = error_type
+        self.pending = b""
+
+    def read(self, n):
+        try:
+            while len(self.pending) < n:
+                chunk = next(self.chunks, b"")
+                if not chunk:
+                    break
+                self.pending += chunk
+        except self.error_type as exc:
+            raise OSError("incomplete transfer") from exc
+        chunk, self.pending = self.pending[:n], self.pending[n:]
+        return chunk
+
+
+class _DeadlineReader:
+    def __init__(self, source, deadline):
+        self.source = source
+        self.deadline = deadline
+
+    def read(self, n):
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError
+        return getattr(self.source, "read1", self.source.read)(n)
 
 
 _transport = None

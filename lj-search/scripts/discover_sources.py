@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sys
+import sqlite3
 import tempfile
 import threading
 import time
@@ -48,15 +49,19 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
+from cpu_guard import recommended_io_workers
 from cli_runner import log_stage_telemetry  # noqa: E402
 from deepseek_tools import compress_search_query, deepseek_search, has_deepseek_api_key  # noqa: E402
-from local_cache import SampleCache, metadata_get
+from local_cache import ENTITY_TTL, SEARCH_TTL, SampleCache, metadata_get
 from transport import transport
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper  # noqa: E402
 
 _ENV_EMAIL = (os.environ.get("UNPAYWALL_EMAIL") or os.environ.get("OPENALEX_EMAIL") or "").strip()
 USER_AGENT = f"lj-search-discover/4.1 (mailto:{_ENV_EMAIL})" if _ENV_EMAIL else "lj-search-discover/4.1"
 OPENALEX = "https://api.openalex.org"
+OPENALEX_SELECT = ("id,doi,ids,title,display_name,publication_year,cited_by_count,is_retracted,"
+                   "type,language,topics,open_access,best_oa_location,locations,primary_location,"
+                   "authorships,abstract_inverted_index,has_content")
 S2 = "https://api.semanticscholar.org/graph/v1"
 ARXIV = "https://export.arxiv.org/api/query"
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -68,13 +73,7 @@ AMINER = "https://api.aminer.cn/api/search/pub"
 OPENLIBRARY = "https://openlibrary.org/search.json"
 ITUNES_SEARCH = "https://itunes.apple.com/search"
 
-_LAST_HOST_CALL: dict[str, float] = {}
 _HOST_MIN_INTERVAL = {
-    "export.arxiv.org": 3.1,          # arXiv ToU requires >= 3s spacing
-    "api.semanticscholar.org": 1.1,
-    "api.openalex.org": 0.16,
-    "api.crossref.org": 0.2,
-    "api.archives-ouvertes.fr": 0.25,
     "openlibrary.org": 0.3,
     "itunes.apple.com": 0.35,
 }
@@ -95,12 +94,16 @@ def _http_get(
     headers: dict[str, str] | None = None,
     retries: int = 2,
     cache_dir: Path | None = None,
+    interval: float | None = None,
 ) -> tuple[int, str | None, str | None]:
     hdrs = {"User-Agent": USER_AGENT, **(headers or {})}
     def retrieve():
         return transport().get(url, headers=hdrs, timeout=timeout, retries=retries,
-                               interval=_HOST_MIN_INTERVAL.get(urllib.parse.urlsplit(url).hostname, .15))
-    status, raw, error = metadata_get(cache_dir, url, hdrs, retrieve)
+                               interval=interval if interval is not None else _HOST_MIN_INTERVAL.get(urllib.parse.urlsplit(url).hostname))
+    path = urllib.parse.urlsplit(url).path.rstrip("/")
+    ttl = (ENTITY_TTL if re.search(r"/(?:works|paper|dois)/.+", path)
+           and not path.endswith(("/search", "/search/bulk", "/batch")) else SEARCH_TTL)
+    status, raw, error = metadata_get("lj-search" if str(cache_dir) == "default" else cache_dir, url, hdrs, retrieve, ttl=ttl)
     return status, raw.decode("utf-8", errors="replace") if raw is not None else None, error
 
 
@@ -180,6 +183,17 @@ def _openalex_to_record(w: dict[str, Any], route: str) -> dict[str, Any]:
         "published_doi": published_doi,
         "arxiv_id": arxiv_id,
         "openalex_id": w.get("id"),
+        "pmcid": (w.get("ids") or {}).get("pmcid"),
+        "pmid": (w.get("ids") or {}).get("pmid"),
+        "has_content": w.get("has_content"),
+        "doi_resolved_title": (w.get("display_name") or w.get("title") or "").strip(),
+        "doi_resolved_authors": authors,
+        "is_oa": (w.get("open_access") or {}).get("is_oa"),
+        "oa_locations": [loc for loc in (w.get("locations") or [])
+                         if isinstance(loc, dict) and loc.get("is_oa")],
+        "oa_urls": [{"url": loc["pdf_url"], "license": loc.get("license"),
+                     "version": loc.get("version"), "pdf": True}
+                    for loc in [best_oa, *(w.get("locations") or [])] if isinstance(loc, dict) and loc.get("pdf_url")],
         "cited_by_count": w.get("cited_by_count") or 0,
         "is_retracted": bool(w.get("is_retracted")),
         "work_type": wtype,
@@ -192,6 +206,46 @@ def _openalex_to_record(w: dict[str, Any], route: str) -> dict[str, Any]:
     }
 
 
+def _paged(endpoint, params, limit, read_page, *, request, cursor=None, reserve=lambda: True,
+           **request_options):
+    """Consume bounded pages, preserving partial results and the first request URL."""
+    first_url = f"{endpoint}?{urllib.parse.urlencode(params)}"
+    rows, seen = [], set()
+    total, pages, status, error = None, 0, 0, None
+    while len(rows) < limit:
+        url = f"{endpoint}?{urllib.parse.urlencode(params)}"
+        status, raw, error = request(url, **request_options)
+        pages += 1
+        if status != 200 or not raw:
+            break
+        try:
+            batch, reported, token = read_page(json.loads(raw))
+        except (ValueError, TypeError, AttributeError):
+            status, error = 502, "invalid provider metadata"
+            break
+        if total is None:
+            total = reported
+        rows.extend(batch[:limit - len(rows)])
+        if not cursor or not batch or not token or token in seen or token == params.get(cursor) or len(rows) >= limit:
+            break
+        if not reserve():
+            error = "page request budget exhausted"
+            break
+        seen.add(token)
+        params[cursor] = token
+    outcome = ("partial" if rows else "rate_limited" if status == 429 else "error") if status != 200 or error else (
+        "zero_hits" if not rows else "truncated" if (total or 0) > len(rows) else "ok")
+    return rows, {"route": "topic-search", "url": _redact_url(first_url), "http_status": status,
+                  "error": error, "status": outcome, "total_available": total, "pages": pages}
+
+
+def _positive_semantic_query(query):
+    # Semantic retrieval is opt-in and accepts one positive concept, not Boolean syntax.
+    return bool(query.strip()) and not re.search(
+        r"\b(?:not|no|without|except|exclude\w*|excluding|versus|vs|and|or)\b|"
+        r"(^|[\s(])[!-]\S|[|+]|\u4e0d\u542b|\u6392\u9664|\u9664\u5916|\u6ca1\u6709|\u65e0\u5173", query, re.I)
+
+
 def search_openalex(
     query: str,
     year_from: int | None,
@@ -202,13 +256,29 @@ def search_openalex(
     cache_dir: Path | None = None,
     lang_filter: str = "",
     genre_hint: str = "",
+    *, paginate=False, semantic=False, max_results=2000, reserve=lambda: True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    params: dict[str, str] = {"search": query, "per-page": str(min(limit, 50))}
+    limit = min(limit, max_results)
+    semantic = semantic and _positive_semantic_query(query)
+    if semantic:
+        limit, paginate, sort = min(limit, 50), False, "relevance"
+    params = {"search.semantic" if semantic else "search": query,
+              "per-page": str(min(limit, 200)), "select": OPENALEX_SELECT}
+    if paginate or limit > 200:
+        params["cursor"] = "*"
     filters: list[str] = []
-    if year_from:
-        filters.append(f"from_publication_date:{year_from}-01-01")
-    if year_to:
-        filters.append(f"to_publication_date:{year_to}-12-31")
+    if semantic:
+        if year_from and year_to:
+            filters.append(f"publication_year:{year_from}-{year_to}" if year_from != year_to else f"publication_year:{year_from}")
+        elif year_from:
+            filters.append(f"publication_year:>{year_from - 1}")
+        elif year_to:
+            filters.append(f"publication_year:<{year_to + 1}")
+    else:
+        if year_from:
+            filters.append(f"from_publication_date:{year_from}-01-01")
+        if year_to:
+            filters.append(f"to_publication_date:{year_to}-12-31")
     if lang_filter and re.fullmatch(r"[a-z]{2}", lang_filter.lower()):
         filters.append(f"language:{lang_filter.lower()}")
     if genre_hint == "book":
@@ -224,23 +294,16 @@ def search_openalex(
     oa_key = _openalex_api_key()
     if oa_key:
         params["api_key"] = oa_key
-    url = f"{OPENALEX}/works?{urllib.parse.urlencode(params)}"
-    st, raw, err = _http_get(url, cache_dir=cache_dir)
-    log: dict[str, Any] = {
-        "source": "openalex", "route": "topic-search", "query_sent": query, "url": _redact_url(url),
-        "http_status": st, "error": err, "count": 0, "total_available": None,
-        "status": "error" if st != 200 else "ok",
-    }
-    if st == 429:
-        log["status"] = "rate_limited"
-    if st != 200 or not raw:
-        return [], log
-    data = json.loads(raw)
-    total_avail = int((data.get("meta") or {}).get("count") or 0)
-    recs = [_openalex_to_record(w, "openalex:search") for w in data.get("results") or []]
-    log["count"] = len(recs)
-    log["total_available"] = total_avail
-    log["status"] = "zero_hits" if total_avail == 0 else ("truncated" if total_avail > len(recs) else "ok")
+    opts = {"interval": 1.0, "retries": 0} if semantic else {}
+    rows, log = _paged(
+        f"{OPENALEX}/works", params, limit,
+        lambda data: (data.get("results") or [], (data.get("meta") or {}).get("count"),
+                      (data.get("meta") or {}).get("next_cursor")),
+        cursor="cursor" if "cursor" in params else None, reserve=reserve,
+        request=_http_get, cache_dir=cache_dir, **opts,
+    )
+    recs = [_openalex_to_record(w, "openalex:semantic" if semantic else "openalex:search") for w in rows]
+    log.update(source="openalex", query_sent=query, count=len(recs))
     return recs, log
 
 
@@ -262,7 +325,7 @@ def snowball_and_couple_openalex(
     all_ref_ids: list[str] = []
     out: list[dict[str, Any]] = []
     oa_key = _openalex_api_key()
-    base_params: dict[str, str] = {}
+    base_params: dict[str, str] = {"select": OPENALEX_SELECT + ",referenced_works"}
     if mailto:
         base_params["mailto"] = mailto
     if oa_key:
@@ -294,35 +357,34 @@ def snowball_and_couple_openalex(
     if not seed_oa_ids:
         return seed_recs, out, logs
 
-    # 1. Batched Forward Citations (`cites:W1|W2`)
-    if forward:
-        f_filters = [f"cites:{'|'.join(seed_oa_ids[:20])}"]
-        if year_from:
+    unique_refs = list(dict.fromkeys(all_ref_ids))[:45]
+
+    def stage_result(route, url, status, error, records):
+        return records, {"source": "openalex", "route": route, "url": _redact_url(url),
+                         "http_status": status, "error": error, "count": len(records)}
+
+    def forward_page():
+        f_filters = [f"cites:{'|'.join(seed_oa_ids[:20 if forward else 10])}"]
+        if year_from and forward:
             f_filters.append(f"from_publication_date:{year_from}-01-01")
-        fp = dict(base_params, **{"filter": ",".join(f_filters), "sort": "cited_by_count:desc", "per-page": str(min(limit, 50))})
+        fp = dict(base_params, **{"filter": ",".join(f_filters), "sort": "cited_by_count:desc", "per-page": str(min(max(limit if forward else 0, 35 if cocitation else 0), 200))})
         f_url = f"{OPENALEX}/works?{urllib.parse.urlencode(fp)}"
         fst, fraw, ferr = _http_get(f_url, cache_dir=cache_dir)
-        recs = [_openalex_to_record(w, "openalex:forward-cites") for w in (json.loads(fraw).get("results") or [])] if (fst == 200 and fraw) else []
-        logs.append({"source": "openalex", "route": "forward-cites", "url": _redact_url(f_url), "http_status": fst, "error": ferr, "count": len(recs)})
-        out.extend(recs)
+        return f_url, fst, fraw, ferr
 
-    # 2. Batched Backward References (`openalex:R1|R2|...`)
-    unique_refs = list(dict.fromkeys(all_ref_ids))[:45]
-    if backward and unique_refs:
+    def backward_stage():
         bp = dict(base_params, **{"filter": f"openalex:{'|'.join(unique_refs)}", "sort": "cited_by_count:desc", "per-page": str(min(len(unique_refs), 50))})
         b_url = f"{OPENALEX}/works?{urllib.parse.urlencode(bp)}"
         bst, braw, berr = _http_get(b_url, cache_dir=cache_dir)
         recs = [_openalex_to_record(w, "openalex:backward-refs") for w in (json.loads(braw).get("results") or [])] if (bst == 200 and braw) else []
-        logs.append({"source": "openalex", "route": "backward-refs", "url": _redact_url(b_url), "http_status": bst, "error": berr, "count": len(recs)})
-        out.extend(recs)
+        return stage_result("backward-refs", b_url, bst, berr, recs)
 
-    # 3. Bibliographic Coupling (catches 0-citation 2025-2026 papers sharing >=2 core refs with seed!)
-    if bib_coupling and unique_refs:
+    def coupling_stage():
         top_refs = unique_refs[:25]
         bc_filters = [f"cites:{'|'.join(top_refs)}"]
         if year_from:
             bc_filters.append(f"from_publication_date:{year_from}-01-01")
-        bcp = dict(base_params, **{"filter": ",".join(bc_filters), "sort": "publication_date:desc", "per-page": "50"})
+        bcp = dict(base_params, **{"filter": ",".join(bc_filters), "sort": "publication_date:desc", "per-page": str(min(200, max(50, limit)))})
         bc_url = f"{OPENALEX}/works?{urllib.parse.urlencode(bcp)}"
         cst, craw, cerr = _http_get(bc_url, cache_dir=cache_dir)
         coupled: list[dict[str, Any]] = []
@@ -338,18 +400,14 @@ def snowball_and_couple_openalex(
                 if overlap >= 2:
                     rec = _openalex_to_record(w, f"openalex:bib-coupling(shared={overlap})")
                     coupled.append(rec)
-        logs.append({"source": "openalex", "route": "bib-coupling", "url": _redact_url(bc_url), "http_status": cst, "error": cerr, "count": len(coupled[:limit])})
-        out.extend(coupled[:limit])
+        return stage_result("bib-coupling", bc_url, cst, cerr, coupled[:limit])
 
-    # 4. Co-citation (works frequently co-cited in the reference lists of papers citing the seed)
-    if cocitation and seed_oa_ids:
-        cc_p = dict(base_params, **{"filter": f"cites:{'|'.join(seed_oa_ids[:10])}", "sort": "cited_by_count:desc", "per-page": "35"})
-        cc_url = f"{OPENALEX}/works?{urllib.parse.urlencode(cc_p)}"
-        cst, craw, cerr = _http_get(cc_url, cache_dir=cache_dir)
+    def cocitation_stage(citation_page):
+        cc_url, cst, craw, cerr = citation_page.result()
         co_counts: collections.Counter[str] = collections.Counter()
         if cst == 200 and craw:
             seed_set = set(seed_oa_ids)
-            for citing_w in json.loads(craw).get("results") or []:
+            for citing_w in (json.loads(craw).get("results") or [])[:35]:
                 for r in citing_w.get("referenced_works") or []:
                     rid = r.rsplit("/", 1)[-1]
                     if rid and rid not in seed_set:
@@ -364,8 +422,28 @@ def snowball_and_couple_openalex(
                 for w in json.loads(lraw).get("results") or []:
                     wid = (w.get("id") or "").rsplit("/", 1)[-1]
                     co_recs.append(_openalex_to_record(w, f"openalex:cocited(n={co_counts[wid]})"))
-        logs.append({"source": "openalex", "route": "cocitation", "url": _redact_url(cc_url), "http_status": cst, "error": cerr, "count": len(co_recs)})
-        out.extend(co_recs)
+        return stage_result("cocitation", cc_url, cst, cerr, co_recs)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, recommended_io_workers())) as pool:
+        citation_page = pool.submit(forward_page) if forward or cocitation else None
+        stages = []
+        if backward and unique_refs:
+            stages.append(pool.submit(backward_stage))
+        if bib_coupling and unique_refs:
+            stages.append(pool.submit(coupling_stage))
+        if cocitation:
+            stages.append(pool.submit(cocitation_stage, citation_page))
+        if forward:
+            url, status, raw, error = citation_page.result()
+            rows = (json.loads(raw).get("results") or [])[:limit] if status == 200 and raw else []
+            recs, log = stage_result("forward-cites", url, status, error,
+                                     [_openalex_to_record(w, "openalex:forward-cites") for w in rows])
+            out.extend(recs)
+            logs.append(log)
+        for stage in stages:
+            recs, log = stage.result()
+            out.extend(recs)
+            logs.append(log)
 
     return seed_recs, out, logs
 
@@ -386,7 +464,7 @@ def seed_intersection_snowball_openalex(
     logs: list[dict[str, Any]] = []
     out: list[dict[str, Any]] = []
     oa_key = _openalex_api_key()
-    base_params: dict[str, str] = {}
+    base_params: dict[str, str] = {"select": OPENALEX_SELECT + ",referenced_works"}
     if mailto:
         base_params["mailto"] = mailto
     if oa_key:
@@ -458,26 +536,58 @@ def seed_intersection_snowball_openalex(
     return out, logs
 
 
-def search_s2(query: str, year_from: int | None, year_to: int | None, limit: int, cache_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    params: dict[str, str] = {
-        "query": query,
-        "limit": str(min(limit, 30)),
-        "fields": "title,authors,year,venue,citationCount,externalIds,openAccessPdf,abstract",
-    }
+class S2RateBreaker:
+    """Allow one unauthenticated probe at a time so a 429 stops queued jobs."""
+    def __init__(self):
+        self.tripped = threading.Event()
+        self.probe = threading.Lock()
+        self.probed = threading.Event()
+
+
+def search_s2(query: str, year_from: int | None, year_to: int | None, limit: int,
+              cache_dir: Path | None = None, *, systematic=False, breaker=None,
+              reserve=lambda: True) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    api_key = (os.environ.get("SEMANTIC_SCHOLAR_API_KEY") or "").strip()
+    bulk = systematic or limit > 30 or not api_key
+    params = {"query": query,
+              "fields": "title,authors,year,venue,citationCount,externalIds,openAccessPdf,abstract"}
     if year_from or year_to:
         params["year"] = f"{year_from or ''}-{year_to or ''}"
-    url = f"{S2}/paper/search?{urllib.parse.urlencode(params)}"
-    hdrs = {}
-    api_key = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
-    if api_key:
-        hdrs["x-api-key"] = api_key
-    st, raw, err = _http_get(url, headers=hdrs, cache_dir=cache_dir)
-    log = {"source": "semantic-scholar", "route": "topic-search", "url": url, "http_status": st, "error": err, "count": 0}
-    if st != 200 or not raw:
-        return [], log
-    data = json.loads(raw)
+    hdrs = {"x-api-key": api_key} if api_key else {}
+    breaker = breaker or S2RateBreaker()
+
+    def request(url, **kwargs):
+        if api_key:
+            return _http_get(url, **kwargs)
+        def unauthenticated_request():
+            if breaker.tripped.is_set():
+                return 429, None, "S2 per-run rate breaker open"
+            status, raw, err = _http_get(url, **kwargs)
+            if status == 429:
+                breaker.tripped.set()
+            return status, raw, err
+
+        if not breaker.probed.is_set():
+            with breaker.probe:
+                if not breaker.probed.is_set():
+                    reply = unauthenticated_request()
+                    breaker.probed.set()
+                    return reply
+        return unauthenticated_request()
+
+    def fetch(use_bulk):
+        options = dict(params, limit=str(min(limit, 1000 if use_bulk else 30)))
+        return _paged(f"{S2}/paper/search" + ("/bulk" if use_bulk else ""), options, limit,
+                      lambda data: (data.get("data") or [], data.get("total"), data.get("token")),
+                      cursor="token" if use_bulk else None, reserve=reserve, request=request,
+                      headers=hdrs, cache_dir=cache_dir, retries=0)
+
+    rows, log = fetch(bulk)
+    if not bulk and log["http_status"] == 429 and reserve():
+        rows, log = fetch(True)
+    log["source"] = "semantic-scholar"
     recs: list[dict[str, Any]] = []
-    for p in data.get("data") or []:
+    for p in rows:
         ext = p.get("externalIds") or {}
         doi = clean_doi(ext.get("DOI")) or None
         aid = ext.get("ArXiv") or None
@@ -502,26 +612,30 @@ def search_s2(query: str, year_from: int | None, year_to: int | None, limit: int
             "routes": ["s2:search"],
         })
     log["count"] = len(recs)
-    log["total_available"] = int((data.get("total") or len(recs)))
-    log["status"] = "zero_hits" if log["total_available"] == 0 else ("truncated" if log["total_available"] > len(recs) else "ok")
     return recs, log
 
 
-def search_europepmc(query: str, year_from: int | None, year_to: int | None, limit: int, cache_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def search_europepmc(query: str, year_from: int | None, year_to: int | None, limit: int,
+                     cache_dir: Path | None = None, *, systematic=False, reserve=lambda: True
+                     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     q = query
     if year_from or year_to:
         y1 = year_from or 1900
         y2 = year_to or dt.date.today().year + 1
         q = f"({query}) AND PUB_YEAR:[{y1} TO {y2}]"
-    params = {"query": q, "format": "json", "pageSize": str(min(limit, 30)), "resultType": "core"}
-    url = f"{EPMC}?{urllib.parse.urlencode(params)}"
-    st, raw, err = _http_get(url, cache_dir=cache_dir)
-    log = {"source": "europepmc", "route": "topic-search", "url": url, "http_status": st, "error": err, "count": 0}
-    if st != 200 or not raw:
-        return [], log
-    data = json.loads(raw)
+    params = {"query": q, "format": "json", "pageSize": str(min(limit, 1000)), "resultType": "core"}
+    if systematic or limit > 1000:
+        params["cursorMark"] = "*"
+    rows, log = _paged(
+        EPMC, params, limit,
+        lambda data: ((data.get("resultList") or {}).get("result") or [], data.get("hitCount"),
+                      data.get("nextCursorMark")),
+        cursor="cursorMark" if "cursorMark" in params else None, reserve=reserve,
+        request=_http_get, cache_dir=cache_dir,
+    )
+    log["source"] = "europepmc"
     recs: list[dict[str, Any]] = []
-    for rec in ((data.get("resultList") or {}).get("result")) or []:
+    for rec in rows:
         doi = clean_doi(rec.get("doi")) or None
         pmcid = rec.get("pmcid")
         is_oa = str(rec.get("isOpenAccess", "")).upper() == "Y"
@@ -542,13 +656,12 @@ def search_europepmc(query: str, year_from: int | None, year_to: int | None, lim
             "cited_by_count": int(rec.get("citedByCount") or 0),
             "is_retracted": "retracted" in str(rec.get("pubType") or "").lower(),
             "work_type": "preprint" if rec.get("source") == "PPR" else "journal-article",
+            "pmcid": pmcid,
             "oa_pdf_url": f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf" if (pmcid and is_oa) else None,
             "abstract_snippet": abs_txt,
             "routes": ["europepmc:search"],
         })
     log["count"] = len(recs)
-    log["total_available"] = int(data.get("hitCount") or len(recs))
-    log["status"] = "zero_hits" if log["total_available"] == 0 else ("truncated" if log["total_available"] > len(recs) else "ok")
     return recs, log
 
 
@@ -1141,6 +1254,16 @@ def load_web_hits(web_hits_path: Path) -> list[dict[str, Any]]:
 
 
 def recall_local_all_media(local_raw_root: Path, anchor_terms: list[str], max_items: int = 25, *, heads=None) -> list[dict[str, Any]]:
+    if not local_raw_root or not local_raw_root.is_dir():
+        return []
+    from corpus_index import recall_all_media_fts
+    try:
+        if heads is None:
+            hits = recall_all_media_fts(local_raw_root, anchor_terms, max_items)
+            if hits:
+                return hits
+    except (OSError, sqlite3.Error):
+        pass
     with SampleCache() as cache:
         return _recall_local(local_raw_root, anchor_terms, max_items, heads, cache)
 
@@ -1161,6 +1284,8 @@ def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache):
     if not terms:
         return []
 
+    from search_local_corpus import _is_excluded_md
+
     scored: list[tuple[int, dict[str, Any]]] = []
     for folder, wtype, venue_lbl in sub_specs:
         if not folder.is_dir():
@@ -1180,11 +1305,15 @@ def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache):
                     continue
         seen_slugs: set[str] = set()
         for md in sorted(folder.rglob("*.md")):
-            if md.name.lower() in ("readme.md", "index.md"):
+            if (_is_excluded_md(md) or _is_excluded_md(md.resolve())
+                    or not md.resolve().is_relative_to(folder.resolve())):
                 continue
             slug = md.stem
             seen_slugs.add(slug.lower())
-            raw = md.read_bytes()
+            try:
+                raw = md.read_bytes()
+            except OSError:
+                continue
             head = raw[:20000].decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")[:4000]
             if heads is not None:
                 heads[md] = head
@@ -1677,15 +1806,24 @@ def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             cur["is_retracted"] = bool(cur.get("is_retracted") or r.get("is_retracted"))
             if r.get("published_doi") and not cur.get("published_doi"):
                 cur["published_doi"] = r["published_doi"]
+            registry_fields = ("openalex_id", "pmcid", "pmid", "has_content", "is_oa",
+                               "doi_resolved_title", "doi_resolved_authors", "oa_locations", "oa_urls")
             if cur.get("work_type") == "preprint" and r.get("work_type") not in ("", "preprint"):
                 cur["work_type"] = r["work_type"]
                 if r.get("doi"):
+                    if clean_doi(cur.get("doi")).lower() != clean_doi(r["doi"]).lower():
+                        for field in registry_fields:
+                            cur.pop(field, None)
                     cur["doi"] = r["doi"]
                 if r.get("venue"):
                     cur["venue"] = r["venue"]
-            for field in ("doi", "arxiv_id", "openalex_id", "venue", "oa_pdf_url", "source_url", "media_url", "feed_url", "local_path", "abstract_snippet", "language"):
+            for field in ("doi", "arxiv_id", "venue", "oa_pdf_url", "source_url", "media_url", "feed_url", "local_path", "abstract_snippet", "language"):
                 if not cur.get(field) and r.get(field):
                     cur[field] = r[field]
+            if clean_doi(cur.get("doi")).lower() == clean_doi(r.get("doi")).lower():
+                for field in registry_fields:
+                    if cur.get(field) in (None, "", []) and r.get(field) is not None:
+                        cur[field] = r[field]
             if r.get("in_local_corpus"):
                 cur["in_local_corpus"] = True
             if r.get("relevance_override") is not None:
@@ -1757,56 +1895,62 @@ def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None, l
             if cand.is_dir() and cand not in scan_dirs:
                 scan_dirs.append(cand)
 
-    for sdir in scan_dirs:
-        ledger = sdir / "_provenance.jsonl"
-        if ledger.is_file():
-            for ln in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
-                if not ln.strip():
+    from corpus_index import lookup_holdings_maps
+    try:
+        if heads is not None:
+            raise sqlite3.OperationalError("legacy heads requested")
+        known_dois, known_slugs, known_titles, known_cores, known_urls = lookup_holdings_maps(scan_dirs)
+    except (OSError, sqlite3.Error):
+        for sdir in scan_dirs:
+            ledger = sdir / "_provenance.jsonl"
+            if ledger.is_file():
+                for ln in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not ln.strip():
+                        continue
+                    try:
+                        obj = json.loads(ln)
+                        p_str = str(sdir / f"{obj.get('slug', '')}.md")
+                        if obj.get("doi"):
+                            known_dois.setdefault(clean_doi(obj["doi"]).lower(), p_str)
+                        if obj.get("slug"):
+                            known_slugs.setdefault(str(obj["slug"]).lower(), p_str)
+                        if obj.get("title"):
+                            _reg_title(str(obj["title"]), p_str)
+                    except Exception:
+                        continue
+            for p in sdir.glob("*.pdf"):
+                known_slugs.setdefault(p.stem.lower(), str(p))
+            for md in sdir.rglob("*.md"):
+                if md.name.lower() in ("readme.md", "index.md"):
                     continue
+                p_str = str(md)
+                known_slugs.setdefault(md.stem.lower(), p_str)
                 try:
-                    obj = json.loads(ln)
-                    p_str = str(sdir / f"{obj.get('slug', '')}.md")
-                    if obj.get("doi"):
-                        known_dois.setdefault(clean_doi(obj["doi"]).lower(), p_str)
-                    if obj.get("slug"):
-                        known_slugs.setdefault(str(obj["slug"]).lower(), p_str)
-                    if obj.get("title"):
-                        _reg_title(str(obj["title"]), p_str)
-                except Exception:
+                    head = (heads or {}).get(md)
+                    if head is None:
+                        with md.open(encoding="utf-8", errors="replace") as handle:
+                            head = handle.read(3000)
+                    head = head[:3000]
+                except OSError:
                     continue
-        for p in sdir.glob("*.pdf"):
-            known_slugs.setdefault(p.stem.lower(), str(p))
-        for md in sdir.rglob("*.md"):
-            if md.name.lower() in ("readme.md", "index.md"):
-                continue
-            p_str = str(md)
-            known_slugs.setdefault(md.stem.lower(), p_str)
-            try:
-                head = (heads or {}).get(md)
-                if head is None:
-                    with md.open(encoding="utf-8", errors="replace") as handle:
-                        head = handle.read(3000)
-                head = head[:3000]
-            except OSError:
-                continue
-            for dm in re.findall(r"(?m)^doi:\s*[\"']?([^\"'\r\n]+)[\"']?\s*$", head):
-                cd = clean_doi(dm).lower()
-                if cd:
-                    known_dois.setdefault(cd, p_str)
-            for um in re.findall(r"(?m)^url:\s*[\"']?(https?://[^\"'\s\r\n]+)[\"']?\s*$", head):
-                uk = _norm_url_key(um)
-                if len(uk) >= 10:
-                    known_urls.setdefault(uk, p_str)
-            for tm in re.findall(r"(?m)^title:\s*[\"']?(.+?)[\"']?\s*$", head):
-                _reg_title(tm, p_str)
-            for h1 in re.findall(r"(?m)^#\s+(.+)$", head):
-                _reg_title(h1, p_str)
-            am = re.search(r"(?m)^aliases:\s*\[([^\]]+)\]", head)
-            if am:
-                for raw_a in am.group(1).split(","):
-                    cl_a = raw_a.strip().strip("\"'")
-                    if cl_a:
-                        _reg_title(cl_a, p_str)
+                for dm in re.findall(r"(?m)^doi:\s*[\"']?([^\"'\r\n]+)[\"']?\s*$", head):
+                    cd = clean_doi(dm).lower()
+                    if cd:
+                        known_dois.setdefault(cd, p_str)
+                for um in re.findall(r"(?m)^url:\s*[\"']?(https?://[^\"'\s\r\n]+)[\"']?\s*$", head):
+                    uk = _norm_url_key(um)
+                    if len(uk) >= 10:
+                        known_urls.setdefault(uk, p_str)
+                for tm in re.findall(r"(?m)^title:\s*[\"']?(.+?)[\"']?\s*$", head):
+                    _reg_title(tm, p_str)
+                for h1 in re.findall(r"(?m)^#\s+(.+)$", head):
+                    _reg_title(h1, p_str)
+                am = re.search(r"(?m)^aliases:\s*\[([^\]]+)\]", head)
+                if am:
+                    for raw_a in am.group(1).split(","):
+                        cl_a = raw_a.strip().strip("\"'")
+                        if cl_a:
+                            _reg_title(cl_a, p_str)
 
     for r in records:
         first_au = (r.get("authors") or ["anon"])[0]
@@ -1877,10 +2021,20 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
             continue
         au_list = r.get("authors") or []
         au_yr = f"{au_list[0].split()[-1] if au_list else 'Anon'}{' et al.' if len(au_list) > 1 else ''} {r.get('year') or ''}".strip()
+        target_doi = r.get("published_doi") or r.get("doi") or ""
+        # Do not attach a preprint's registry identity to a different VoR DOI.
+        same_work = clean_doi(target_doi).lower() == clean_doi(r.get("doi")).lower()
+        hints = {k: r[k] for k in ("arxiv_id", "oa_urls") if r.get(k)}
+        if same_work:
+            hints.update({k: r[k] for k in ("openalex_id", "pmcid", "pmid", "has_content", "is_oa", "is_retracted")
+                          if r.get(k) is not None})
+            if r.get("openalex_id"):
+                hints.update(doi_resolved_title=r.get("doi_resolved_title") or r.get("title") or "",
+                             doi_resolved_authors=r.get("doi_resolved_authors") or au_list)
         papers.append({
             "slug": r.get("slug") or slugify_paper(r.get("year"), au_list[0] if au_list else "anon", r.get("title") or ""),
             "kind": "book" if wt == "book" else ("web" if wt in ("talk-essay", "web-guide") else "paper"),
-            "doi": r.get("published_doi") or r.get("doi") or "",
+            "doi": target_doi,
             "arxiv_id": r.get("arxiv_id") or "",
             "title": r.get("title") or "",
             "authors_year": au_yr,
@@ -1888,6 +2042,7 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
             "venue": r.get("venue") or "",
             "known_oa_url": r.get("oa_pdf_url") or r.get("source_url") or "",
             "work_cluster_id": r.get("work_cluster_id") or "",
+            "discovery_hints": hints,
         })
     return {
         "schema_version": "lj-fetch-manifest/v4",
@@ -1919,11 +2074,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--podcast-query", action="append", default=[], help="Extra podcast/interview query for Apple iTunes API (repeatable)")
     ap.add_argument("--relevance-terms", default="", help="Comma-separated core anchor terms for Zero-Junk Relevance Gate")
     ap.add_argument("--no-relevance-filter", action="store_true", help="Disable Zero-Junk Relevance Gate")
-    ap.add_argument("--cache-dir", default="", help="Opt-in cache namespace; public metadata is stored in the user cache")
+    ap.add_argument("--cache-dir", default="default", help="Public metadata cache namespace (enabled by default)")
+    ap.add_argument("--no-cache", action="store_true", help="Disable the public metadata cache")
+    ap.add_argument("--paginate", action="store_true", help="Enable OpenAlex cursor pagination")
+    ap.add_argument("--semantic", action="store_true", help="Add OpenAlex semantic retrieval for positive concepts")
+    ap.add_argument("--max-results", type=int, default=2000, help="Maximum results per paginated query and source")
     ap.add_argument("--year-from", type=int, default=None, help="Filter lower publication year (inclusive)")
     ap.add_argument("--year-to", type=int, default=None, help="Filter upper publication year (inclusive)")
-    ap.add_argument("--limit", type=int, default=15, help="Max results per source/direction (default: 15)")
-    ap.add_argument("--max-requests", type=int, default=45, help="Hard cap on total outbound HTTP search calls (default: 45)")
+    ap.add_argument("--limit", type=int, default=None, help="Max results per source/direction (default: 15, or --max-results in systematic mode)")
+    ap.add_argument("--max-requests", type=int, default=45, help="Cap on primary query jobs and continuation pages (default: 45)")
     ap.add_argument("--landscape-stats", action="store_true", help="Fetch lightweight OpenAlex group_by global landscape distributions")
     ap.add_argument("--sort", choices=["relevance", "cited", "recent", "rrf"], default="rrf", help="Sort order (default: rrf)")
     ap.add_argument("--mailto", default=os.environ.get("UNPAYWALL_EMAIL", ""), help="Polite-pool email for OpenAlex/Crossref")
@@ -1932,6 +2091,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--manifest-out", default="", help="Write lj-fetch-ready manifest.json (excludes retracted, noise & already-local works)")
     ap.add_argument("--media-manifest-out", default="", help="Write lj-fetch (Track B)-ready media-manifest.json for podcasts/interviews/talks")
     args = ap.parse_args(argv)
+    if min(args.max_results, args.max_requests) <= 0 or (args.limit is not None and args.limit <= 0):
+        ap.error("--limit, --max-results and --max-requests must be positive")
+    systematic = args.mode == "systematic"
+    args.limit = min(args.limit or (args.max_results if systematic else 15), args.max_results)
 
     plan_meta: dict[str, Any] = {}
     planned_queries: list[dict[str, Any]] = []
@@ -1971,7 +2134,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("Provide --query <text>, --query-plan <json>, --seed-doi <doi>, and/or --seed-report <md>.")
 
     t_discover_start = time.monotonic()
-    cache_dir = Path(args.cache_dir) if args.cache_dir else None
+    cache_dir = Path(args.cache_dir) if args.cache_dir and not args.no_cache and args.privacy != "private" else None
+    s2_breaker = S2RateBreaker()
     all_recs: list[dict[str, Any]] = []
     search_log: list[dict[str, Any]] = []
     query_ledger: list[dict[str, Any]] = []
@@ -1993,11 +2157,26 @@ def main(argv: list[str] | None = None) -> int:
         lang = (q_entry.get("lang") or "en").lower()
         genre_hint = (q_entry.get("genre_hint") or "any").lower()
         if src_name == "openalex":
-            return search_openalex(q_str, args.year_from, args.year_to, args.limit, "relevance" if args.sort == "rrf" else args.sort, args.mailto or None, cache_dir=cache_dir, lang_filter=(lang if lang != "en" else ""), genre_hint=genre_hint)
+            options = dict(cache_dir=cache_dir, lang_filter=lang if lang != "en" else "", genre_hint=genre_hint,
+                           paginate=args.paginate or systematic, max_results=args.max_results, reserve=_reserve_req_slot)
+            sort = "relevance" if args.sort == "rrf" else args.sort
+            recs, log = search_openalex(q_str, args.year_from, args.year_to, args.limit, sort, args.mailto or None, **options)
+            if args.semantic and args.privacy != "private" and _positive_semantic_query(q_str) and _reserve_req_slot():
+                semantic_recs, semantic_log = search_openalex(
+                    q_str, args.year_from, args.year_to, min(args.limit, 200), "relevance",
+                    args.mailto or None, **{**options, "paginate": False}, semantic=True)
+                recs = [*recs, *semantic_recs]
+                log["semantic"] = semantic_log
+                log["count"] = len(recs)
+            return recs, log
         if src_name == "s2":
-            return search_s2(q_str, args.year_from, args.year_to, args.limit, cache_dir=cache_dir)
+            if systematic or args.limit > 30 or not os.environ.get("SEMANTIC_SCHOLAR_API_KEY", "").strip():
+                q_str = " | ".join(f'"{p}"' for p in phrases[:3]) if len(phrases) > 1 else (phrases[0] if phrases else "")
+            return search_s2(q_str, args.year_from, args.year_to, args.limit, cache_dir=cache_dir,
+                             systematic=systematic, breaker=s2_breaker, reserve=_reserve_req_slot)
         if src_name == "europepmc":
-            return search_europepmc(q_str, args.year_from, args.year_to, args.limit, cache_dir=cache_dir)
+            return search_europepmc(q_str, args.year_from, args.year_to, args.limit, cache_dir=cache_dir,
+                                    systematic=systematic, reserve=_reserve_req_slot)
         if src_name == "arxiv":
             return search_arxiv(q_str, args.year_from, args.year_to, args.limit, "relevance" if args.sort == "rrf" else args.sort, cache_dir=cache_dir)
         if src_name == "hal":
@@ -2034,19 +2213,121 @@ def main(argv: list[str] | None = None) -> int:
         recs, lg = _run_source(src, q_entry)
         return q_idx, src, recs, lg
 
-    per_query_results: dict[int, list[tuple[str, list[dict[str, Any]], dict[str, Any] | None]]] = collections.defaultdict(list)
-    if scheduled_jobs:
-        by_source = collections.defaultdict(list)
-        for index, job in enumerate(scheduled_jobs):
-            by_source[job[2]].append((index, job))
+    # Optional Deep Research report seed ingestion (--seed-report)
+    report_records, report_logs = [], []
+    dr_seed_dois: list[str] = []
+    dr_doi_engines: dict[str, list[str]] = collections.defaultdict(list)
+    dr_book_leads: list[str] = []
+    for rp_str in list(args.seed_report or []):
+        rp = Path(rp_str)
+        if rp.is_file():
+            rn_l = rp.name.lower()
+            eng_k = "chatgpt" if "chatgpt" in rn_l else ("gemini" if "gemini" in rn_l else ("grok" if "grok" in rn_l else ("deepseek" if "deepseek" in rn_l else "report")))
+            drecs, ddois, dbooks = parse_seed_report(rp)
+            report_records.extend(drecs)
+            for dd in ddois:
+                dr_seed_dois.append(dd)
+                if eng_k not in dr_doi_engines[dd.lower()]:
+                    dr_doi_engines[dd.lower()].append(eng_k)
+            dr_book_leads.extend(dbooks)
+            report_logs.append({"source": "deep-research", "route": f"seed-report({rp.name})", "http_status": 200, "error": None, "count": len(drecs), "status": "ok"})
 
-        def run_source_jobs(jobs):
-            return [(index, _exec_scheduled(job)) for index, job in jobs]
+    seed_doi_list = [clean_doi(s) for s in args.seed_doi.split(",") if clean_doi(s)] if args.seed_doi else []
+    all_seed_dois: list[str] = list(dict.fromkeys(seed_doi_list + dr_seed_dois))[:40]
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(by_source)) as pool:
-            groups = pool.map(run_source_jobs, by_source.values())
-            for _, (q_idx, src, recs, lg) in sorted(entry for group in groups for entry in group):
-                per_query_results[q_idx].append((src, recs, lg))
+    # Track 3 & Track 4: Parallel Open Library books + Apple iTunes Podcasts
+    auto_books: list[str] = list(args.book_query or []) + dr_book_leads[:6]
+    if not auto_books and plan_meta.get("book_or_primary_leads"):
+        for lead in plan_meta["book_or_primary_leads"]:
+            m_b = re.sub(r"^.*?\(\d{4}\)\s*", "", str(lead)).split("(")[0].strip()
+            if 4 <= len(m_b) <= 75 and len(auto_books) < 4:
+                auto_books.append(m_b)
+    auto_pods: list[str] = list(args.podcast_query or [])
+    if not auto_pods and plan_meta.get("media_or_talk_leads"):
+        for lead in plan_meta["media_or_talk_leads"][:3]:
+            auto_pods.append(str(lead)[:80])
+
+    dedup_books = list(dict.fromkeys(auto_books))
+    dedup_pods = list(dict.fromkeys(auto_pods))
+    aux_tasks: list[tuple[str, str]] = [("book", bq) for bq in dedup_books] + [("pod", pq) for pq in dedup_pods]
+    def _run_aux(pair):
+        kind, query = pair
+        if kind == "book":
+            return search_openlibrary(query, limit=5, cache_dir=cache_dir)
+        return search_itunes_podcasts(query, limit=5, cache_dir=cache_dir)
+
+    # Track 1: Full Local All-Media Recall (papers + books + media/transcripts + web inside 10_raw)
+    raw_root = Path(args.local_raw_root) if args.local_raw_root else None
+    if raw_root is None and args.local_dir:
+        ld = Path(args.local_dir)
+        if ld.name.lower() == "papers" and (ld.parent / "books").is_dir():
+            raw_root = ld.parent
+    extra_rel_terms = [t.strip() for t in (args.relevance_terms or "").split(",") if t.strip()]
+    plan_cnki_terms = [str(t).strip() for t in (plan_meta.get("cnki_terms") or []) if str(t).strip()]
+    extra_rel_terms = list(dict.fromkeys(extra_rel_terms + plan_cnki_terms))
+    all_plan_phrases = [p for q in planned_queries for p in (q.get("phrases") or [])]
+    if raw_root and raw_root.is_dir():
+        topic_str = args.topic or plan_meta.get("topic") or " ".join(args.query or [])
+        local_anchors = list(dict.fromkeys(
+            extra_rel_terms
+            + list(all_plan_phrases[:18])
+            + ([topic_str] if topic_str else [])
+            + list(dr_book_leads[:8])
+        ))
+    else:
+        local_anchors = None
+
+    anchor_q = ""
+    if args.landscape_stats:
+        en_phrases = [p for q in planned_queries if (q.get("lang") or "en") == "en" for p in (q.get("phrases") or [])]
+        raw_anc = en_phrases[0] if en_phrases else (args.topic or plan_meta.get("topic") or (planned_queries[0]["phrases"][0] if planned_queries and planned_queries[0].get("phrases") else ""))
+        en_only = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 -]+", " ", raw_anc)).strip()
+        anchor_q = en_only if len(en_only) >= 8 else raw_anc
+    def _resolve_seed_batch():
+        # Batch-resolve ALL Deep Research & CLI seed DOIs in 1 OpenAlex call (zero API bloat!)
+        resolved_seed_raw_works = []
+        if all_seed_dois:
+            doi_filter = "|".join(f"https://doi.org/{d}" for d in all_seed_dois)
+            params = {"select": OPENALEX_SELECT + ",referenced_works", "filter": f"doi:{doi_filter}", "per-page": str(len(all_seed_dois))}
+            if args.mailto:
+                params["mailto"] = args.mailto
+            oa_key = os.environ.get("OPENALEX_API_KEY", "").strip()
+            if oa_key:
+                params["api_key"] = oa_key
+            url = "https://api.openalex.org/works?" + urllib.parse.urlencode(params)
+            status, body, err = _http_get(url, cache_dir=cache_dir)
+            dr_oa_recs: list[dict[str, Any]] = []
+            if status == 200 and body:
+                try:
+                    data = json.loads(body)
+                    for w in data.get("results") or []:
+                        resolved_seed_raw_works.append(w)
+                        rec = _openalex_to_record(w, "deep-research:doi")
+                        w_doi = clean_doi(rec.get("doi") or "").lower()
+                        engs = dr_doi_engines.get(w_doi, [])
+                        rec["dr_engines"] = list(engs)
+                        rec["routes"] = ([f"deep-research:{e}" for e in engs] if engs else (["deep-research:doi"] if dr_seed_dois else [])) + ["openalex:seed"]
+                        dr_oa_recs.append(rec)
+                except Exception as exc:
+                    err = str(exc)
+            return resolved_seed_raw_works, dr_oa_recs, {"source": "openalex", "route": "seed-doi-batch",
+                    "http_status": status, "error": err, "count": len(dr_oa_recs),
+                    "status": "ok" if status == 200 else "error"}
+        return [], [], None
+
+    per_query_results = collections.defaultdict(list)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, recommended_io_workers())) as pool:
+        local_future = pool.submit(recall_local_all_media, raw_root, local_anchors, 40) if local_anchors is not None else None
+        seed_future = pool.submit(_resolve_seed_batch) if all_seed_dois else None
+        landscape_future = (pool.submit(fetch_openalex_landscape_stats, anchor_q, args.year_from, args.year_to,
+                                         args.mailto or None, cache_dir=cache_dir) if anchor_q else None)
+        aux_futures = [pool.submit(_run_aux, pair) for pair in aux_tasks]
+        for q_idx, src, recs, lg in pool.map(_exec_scheduled, scheduled_jobs):
+            per_query_results[q_idx].append((src, recs, lg))
+        seed_result = seed_future.result() if seed_future else ([], [], None)
+        lrecs = local_future.result() if local_future else []
+        global_landscape = landscape_future.result() if landscape_future else {}
+        aux_results = [future.result() for future in aux_futures]
 
     for q_idx, q_entry in enumerate(planned_queries):
         qid = q_entry.get("query_id") or "Q00"
@@ -2093,56 +2374,13 @@ def main(argv: list[str] | None = None) -> int:
             "unique_clusters_contributed": 0,
         })
 
-    # Optional Deep Research report seed ingestion (--seed-report)
-    dr_seed_dois: list[str] = []
-    dr_doi_engines: dict[str, list[str]] = collections.defaultdict(list)
-    dr_book_leads: list[str] = []
-    for rp_str in list(args.seed_report or []):
-        rp = Path(rp_str)
-        if rp.is_file():
-            rn_l = rp.name.lower()
-            eng_k = "chatgpt" if "chatgpt" in rn_l else ("gemini" if "gemini" in rn_l else ("grok" if "grok" in rn_l else ("deepseek" if "deepseek" in rn_l else "report")))
-            drecs, ddois, dbooks = parse_seed_report(rp)
-            all_recs.extend(drecs)
-            for dd in ddois:
-                dr_seed_dois.append(dd)
-                if eng_k not in dr_doi_engines[dd.lower()]:
-                    dr_doi_engines[dd.lower()].append(eng_k)
-            dr_book_leads.extend(dbooks)
-            search_log.append({"source": "deep-research", "route": f"seed-report({rp.name})", "http_status": 200, "error": None, "count": len(drecs), "status": "ok"})
-
-    seed_doi_list = [clean_doi(s) for s in args.seed_doi.split(",") if clean_doi(s)] if args.seed_doi else []
-    all_seed_dois: list[str] = list(dict.fromkeys(seed_doi_list + dr_seed_dois))[:40]
-    resolved_seed_raw_works: list[dict[str, Any]] = []
-
-    # Batch-resolve ALL Deep Research & CLI seed DOIs in 1 OpenAlex call (zero API bloat!)
-    if all_seed_dois:
-        doi_filter = "|".join(f"https://doi.org/{d}" for d in all_seed_dois)
-        params = {"filter": f"doi:{doi_filter}", "per-page": str(len(all_seed_dois))}
-        if args.mailto:
-            params["mailto"] = args.mailto
-        oa_key = os.environ.get("OPENALEX_API_KEY", "").strip()
-        if oa_key:
-            params["api_key"] = oa_key
-        url = "https://api.openalex.org/works?" + urllib.parse.urlencode(params)
-        status, body, err = _http_get(url, cache_dir=cache_dir)
-        dr_oa_recs: list[dict[str, Any]] = []
-        if status == 200 and body:
-            try:
-                data = json.loads(body)
-                for w in data.get("results") or []:
-                    resolved_seed_raw_works.append(w)
-                    rec = _openalex_to_record(w, "deep-research:doi")
-                    w_doi = clean_doi(rec.get("doi") or "").lower()
-                    engs = dr_doi_engines.get(w_doi, [])
-                    rec["dr_engines"] = list(engs)
-                    rec["routes"] = ([f"deep-research:{e}" for e in engs] if engs else (["deep-research:doi"] if dr_seed_dois else [])) + ["openalex:seed"]
-                    dr_oa_recs.append(rec)
-            except Exception as exc:
-                err = str(exc)
-        seed_recs.extend(dr_oa_recs)
-        all_recs.extend(dr_oa_recs)
-        search_log.append({"source": "openalex", "route": "seed-doi-batch", "http_status": status, "error": err, "count": len(dr_oa_recs), "status": "ok" if status == 200 else "error"})
+    all_recs.extend(report_records)
+    search_log.extend(report_logs)
+    resolved_seed_raw_works, dr_oa_recs, seed_log = seed_result
+    seed_recs.extend(dr_oa_recs)
+    all_recs.extend(dr_oa_recs)
+    if seed_log:
+        search_log.append(seed_log)
 
     # High-SNR k>=2 Seed-Set Intersection Snowball (default for Seed-First & multi-seed runs!)
     if len(resolved_seed_raw_works) >= 2 and (eff_profile == "seed-first" or args.seed_report):
@@ -2176,32 +2414,9 @@ def main(argv: list[str] | None = None) -> int:
         all_recs.extend(recs)
         search_log.extend(lgs)
 
-    # Track 3 & Track 4: Parallel Open Library books + Apple iTunes Podcasts
-    auto_books: list[str] = list(args.book_query or []) + dr_book_leads[:6]
-    if not auto_books and plan_meta.get("book_or_primary_leads"):
-        for lead in plan_meta["book_or_primary_leads"]:
-            m_b = re.sub(r"^.*?\(\d{4}\)\s*", "", str(lead)).split("(")[0].strip()
-            if 4 <= len(m_b) <= 75 and len(auto_books) < 4:
-                auto_books.append(m_b)
-    auto_pods: list[str] = list(args.podcast_query or [])
-    if not auto_pods and plan_meta.get("media_or_talk_leads"):
-        for lead in plan_meta["media_or_talk_leads"][:3]:
-            auto_pods.append(str(lead)[:80])
-
-    dedup_books = list(dict.fromkeys(auto_books))
-    dedup_pods = list(dict.fromkeys(auto_pods))
-    aux_tasks: list[tuple[str, str]] = [("book", bq) for bq in dedup_books] + [("pod", pq) for pq in dedup_pods]
-    if aux_tasks:
-        def _run_aux(pair: tuple[str, str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-            kind_k, q_txt = pair
-            if kind_k == "book":
-                return search_openlibrary(q_txt, limit=5, cache_dir=cache_dir)
-            return search_itunes_podcasts(q_txt, limit=5, cache_dir=cache_dir)
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(aux_tasks))) as pool:
-            for aux_recs, aux_lg in pool.map(_run_aux, aux_tasks):
-                all_recs.extend(aux_recs)
-                search_log.append(aux_lg)
+    for aux_recs, aux_lg in aux_results:
+        all_recs.extend(aux_recs)
+        search_log.append(aux_lg)
 
     # Track 2: Open Web Search curated/discovered hits (Feynman, Hamming, Nobel interviews, essays, Xiaoyuzhou/YouTube)
     if args.web_hits and Path(args.web_hits).is_file():
@@ -2209,35 +2424,17 @@ def main(argv: list[str] | None = None) -> int:
         all_recs.extend(wrecs)
         search_log.append({"source": "open-web", "route": "web-hits", "http_status": 200, "error": None, "count": len(wrecs), "status": "ok"})
 
-    # Track 1: Full Local All-Media Recall (papers + books + media/transcripts + web inside 10_raw)
-    corpus_heads = {}
-    raw_root = Path(args.local_raw_root) if args.local_raw_root else None
-    if raw_root is None and args.local_dir:
-        ld = Path(args.local_dir)
-        if ld.name.lower() == "papers" and (ld.parent / "books").is_dir():
-            raw_root = ld.parent
-    extra_rel_terms = [t.strip() for t in (args.relevance_terms or "").split(",") if t.strip()]
-    plan_cnki_terms = [str(t).strip() for t in (plan_meta.get("cnki_terms") or []) if str(t).strip()]
-    extra_rel_terms = list(dict.fromkeys(extra_rel_terms + plan_cnki_terms))
-    all_plan_phrases = [p for q in planned_queries for p in (q.get("phrases") or [])]
-    if raw_root and raw_root.is_dir():
-        topic_str = args.topic or plan_meta.get("topic") or " ".join(args.query or [])
-        local_anchors = list(dict.fromkeys(
-            extra_rel_terms
-            + list(all_plan_phrases[:18])
-            + ([topic_str] if topic_str else [])
-            + list(dr_book_leads[:8])
-        ))
-        lrecs = recall_local_all_media(raw_root, local_anchors, max_items=40, heads=corpus_heads)
+    if local_anchors is not None:
         all_recs.extend(lrecs)
-        search_log.append({"source": "local-corpus", "route": "all-raw-recall", "http_status": 200, "error": None, "count": len(lrecs), "status": "ok"})
+        search_log.append({"source": "local-corpus", "route": "all-raw-recall", "http_status": 200,
+                           "error": None, "count": len(lrecs), "status": "ok"})
 
     # Also include seed records themselves in the candidate pool so seeds aren't dropped!
     if seed_recs:
         all_recs.extend(seed_recs)
 
     deduped = deduplicate(all_recs)
-    mark_local_holdings(deduped, Path(args.local_dir) if args.local_dir else None, raw_root, heads=corpus_heads)
+    mark_local_holdings(deduped, Path(args.local_dir) if args.local_dir else None, raw_root)
     compute_stratified_rrf(deduped)
     if not args.no_relevance_filter:
         topic_for_rel = args.topic or plan_meta.get("topic") or " ".join(args.query or [])
@@ -2269,15 +2466,6 @@ def main(argv: list[str] | None = None) -> int:
         deduped.sort(key=lambda r: (r.get("rrf_score") or 0.0, r.get("cited_by_count") or 0, r.get("year") or 0), reverse=True)
     else:
         deduped.sort(key=lambda r: (len(r.get("routes") or []), r.get("cited_by_count") or 0, r.get("year") or 0), reverse=True)
-
-    global_landscape: dict[str, Any] = {}
-    if args.landscape_stats:
-        en_phrases = [p for q in planned_queries if (q.get("lang") or "en") == "en" for p in (q.get("phrases") or [])]
-        raw_anc = en_phrases[0] if en_phrases else (args.topic or plan_meta.get("topic") or (planned_queries[0]["phrases"][0] if planned_queries and planned_queries[0].get("phrases") else ""))
-        en_only = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 -]+", " ", raw_anc)).strip()
-        anchor_q = en_only if len(en_only) >= 8 else raw_anc
-        if anchor_q:
-            global_landscape = fetch_openalex_landscape_stats(anchor_q, args.year_from, args.year_to, args.mailto or None, cache_dir=cache_dir)
 
     primary_query_label = args.topic or plan_meta.get("topic") or ("; ".join(args.query) if args.query else (f"Seed-First ({len(args.seed_report)} reports)" if args.seed_report else None))
     payload = {

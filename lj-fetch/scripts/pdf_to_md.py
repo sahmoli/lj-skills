@@ -12,12 +12,17 @@ Engines & OCR:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+from contextlib import redirect_stdout
+from functools import partial
+from statistics import median
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +37,8 @@ from cpu_guard import (  # noqa: E402
     apply_cpu_guard,
     get_shared_rapidocr,
     recommended_num_threads,
+    recommended_pdf_workers,
+    pdf_pool_options,
 )
 
 
@@ -67,7 +74,82 @@ def _init_rapidocr():
     return get_shared_rapidocr()
 
 
-def extract_pages_pymupdf(pdf_path: Path, ocr_mode: str = "auto", max_ocr_pages: int = 40) -> tuple[list[str], str, int]:
+def _xy_order(blocks, page_width):
+    """Order a clean two-column band without moving interleaved full-width text."""
+    by_y = lambda b: (b["bbox"][1], b["bbox"][0])
+    mid, margin = page_width / 2, page_width * .025
+    full, left, right = [], [], []
+    for block in blocks:
+        x0, _, x1, _ = block["bbox"]
+        if x1 - x0 > .58 * page_width or (x0 < mid - margin and x1 > mid + margin):
+            full.append(block)
+        elif x1 <= mid + margin and (x0 + x1) / 2 < mid:
+            left.append(block)
+        elif x0 >= mid - margin:
+            right.append(block)
+        else:
+            return sorted(blocks, key=by_y)
+    if min(len(left), len(right)) < 2:
+        return sorted(blocks, key=by_y)
+    top = min(b["bbox"][1] for b in left + right)
+    bottom = max(b["bbox"][3] for b in left + right)
+    prefix, suffix = [], []
+    for b in full:
+        if b["bbox"][3] <= top + 2:
+            prefix.append(b)
+        elif b["bbox"][1] >= bottom - 2:
+            suffix.append(b)
+        else:
+            return sorted(blocks, key=by_y)
+    return [b for group in (prefix, left, right, suffix) for b in sorted(group, key=by_y)]
+
+
+def _fast_page(page, flags):
+    blocks = [b for b in page.get_text("dict", flags=flags).get("blocks", []) if b.get("lines")]
+    # PyMuPDF can put separate columns at the same y coordinate in one block.
+    mid, margin = page.rect.width / 2, page.rect.width * .025
+    split_blocks = []
+    for block in blocks:
+        lines = block["lines"]
+        left = [line for line in lines if line.get("bbox") and line["bbox"][2] <= mid - margin]
+        right = [line for line in lines if line.get("bbox") and line["bbox"][0] >= mid + margin]
+        if left and right and len(left) + len(right) == len(lines):
+            for side in (left, right):
+                boxes = [line["bbox"] for line in side]
+                split_blocks.append({"lines": side, "bbox": (
+                    min(b[0] for b in boxes), min(b[1] for b in boxes),
+                    max(b[2] for b in boxes), max(b[3] for b in boxes))})
+        else:
+            split_blocks.append(block)
+    blocks = split_blocks
+    sizes = [s["size"] for b in blocks for line in b["lines"] for s in line["spans"] if s["text"].strip()]
+    baseline = median(sizes) if sizes else 0
+    paragraphs = []
+    for block in _xy_order(blocks, page.rect.width):
+        buffer = ""
+        for line in block["lines"]:
+            spans = [s for s in line["spans"] if s["text"].strip()]
+            text = "".join(s["text"] for s in line["spans"]).strip()
+            if not text:
+                continue
+            size = median(s["size"] for s in spans)
+            bold = all(s.get("flags", 0) & 16 for s in spans)
+            if baseline and len(text) <= 100 and (size >= 1.18 * baseline or bold and size >= 1.08 * baseline):
+                if buffer:
+                    paragraphs.append(buffer)
+                    buffer = ""
+                paragraphs.append(("## " if size >= 1.35 * baseline else "### ") + text)
+            elif re.search(r"[^\W\d_][\-\u00ad]$", buffer) and text[0].islower():
+                buffer = buffer[:-1] + text
+            else:
+                buffer = (buffer + " " + text).strip()
+        if buffer:
+            paragraphs.append(buffer)
+    return "\n\n".join(paragraphs)
+
+
+def extract_pages_pymupdf(pdf_path: Path, ocr_mode: str = "auto", max_ocr_pages: int = 40,
+                          profile: str = "fast") -> tuple[list[str], str, int]:
     apply_cpu_guard()
     try:
         import pymupdf  # type: ignore
@@ -82,80 +164,88 @@ def extract_pages_pymupdf(pdf_path: Path, ocr_mode: str = "auto", max_ocr_pages:
 
     doc = pymupdf.open(pdf_path)
     n_pages = len(doc)
-    use_to_markdown = (n_pages <= 60) and hasattr(doc, "to_markdown")
+    use_to_markdown = profile == "forensic" and hasattr(doc, "to_markdown")
     methods: set[str] = set()
     pages: list[str] = []
     ocr_engine = None
     ocr_tried = False
     ocr_pages = 0
 
-    for i in range(n_pages):
-        text = ""
-        method = ""
-        page = doc[i]
-        if ocr_mode != "always":
-            # Fast text-layer probe first: skip heavy neural layout (doc.to_markdown) on scanned/empty pages,
-            # while preserving the JSTOR/scanned-overlay fallback when to_markdown drops invisible OCR text.
-            raw_plain = (page.get_text("text") or "").strip()
-            raw_non_ws = len(re.sub(r"\s+", "", raw_plain))
-            if use_to_markdown and raw_non_ws >= 80:
-                try:
+    try:
+        for i in range(n_pages):
+            text = ""
+            method = ""
+            page = doc[i]
+            if ocr_mode != "always" and profile == "fast":
+                # SEARCH deliberately excludes image bytes. Dict flags retain span
+                # typography, which blocks/plain extraction would discard.
+                text = _fast_page(page, pymupdf.TEXTFLAGS_SEARCH)
+                method = f"pymupdf-{pymupdf.__version__}:fast-xy-dict"
+            elif ocr_mode != "always":
+                # Fast text-layer probe first: skip heavy neural layout (doc.to_markdown) on scanned/empty pages,
+                # while preserving the JSTOR/scanned-overlay fallback when to_markdown drops invisible OCR text.
+                raw_plain = (page.get_text("text") or "").strip()
+                raw_non_ws = len(re.sub(r"\s+", "", raw_plain))
+                if use_to_markdown and raw_non_ws >= 80:
                     try:
-                        md = doc.to_markdown(pages=[i], use_ocr=False)
-                    except TypeError:
-                        md = doc.to_markdown(pages=[i])
-                    if isinstance(md, str) and md.strip():
-                        text = md.strip()
-                        method = f"pymupdf-{pymupdf.__version__}:Document.to_markdown"
-                except Exception:
-                    pass
-            if raw_non_ws > 0 and ((not text) or (len(raw_plain) >= 300 and len(text) < len(raw_plain) * 0.45)):
-                blocks = page.get_text("blocks", sort=True)
-                paras: list[str] = []
-                for b in blocks:
-                    if len(b) >= 5 and isinstance(b[4], str):
-                        txt = re.sub(r"[ \t]+\n", "\n", b[4].strip())
-                        txt = re.sub(r"(?<!\n)\n(?!\n)", " ", txt)
-                        if txt:
-                            paras.append(txt)
-                if paras:
-                    text = "\n\n".join(paras)
-                    method = f"pymupdf-{pymupdf.__version__}:blocks-sort"
-                elif raw_plain:
-                    text = raw_plain
-                    method = f"pymupdf-{pymupdf.__version__}:text"
+                        try:
+                            md = doc.to_markdown(pages=[i], page_chunks=True, use_ocr=False)
+                        except TypeError:
+                            md = doc.to_markdown(pages=[i], use_ocr=False)
+                        if isinstance(md, list) and md and isinstance(md[0], dict):
+                            md = md[0].get("text")
+                        if isinstance(md, str) and md.strip():
+                            text = md.strip()
+                            method = f"pymupdf-{pymupdf.__version__}:Document.to_markdown"
+                    except Exception:
+                        pass
+                if raw_non_ws > 0 and ((not text) or (len(raw_plain) >= 300 and len(text) < len(raw_plain) * 0.45)):
+                    blocks = page.get_text("blocks", sort=True)
+                    paras: list[str] = []
+                    for b in blocks:
+                        if len(b) >= 5 and isinstance(b[4], str):
+                            txt = re.sub(r"[ \t]+\n", "\n", b[4].strip())
+                            txt = re.sub(r"(?<!\n)\n(?!\n)", " ", txt)
+                            if txt:
+                                paras.append(txt)
+                    if paras:
+                        text = "\n\n".join(paras)
+                        method = f"pymupdf-{pymupdf.__version__}:blocks-sort"
+                    elif raw_plain:
+                        text = raw_plain
+                        method = f"pymupdf-{pymupdf.__version__}:text"
 
-        non_ws = len(re.sub(r"\s+", "", text))
-        under_ocr_cap = (max_ocr_pages <= 0) or (ocr_pages < max_ocr_pages)
-        has_raster_scan = bool(page.get_images())
-        should_ocr = under_ocr_cap and (
-            ocr_mode == "always"
-            or (ocr_mode == "auto" and non_ws < 80 and has_raster_scan)
-        )
-        if should_ocr:
-            if not ocr_tried:
-                ocr_engine = _init_rapidocr()
-                ocr_tried = True
-            if ocr_engine is not None:
-                try:
-                    pix = page.get_pixmap(dpi=200, alpha=False)
-                    png_bytes = pix.tobytes("png")
-                    with OCR_RUN_LOCK:
-                        ocr_res, _ = ocr_engine(png_bytes)
-                    if ocr_res:
-                        ocr_lines = [str(row[1]).strip() for row in ocr_res if len(row) >= 2 and str(row[1]).strip()]
-                        if ocr_lines:
-                            ocr_txt = "\n".join(ocr_lines)
-                            if len(re.sub(r"\s+", "", ocr_txt)) > non_ws:
-                                text = ocr_txt
-                                method = "rapidocr-onnxruntime:200dpi"
-                                ocr_pages += 1
-                except Exception:
-                    pass
+            non_ws = len(re.sub(r"\s+", "", text))
+            under_ocr_cap = (max_ocr_pages <= 0) or (ocr_pages < max_ocr_pages)
+            should_ocr = under_ocr_cap and (
+                ocr_mode == "always"
+                or (ocr_mode == "auto" and non_ws < 80 and bool(page.get_images()))
+            )
+            if should_ocr:
+                if not ocr_tried:
+                    ocr_engine = _init_rapidocr()
+                    ocr_tried = True
+                if ocr_engine is not None:
+                    try:
+                        pix = page.get_pixmap(dpi=200, alpha=False)
+                        png_bytes = pix.tobytes("png")
+                        with OCR_RUN_LOCK:
+                            ocr_res, _ = ocr_engine(png_bytes)
+                        if ocr_res:
+                            ocr_lines = [str(row[1]).strip() for row in ocr_res if len(row) >= 2 and str(row[1]).strip()]
+                            if ocr_lines:
+                                ocr_txt = "\n".join(ocr_lines)
+                                if len(re.sub(r"\s+", "", ocr_txt)) > non_ws:
+                                    text = ocr_txt
+                                    method = "rapidocr-onnxruntime:200dpi"
+                                    ocr_pages += 1
+                    except Exception:
+                        pass
 
-        methods.add(method or f"pymupdf-{pymupdf.__version__}:empty")
-        pages.append(text)
-    doc.close()
+            methods.add(method or f"pymupdf-{pymupdf.__version__}:empty")
+            pages.append(text)
+    finally:
+        doc.close()
     return pages, ", ".join(sorted(methods)), ocr_pages
 
 
@@ -208,16 +298,17 @@ def convert_one(
     engine: str = "pymupdf",
     ocr_mode: str = "auto",
     max_ocr_pages: int = 40,
+    profile: str = "fast",
 ) -> dict[str, Any]:
     slug = meta.get("slug") or pdf_path.stem
     md_path = pdf_path.with_suffix(".md")
     original = md_path.read_bytes() if md_path.exists() else None
     expected = hashlib.sha256(original).hexdigest() if original is not None else "missing"
     pdf_sha = sha256_file(pdf_path)
-    identity = [engine, ocr_mode, max_ocr_pages, rel_prefix, {k: meta.get(k) for k in
+    identity = [engine, profile, ocr_mode, max_ocr_pages, rel_prefix, {k: meta.get(k) for k in
                 ("slug", "title", "authors_year", "venue", "doi", "serves", "why_read")}]
-    profile = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    if original and not overwrite and (f"conversion_profile: {profile}\n".encode() in original
+    profile_hash = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if original and not overwrite and (f"conversion_profile: {profile_hash}\n".encode() in original
                                        and complete_markdown(original, pdf_sha)):
         return {"slug": slug, "status": "skipped", "md_path": str(md_path)}
     if (original and not overwrite and b"source_format: pdf" not in original
@@ -229,7 +320,7 @@ def convert_one(
     if engine == "docling":
         pages, converter_str, ocr_pages = extract_pages_docling(pdf_path)
     else:
-        pages, converter_str, ocr_pages = extract_pages_pymupdf(pdf_path, ocr_mode=ocr_mode, max_ocr_pages=max_ocr_pages)
+        pages, converter_str, ocr_pages = extract_pages_pymupdf(pdf_path, ocr_mode=ocr_mode, max_ocr_pages=max_ocr_pages, profile=profile)
 
     page_count = len(pages)
     total_chars = sum(len(re.sub(r"\s+", "", p)) for p in pages)
@@ -261,7 +352,7 @@ def convert_one(
         f"venue: {yaml_quote(venue)}",
         f"doi: {yaml_quote(doi)}",
         "source_format: pdf",
-        f"conversion_profile: {profile}",
+        f"conversion_profile: {profile_hash}",
         f"serves: {serves}",
         "read_status: ready",
         "provenance: source",
@@ -316,6 +407,36 @@ def convert_one(
     }
 
 
+def _convert_task(task, **options):
+    pdf_path, meta, _ = task
+    return convert_one(pdf_path, meta, **options)
+
+
+def _serial_worker():
+    """Limited child used when multiprocessing IPC is unavailable."""
+    request = json.load(sys.stdin)
+    results = []
+    for name, meta, _ in request["tasks"][:20]:
+        try:
+            with redirect_stdout(sys.stderr):
+                result = convert_one(Path(name), meta, **request["options"])
+        except (Exception, SystemExit) as exc:
+            result = {"status": "failed", "error": type(exc).__name__, "slug": Path(name).stem}
+        results.append(result)
+    print(json.dumps(results, ensure_ascii=True))
+
+
+def convert_batch_isolated(tasks, **options):
+    """Run one generation in a plain child without multiprocessing IPC."""
+    if not 1 <= len(tasks) <= 20:
+        raise ValueError("An isolated generation must contain 1–20 PDFs")
+    payload = {"tasks": [(str(path.resolve()), meta, log) for path, meta, log in tasks], "options": options}
+    run = subprocess.run([sys.executable, "-c", "from pdf_to_md import _serial_worker; _serial_worker()"],
+                         cwd=SCRIPT_DIR, input=json.dumps(payload, ensure_ascii=True).encode(),
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+    return json.loads(run.stdout)
+
+
 def main(argv: list[str] | None = None) -> int:
     apply_cpu_guard()
     ap = argparse.ArgumentParser(description="Convert local PDFs into page-anchored Obsidian Markdown with auto local OCR.")
@@ -326,36 +447,69 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ocr", choices=["auto", "always", "off"], default="auto", help="Local RapidOCR policy for low-text pages (default: auto)")
     ap.add_argument("--max-ocr-pages", type=int, default=40, help="Max pages to OCR per file when --ocr auto/always (0=unlimited, default: 40)")
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing .md files")
+    ap.add_argument("--profile", choices=("fast", "forensic"), default="fast")
+    ap.add_argument("--workers", type=int, default=recommended_pdf_workers())
     args = ap.parse_args(argv)
+    if args.workers < 1:
+        ap.error("--workers must be positive")
 
     papers_dir = Path(args.papers_dir)
     ledger = papers_dir / "_provenance.jsonl"
     results: list[dict[str, Any]] = []
 
+    tasks = {}
     if args.manifest:
         raw = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
         items = raw if isinstance(raw, list) else raw.get("papers", [])
         for item in items:
             slug = item.get("slug")
-            if not slug:
-                continue
-            pdf_path = papers_dir / f"{slug}.pdf"
-            if pdf_path.exists():
-                res = convert_one(pdf_path, item, overwrite=args.overwrite, engine=args.engine, ocr_mode=args.ocr, max_ocr_pages=args.max_ocr_pages)
-                results.append(res)
-                if res["status"] == "converted":
-                    ledger.parent.mkdir(parents=True, exist_ok=True)
-                    with ledger.open("a", encoding="utf-8") as fh:
-                        fh.write(json.dumps({"event": "pdf_to_md", **res}, ensure_ascii=False) + "\n")
-
+            if slug and Path(slug).name == slug:
+                pdf_path = papers_dir / f"{slug}.pdf"
+                if pdf_path.is_file():
+                    tasks[pdf_path.resolve()] = (pdf_path, item, True)
     for p in args.pdf:
         pdf_path = Path(p)
-        if pdf_path.exists():
-            res = convert_one(pdf_path, {"slug": pdf_path.stem}, overwrite=args.overwrite, engine=args.engine, ocr_mode=args.ocr, max_ocr_pages=args.max_ocr_pages)
+        if pdf_path.is_file():
+            tasks.setdefault(pdf_path.resolve(), (pdf_path, {"slug": pdf_path.stem}, False))
+
+    options = dict(overwrite=args.overwrite, engine=args.engine, ocr_mode=args.ocr,
+                   max_ocr_pages=args.max_ocr_pages, profile=args.profile)
+    convert = partial(_convert_task, **options)
+
+    def record(batch, output):
+        for (_, _, log), res in zip(batch, output):
             results.append(res)
+            if log and res["status"] == "converted":
+                ledger.parent.mkdir(parents=True, exist_ok=True)
+                with ledger.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"event": "pdf_to_md", **res}, ensure_ascii=False) + "\n")
+
+    pending = list(tasks.values())
+    if len(pending) <= 1:
+        record(pending, map(convert, pending))
+    else:
+        # Bounded generations also avoid the CPython recycling deadlock when
+        # a worker retires while the executor still has queued work.
+        isolated = False
+        for start in range(0, len(pending), 20):
+            batch = pending[start:start+20]
+            if not isolated:
+                try:
+                    executor = concurrent.futures.ProcessPoolExecutor(**pdf_pool_options(min(args.workers, len(batch))))
+                except OSError:
+                    isolated = True
+                    print("[PDF] Process-pool IPC unavailable; using bounded serial children.", file=sys.stderr)
+                else:
+                    with executor:
+                        record(batch, executor.map(convert, batch))
+            if isolated:
+                record(batch, convert_batch_isolated(batch, **options))
 
     print(f"\nConverted={sum(1 for r in results if r['status'] == 'converted')}, Skipped={sum(1 for r in results if r['status'] == 'skipped')}")
-    return 0
+    failures = [r for r in results if r["status"] == "failed"]
+    for result in failures:
+        print(f"[CONV-FAIL] {result['slug']}: {result['error']}", file=sys.stderr)
+    return int(bool(failures))
 
 
 if __name__ == "__main__":

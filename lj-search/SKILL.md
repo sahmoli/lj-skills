@@ -15,13 +15,15 @@ Map a topic's intellectual landscape via **blind parallel multi-track discovery*
 - **Privacy Gate 0:** When `privacy: private`, extract **desensitized generic scientific concepts only** before invoking any external CLI or API; never transmit unpublished manuscript prose, review text, or personal identifiers.
 - **Single Corpus Writer Boundary:** Read local corpora first via [`../_shared/search_local_corpus.py`](../_shared/search_local_corpus.py) (`--all-raw`), mark `in_local_corpus: true`, and **never download PDFs or write to `$LJ_CORPUS_DIR` / `$LJ_PAPERS_DIR`**.
 
+Public metadata caching is on by default (`--no-cache` opts out). Incremental SQLite FTS5 nominates local files for anchored scoring. Use `--mode systematic` for bounded provider pagination and single-record semantic screening with `--checkpoint` resume.
+
 ## Five-Stage All-Media Wide-In, Strict-Out Workflow ([references/search-protocol.md](references/search-protocol.md))
 0. **Track 0 · Public Deep Research & Orthogonal Background Seeds (`seed-first` / `WF02`):**
    - Use the [Deep Research protocol](references/deep-research.md) to archive and import public Deep Research Markdown reports alongside local and database discovery. Apply Privacy Gate 0 first.
-   - Optionally launch [scripts/run_local_seeds.py](scripts/run_local_seeds.py) asynchronously (`120s` soft-fail; automatically uses official `deepseek-flash` thinking `deepseek_web_search` when `$DEEPSEEK_API_KEY` is set, falling back to `$LJ_OPENCODE_MODEL` / `opencode-go/deepseek-v4.1-flash`, in parallel with `$LJ_GROK_MODEL`) for orthogonal Chinese/cross-cultural and live practitioner leads. Always acquire primary full texts or transcripts via `lj-fetch` before `lj-read` and `lj-synthesis`.
+   - Optionally launch [scripts/run_local_seeds.py](scripts/run_local_seeds.py) asynchronously (`120s` soft-fail; automatically uses official `deepseek-flash` thinking `deepseek_web_search` when `$DEEPSEEK_API_KEY` is set, falling back to `$LJ_OPENCODE_MODEL`, in parallel with `$LJ_GROK_MODEL`) for orthogonal Chinese/cross-cultural and live practitioner leads. Always acquire primary full texts or transcripts via `lj-fetch` before `lj-read` and `lj-synthesis`.
 1. **Track 1 · Local-First All-Media Recall:** Query [`../_shared/search_local_corpus.py`](../_shared/search_local_corpus.py) (`--all-raw`) AND pass `--local-raw-root` to `discover_sources.py` so existing local books, transcripts, essays, and papers enter the cockpit tagged `本地✓` before any external fetch.
 2. **Blind Parallel Multi-Lineage Framing** ([scripts/multi_frame.py](scripts/multi_frame.py)):
-   - Concurrently invokes configured independent zero-shared-context CLI lineages (`$LJ_MODEL_FAST`, `$LJ_CODEX_MODEL`, `$LJ_GROK_MODEL`, `$LJ_OPENCODE_MODEL`) with hard 55s timeouts and graceful fallback whenever any CLI is absent or offline.
+   - Prefers keyed direct JSON REST for each independent lineage, with CLI fallbacks. With two valid frames, `--quorum-wait 18` releases stragglers; otherwise keep the full `--timeout`.
    - Applies query hygiene, compiles a bounded `12–18` executable `query-plan.json`, and generates ready-to-paste multilingual / CNKI queries, `book_or_primary_leads`, and `media_or_talk_leads`.
 3. **Tracks 2–5 · Seed Ingestion, Open Web, Monographs, Podcasts & Scholarly Graph** ([scripts/discover_sources.py](scripts/discover_sources.py)):
    - **Seed Ingestion (`--seed-report`):** Extracts seed DOIs (into OpenAlex snowballing), monograph titles (into Open Library), and master interviews/essays.

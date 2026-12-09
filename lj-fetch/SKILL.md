@@ -13,9 +13,23 @@ Execute legal full-text acquisition, semantic verification, local OCR, and times
 - **Optional Bounded Repository Hunter:** When `--hunter auto|deepseek|deepseek-api|deepseek-deep` is enabled after deterministic stages miss (`--hunter-max-items 10` ranked by green-OA feasibility, disabled when `--privacy private`), `fetch_oa.py` prefers official DeepSeek Search API (`POST /v1/tools/search` + selective repo HTML link extraction via `POST /v1/tools/fetch` when `$DEEPSEEK_API_KEY` is set; 1–2s/paper, <=128-char query compression) and gracefully falls back to isolated OpenCode (`opencode-go/deepseek-v4.1-flash`). Every candidate URL must still pass `lj-fetch`'s own PDF downloader and [scripts/verify_pdf.py](scripts/verify_pdf.py). Closed monographs skip Phase 2 hunting by default (route straight to `wanted.md` unless `--hunt-books` is passed). For **non-PDF public web essays/interviews/policy pages** (`kind == "web"`), use [scripts/fetch_web.py](scripts/fetch_web.py) (`POST /v1/tools/fetch` with `defuddle` fallback; explicitly refuses `.pdf` URLs).
 
 ## Track A · Papers, Monographs & JATS XML ([references/fetch-protocol.md](references/fetch-protocol.md))
+The batch CLI checks local receipts and PDFs before network discovery, consumes manifest discovery
+hints, and batches missing registry metadata. It tries independent public cloud copies before
+publisher and residual repository routes. Receipts commit immediately to a sibling SQLite WAL and
+project to JSON periodically and on exit.
+
+- Use `fetch_oa.py --fetch-si` to request verified public PMC supplemental PDFs.
+- Add `--emit-zotero-batches` with `--wanted-out` to export unresolved DOIs in groups of 50 for
+  authorized institutional retrieval and verification through `ingest_local.py`.
+- Stage-first vertical batches verify disk before registry lookups and reuse manifest `discovery_hints`. For remaining campus-access items, hand off at most 50 DOIs per manual Zotero export batch.
+- Use `pdf_to_md.py --profile fast` (default) for column-aware extraction, or `--profile forensic`
+  / `--engine docling` for complex layouts. All profiles preserve physical page anchors.
+- Use `fetch_web.py --workers N` to bound parallel web acquisition. Defaults adapt to available
+  CPU and RAM. `LJ_PDF_WORKERS` and `LJ_IO_WORKERS` are explicit process-local overrides.
+
 1. **Stage 0–1.5 — Preflight, 9-Source Cascade & Title-Twin Search** ([scripts/fetch_oa.py](scripts/fetch_oa.py)):
    - **DOI-vs-Title Preflight:** Compares requested title + author surname against Crossref/OpenAlex DOI metadata; on double-gated mismatch, flags `doi_mismatch` + suggests verified replacement DOI without silently overwriting input manifests (`--accept-doi-correction` required).
-   - **9-Source Cascade + Gold-OA Publisher Registry:** Probes arXiv → PLOS/Royal Society/eLife/PeerJ/bioRxiv/PNAS direct OA → Europe PMC (PDF + JATS XML `<!-- jats-sec:... -->`) → OpenAIRE → Unpaywall → OpenAlex → HAL → Fatcat/DOAB/Internet Archive → Semantic Scholar/Crossref/optional `$WILEY_TDM_TOKEN`, over HTTP/2 + ephemeral cookie-jar + FAIR Signposting + DSpace 7 bitstream extraction + polite `HTTP 429` backoff.
+   - **Batched OA discovery and legal fallbacks:** OpenAlex, Semantic Scholar and PMC IDs supply hints for public arXiv GCS, PMC S3 and authorized OpenAlex Content. Then try publisher OA and optional Wiley, Elsevier or Springer TDM. OpenAIRE, HAL, Unpaywall, Crossref and title twins run on misses. Transfers use pooled standard-library HTTPS or optional HTTP/2, ephemeral cookies and polite backoff. WAF challenges end that URL attempt.
    - **Title+Author Twin Fallback:** When DOI is absent or publisher URLs fail, searches OpenAlex + OpenAIRE + Semantic Scholar by title+author for legal green-OA Accepted Manuscripts / Working Papers, stamping `version`, `vor_doi`, and `pagination_differs_from_vor`. Tracks resumable state in `_acquisition/fetch-state.json`.
 2. **Stage 2 — Dual-Axis Semantic PDF Verification** ([scripts/verify_pdf.py](scripts/verify_pdf.py)):
    - **Axis 1 (Identity):** DOI / title token coverage / author-year match, with automatic 1–2 page local `RapidOCR` head probing for scanned PDFs.

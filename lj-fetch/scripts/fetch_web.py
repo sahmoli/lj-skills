@@ -16,6 +16,7 @@ Non-Negotiable Boundaries:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
@@ -23,7 +24,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -34,8 +34,13 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, str(SHARED_DIR))
 
-from corpus_schema import append_provenance, sha256_bytes, slugify_paper  # noqa: E402
+from corpus_schema import append_provenance, sha256_bytes, sha256_file, slugify_paper  # noqa: E402
 from deepseek_tools import deepseek_fetch, has_deepseek_api_key, is_forbidden_url  # noqa: E402
+
+from cpu_guard import recommended_io_workers
+from file_cas import atomic_write, writer_lock
+from fetch_oa import is_unsafe_or_forbidden_url, public_url_validator, redact_source_url
+from transport import transport
 
 
 def default_web_dir() -> str:
@@ -50,6 +55,13 @@ def default_web_dir() -> str:
 def _is_pdf_url(url: str) -> bool:
     low = (url or "").lower().split("?", 1)[0]
     return low.endswith(".pdf") or "/pdfdirect/" in low or "/bitstreams/" in low
+
+
+def _interstitial_markdown(content):
+    heading = re.sub(r"^[# >]+\s*", "", content.lstrip().split("\n", 1)[0]).lower()
+    return any(heading.startswith(text) for text in (
+        "just a moment", "making sure you're not a bot", "verify you are human",
+        "captcha verification", "slider verification", "access denied", "滑块验证", "安全验证"))
 
 
 def _fetch_via_defuddle(url: str, timeout: int = 40) -> tuple[bool, str, str, str]:
@@ -88,28 +100,34 @@ def fetch_web_item(
     timeout: int = 35,
 ) -> dict[str, Any]:
     clean_u = (url or "").strip()
-    if not clean_u or is_forbidden_url(clean_u):
-        return {"url": clean_u, "status": "blocked", "error": "forbidden or invalid URL"}
+    if not clean_u or is_forbidden_url(clean_u) or is_unsafe_or_forbidden_url(clean_u):
+        return {"url": "", "status": "blocked", "error": "forbidden or invalid URL"}
+    if redact_source_url(clean_u) != clean_u.split("#", 1)[0]:
+        return {"url": redact_source_url(clean_u), "status": "blocked", "error": "URL contains credential fields"}
     if _is_pdf_url(clean_u):
         return {"url": clean_u, "status": "skipped_pdf", "error": "PDF URLs must use fetch_oa.py + verify_pdf.py"}
 
+    if slug and (Path(slug).name != slug or "/" in slug or chr(92) in slug or slug in {".", ".."}):
+        return {"url": clean_u, "status": "blocked", "error": "invalid slug"}
     used_backend = ""
     title = title_hint.strip()
     content = ""
     err = ""
 
+    denied = False
     if backend in ("auto", "deepseek") and has_deepseek_api_key():
         res = deepseek_fetch(clean_u, timeout=timeout, retries=2)
-        if res["ok"] and len((res.get("content") or "").strip()) >= 80:
+        denied = res.get("http_status") in (403, 429) or _interstitial_markdown(res.get("content") or "")
+        if not denied and res["ok"] and len((res.get("content") or "").strip()) >= 80:
             used_backend = "deepseek-fetch-api"
             title = res.get("title") or title
             content = res["content"].strip()
         else:
             err = res.get("error") or res.get("status") or "deepseek fetch failed"
 
-    if not content and backend in ("auto", "defuddle"):
+    if not content and not denied and backend in ("auto", "defuddle") and public_url_validator(clean_u):
         ok_d, d_title, d_md, d_err = _fetch_via_defuddle(clean_u, timeout=timeout)
-        if ok_d:
+        if ok_d and not _interstitial_markdown(d_md):
             used_backend = "defuddle-cli"
             title = d_title or title
             content = d_md
@@ -123,8 +141,6 @@ def fetch_web_item(
     eff_slug = (slug or slugify_paper(year, host.split(".")[0] if host else "web", title or clean_u)).strip()
     out_dir.mkdir(parents=True, exist_ok=True)
     md_path = out_dir / f"{eff_slug}.md"
-    if md_path.exists() and not overwrite:
-        return {"url": clean_u, "slug": eff_slug, "status": "skipped_exists", "path": str(md_path)}
 
     today = dt.date.today().isoformat()
     safe_title = (title or eff_slug).replace('"', "'")
@@ -151,25 +167,24 @@ def fetch_web_item(
         "",
     ])
     raw_bytes = doc.encode("utf-8")
-    with tempfile.NamedTemporaryFile("wb", dir=out_dir, prefix=f".{eff_slug}-", suffix=".tmp", delete=False) as tf:
-        tf.write(raw_bytes)
-        tmp_name = tf.name
-    os.replace(tmp_name, md_path)
-
-    append_provenance(out_dir / "_provenance.jsonl", {
-        "ts": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-        "slug": eff_slug,
-        "kind": "web",
-        "title": title or eff_slug,
-        "source_url": clean_u,
-        "source_api": used_backend,
-        "md_file": md_path.name,
-        "sha256": sha256_bytes(raw_bytes),
-        "bytes": len(raw_bytes),
-        "licence_scope": "personal-research-only",
-        "permitted_processor": "deepseek-fetch-api" if used_backend == "deepseek-fetch-api" else "local-defuddle",
-        "status": "verified-web",
-    })
+    with writer_lock(md_path):
+        if md_path.exists() and not overwrite:
+            return {"url": clean_u, "slug": eff_slug, "status": "skipped_exists", "path": str(md_path)}
+        atomic_write(md_path, raw_bytes, sha256_file(md_path) if md_path.exists() else "missing")
+        append_provenance(out_dir / "_provenance.jsonl", {
+            "ts": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+            "slug": eff_slug,
+            "kind": "web",
+            "title": title or eff_slug,
+            "source_url": clean_u,
+            "source_api": used_backend,
+            "md_file": md_path.name,
+            "sha256": sha256_bytes(raw_bytes),
+            "bytes": len(raw_bytes),
+            "licence_scope": "personal-research-only",
+            "permitted_processor": "deepseek-fetch-api" if used_backend == "deepseek-fetch-api" else "local-defuddle",
+            "status": "verified-web",
+        })
     return {
         "url": clean_u,
         "slug": eff_slug,
@@ -189,7 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
     ap.add_argument("--timeout", type=int, default=35, help="Per-URL timeout in seconds (default: 35)")
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing Markdown files")
+    ap.add_argument("--workers", type=int, default=min(6, recommended_io_workers()))
     args = ap.parse_args(argv)
+    if args.workers < 1:
+        ap.error("--workers must be positive")
 
     if args.privacy == "private":
         ap.error("Privacy Gate 0: --privacy private forbids fetching via external cloud web fetchers.")
@@ -217,20 +235,18 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("Provide --url <https://...> and/or --manifest <manifest.json> with kind=='web' items.")
 
     out_dir = Path(args.out_dir)
-    results = [
-        fetch_web_item(
-            url=t["url"],
-            out_dir=out_dir,
-            slug=t.get("slug", ""),
-            title_hint=t.get("title_hint", ""),
-            authors_year=t.get("authors_year", ""),
-            year=t.get("year"),
-            backend=args.backend,
-            overwrite=args.overwrite,
-            timeout=args.timeout,
-        )
-        for t in tasks
-    ]
+    def fetch(t):
+        if is_unsafe_or_forbidden_url(t["url"]):
+            return {"url": "", "status": "blocked", "error": "forbidden or invalid URL"}
+        try:
+            with transport().pace(t["url"], interval=.35, timeout=args.timeout):
+                return fetch_web_item(**t, out_dir=out_dir, backend=args.backend,
+                                      overwrite=args.overwrite, timeout=args.timeout)
+        except TimeoutError:
+            return {"url": redact_source_url(t["url"]), "status": "failed", "error": "host pacing timeout"}
+
+    with ThreadPoolExecutor(max_workers=min(args.workers, len(tasks))) as workers:
+        results = list(workers.map(fetch, tasks))
     print(json.dumps({"out_dir": str(out_dir), "results": results}, ensure_ascii=False, indent=2))
     ok_cnt = sum(1 for r in results if r["status"] in ("ok", "skipped_exists"))
     return 0 if ok_cnt > 0 else 1

@@ -18,6 +18,10 @@ import datetime as dt
 import hashlib
 import json
 import os
+import sqlite3
+import tempfile
+import time
+from contextlib import closing
 import re
 import unicodedata
 from pathlib import Path
@@ -161,23 +165,63 @@ def infer_licence_scope(license_str: str | None, oa_status: str | None, source_a
 class FetchStateStore:
     """Crash-safe per-item acquisition state machine (`fetch-state.json`)."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, defer_json_flush: bool = False):
+        from file_cas import writer_lock
+
         self.path = path
-        self.data: dict[str, Any] = {
-            "schema_version": "lj-fetch-state/v3",
-            "updated_at": utc_now_iso(),
-            "items": {},
-        }
-        if path.is_file():
-            try:
-                loaded = json.loads(path.read_text(encoding="utf-8-sig"))
-                if isinstance(loaded, dict) and isinstance(loaded.get("items"), dict):
-                    self.data = loaded
-            except Exception:
-                pass
+        self.db_path = path.with_suffix(".sqlite")
+        self.defer_json_flush = defer_json_flush
+        self._last_flush = time.monotonic()
+        with writer_lock(path), closing(self._connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, record TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS projection (mtime INTEGER)")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT mtime FROM projection").fetchone()
+                if path.is_file() and path.stat().st_mtime_ns > (row[0] if row else 0):
+                    try:
+                        records = json.loads(path.read_text(encoding="utf-8-sig")).get("items", {})
+                    except (ValueError, AttributeError):
+                        records = {}
+                    if isinstance(records, dict):
+                        for key, rec in records.items():
+                            if not isinstance(rec, dict):
+                                continue
+                            current = self._get(db, key)
+                            if current is None or rec.get("updated_at", "") > current.get("updated_at", ""):
+                                self._put(db, key, rec)
+                    self._mark_projection(db)
+
+    def _connect(self):
+        return sqlite3.connect(self.db_path, timeout=15)
+
+    def _mark_projection(self, db):
+        db.execute("DELETE FROM projection")
+        db.execute("INSERT INTO projection VALUES (?)", (self.path.stat().st_mtime_ns,))
+
+    @staticmethod
+    def _get(db, key):
+        row = db.execute("SELECT record FROM items WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    @staticmethod
+    def _put(db, key, rec):
+        db.execute("INSERT OR REPLACE INTO items VALUES (?, ?)", (key, json.dumps(rec, ensure_ascii=False)))
 
     def get(self, key: str) -> dict[str, Any] | None:
-        return self.data["items"].get(key)
+        with closing(self._connect()) as db:
+            return self._get(db, key)
+
+    @property
+    def data(self):
+        with closing(self._connect()) as db:
+            return self._project(db)
+
+    @staticmethod
+    def _project(db):
+        return {"schema_version": "lj-fetch-state/v3", "updated_at": utc_now_iso(),
+                "items": {key: json.loads(rec) for key, rec in db.execute("SELECT key,record FROM items ORDER BY key")}}
 
     def update(
         self,
@@ -194,20 +238,19 @@ class FetchStateStore:
         retry_count: int | None = None,
         detail: str = "",
     ) -> dict[str, Any]:
-        # Serialise the read/merge/replace, including across separate fetch processes.
-        from file_cas import writer_lock
-        with writer_lock(self.path):
-            if self.path.exists():
-                latest = json.loads(self.path.read_bytes().decode("utf-8-sig"))
-                if not isinstance(latest.get("items"), dict):
-                    raise ValueError("Invalid acquisition state")
-                self.data = latest
-            return self._update_locked(key, state, slug, doi, title, attempts, artifact_path,
-                                       si_paths, sha256, retry_count, detail)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            prev = self._get(db, key) or {}
+            rec = self._merge(prev, key, state, slug, doi, title, attempts, artifact_path,
+                              si_paths, sha256, retry_count, detail)
+            self._put(db, key, rec)
+        if not self.defer_json_flush or time.monotonic() - self._last_flush >= 15:
+            self.flush()
+        return rec
 
-    def _update_locked(self, key, state, slug, doi, title, attempts, artifact_path,
-                       si_paths, sha256, retry_count, detail):
-        prev = self.data["items"].get(key) or {}
+    @staticmethod
+    def _merge(prev, key, state, slug, doi, title, attempts, artifact_path,
+               si_paths, sha256, retry_count, detail):
         rc = retry_count if retry_count is not None else int(prev.get("retry_count", 0))
         if state in ("timeout_retryable", "network_retryable", "rate_limited"):
             rc += 1
@@ -234,19 +277,29 @@ class FetchStateStore:
             "attempts": merged_attempts[-20:],
             "updated_at": utc_now_iso(),
         }
-        self.data["items"][key] = rec
-        self.save()
         return rec
 
-    def save(self) -> None:
-        import tempfile
-        self.data["updated_at"] = utc_now_iso()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(self.data, ensure_ascii=False, indent=2) + "\n"
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent, prefix=".fetch-state-", suffix=".tmp", delete=False) as tf:
-            tf.write(payload)
-            tmp_name = tf.name
-        os.replace(tmp_name, self.path)
+    def flush(self) -> None:
+        from file_cas import writer_lock
+
+        # Serialize projections, not upserts. A concurrent upsert after the
+        # snapshot remains in WAL and is included in the next projection.
+        with writer_lock(self.path), closing(self._connect()) as db, db:
+            payload = json.dumps(self._project(db), ensure_ascii=False, indent=2) + "\n"
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent,
+                                                 prefix=".fetch-state-", suffix=".tmp", delete=False) as tf:
+                    tmp = Path(tf.name)
+                    tf.write(payload)
+                os.replace(tmp, self.path)
+                self._mark_projection(db)
+                self._last_flush = time.monotonic()
+            finally:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
+
+    save = flush
 
 
 def parse_wanted_note(note_path: Path) -> list[dict[str, Any]]:
@@ -374,5 +427,7 @@ def append_provenance(ledger_path: Path, record: dict[str, Any]) -> None:
     enriched.setdefault("work_cluster_id", compute_work_cluster_id(enriched))
     enriched.setdefault("logged_at", utc_now_iso())
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    with ledger_path.open("a", encoding="utf-8") as fh:
+    from file_cas import writer_lock
+
+    with writer_lock(ledger_path), ledger_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(enriched, ensure_ascii=False) + "\n")
