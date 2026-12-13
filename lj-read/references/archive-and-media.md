@@ -1,4 +1,4 @@
-# Archival, Marginalia & Oral-History / Transcript Reading Guide (`lj-read v4.0`)
+# Archival, Marginalia & Oral-History / Transcript Reading Guide (`lj-read v5.0`)
 
 Use this reference when deep-reading archival notebooks, annotated library volumes, correspondence, institutional documents, or recorded interviews/podcasts (`genre: archive` or `genre: transcript`) where statistical denominators do not apply and edition/provenance discipline is paramount.
 
@@ -13,12 +13,12 @@ Use this reference when deep-reading archival notebooks, annotated library volum
      3. `unindexed_triage_skip` (present in archive but outside current box/date slice);
      4. `genuinely_unrecorded` (contemporaneous participants left no written trace).
 
-## 2. Sourcing, Rhetoric & Cross-Version Drift
-- **Sourcing Before Content (`Wineburg`):** Record author, recipient/audience, date, institutional role, and survival path *before* extracting factual claims.
+## 2. Sourcing, Discourse Ownership & Cross-Version Drift
+- **Sourcing Before Content (`Wineburg 1991`):** Record author, recipient/audience, date, institutional role, survival path, and `discourse_owner` (`prior_work | author_measured | author_inference`) *before* extracting factual claims.
 - **Epistemic Hedging vs Predetermined Narrative (`Hexter's Rhetoric of Must`):** Track modal hedges (`"must have"`, `"perhaps"`, `"it seems"`) where an author admits inference boundaries, versus smooth narrative assertions lacking primary anchors.
-- **Oral-vs-Print Drift Check:** When pairing interviews/podcasts (`m01`–`m05`) with print memoirs or archival documents (`a08`), cross-check dates, page counts, and proper nouns (live oral retellings routinely drift on exact dates/numbers, and unproofread ASR/auto-captions introduce name/term hallucinations). Verify audio before quoting verbatim externally.
+- **Oral-vs-Print Drift Check:** When pairing interviews/podcasts with print memoirs or archival documents, cross-check dates, page counts, and proper nouns (live oral retellings routinely drift on exact dates/numbers, and unproofread ASR/auto-captions introduce name/term hallucinations). Verify audio before quoting verbatim externally.
 
 ## 3. Marginalia & Notebook Stratigraphy (`Darwin / Marshall Protocol`)
-- Separate **queue/triage lists** (`Books to be Read` / `{skimmed}`) from **in-book reading traces** (margin scores, `¢¢` calculations, end-of-book page indexes, loose slips).
+- Separate **queue/triage lists** (`Books to be Read` / `{skimmed}`) from **in-book reading traces** (margin scores, calculations, end-of-book page indexes, loose slips).
 - Never equate **annotation volume** with **intellectual agreement or importance** (heavy marginalia may reflect translation glosses, subeditorial error-hunting, or fierce disagreement).
 - Apply `extract_rcs.py --genre archive` (or `--genre transcript`) so evidence cards record `(edition_or_folio, observation_verbatim, provenance_and_context_limit)` rather than artificial statistical denominators.

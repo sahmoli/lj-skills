@@ -53,7 +53,8 @@ GUARDRAILS = {
     ],
     "lj-read/SKILL.md": [
         "partial coverage", "paper-engine.md", "coverage-map.md",
-        "x → f → f(x)", "extract_rcs.py",
+        "x → f → f(x)", "preflight_work.py", "verify_numerics.py",
+        "extract_rcs.py", "reading_surfaces.py",
         "validate_companion.py", "validate_note.py",
     ],
     "lj-synthesis/SKILL.md": [

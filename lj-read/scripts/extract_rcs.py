@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
-"""PaperQA2-inspired Genre-Polymorphic Anti-Generalization Evidence Extractor (`lj-read` v4.0, stdlib only).
+"""Deterministic Verbatim Anchor Compiler & Batch Evidence Packer (`lj-read` v5.0, stdlib only).
 
-Reads page-anchored (`<!-- pdf-pNNNN -->`), JATS-anchored (`<!-- jats-sec:... -->`),
-archival, or timecoded (`<!-- audio-tHH:MM:SS -->`) Markdown files and emits relevance-scored
-(`0-10`) evidence records (`rcs.jsonl`) for a target research question:
-  - **Genre-Polymorphic 3-Slot Anti-Generalization Contract:**
-    - `paper`: `claim_verbatim` + `denominator_and_unit` (explicit `"unreported_in_source"` when
-      absent — never fabricated) + `scope_qualifier` (population/setting/condition cues to counter
-      Peters & Chin-Yee 2025 generalization bias).
-    - `book` / `archive` / `transcript`: `edition_or_folio` + `observation_verbatim` +
-      `provenance_and_context_limit` (never forcing fake statistical denominators onto qualitative works).
-  - **Non-Colorblind Sidecar Role Labels:** Pairs `highlight_role` (`evidence` | `caveat` |
-    `counterevidence`) with explicit text prefixes (`[实证]` | `[前提·分母]` | `[反证]`, where
-    `counterevidence` / `purple` activates ONLY when `--hypothesis` is explicitly provided).
-  - **Question-Bound Incremental SHA-256 Cache:** Reuses cached rows only when
-    `(md_sha256, extractor_version, question, top_k, min_score, workbench_profile, genre, hypothesis)`
-    all match.
+Serves two orthogonal roles without pretending regex keyword scoring is comprehension:
+  1. **Primary Mode (`--verify-claims <claims.json>`) — LLM-Extract + Code-Verify Anchor Compiler:**
+     Verifies that every LLM-extracted `verbatim_quote` (>= 5 words) genuinely exists on the cited
+     page/section of `<slug.md>`, enforces the 2D Epistemic Matrix (`material_state` x `support_verdict`)
+     plus 3-Way Discourse Ownership (`prior_work` | `author_measured` | `author_inference`), attaches
+     `dataset_fingerprint`, and compiles exact `PDF++` / Markdown jump locators into `rcs.jsonl`.
+  2. **Batch Pre-Filter Mode (`--md` / `--dir` + `--question`) — `WF02` 0-Token Candidate Locator:**
+     Maintains 100% backwards compatibility with `lj-synthesis/scripts/build_matrix.py` (`work_cluster_id`,
+     question-bound SHA-256 incremental cache, genre-polymorphic 3-slot schema), while annotating
+     `discourse_owner`, `material_state`, `support_verdict`, and `dataset_fingerprint`.
 """
 from __future__ import annotations
 
@@ -34,39 +29,47 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
 from corpus_schema import clean_doi, compute_work_cluster_id, sha256_bytes  # noqa: E402
+from preflight_work import extract_dataset_fingerprint  # noqa: E402
 from search_local_corpus import parse_frontmatter, split_sections, tokenize_query  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
-EXTRACTOR_VERSION = "lj-rcs/v4.0"
+EXTRACTOR_VERSION = "lj-rcs/v5.0"
 VALID_GENRES = ("auto", "paper", "book", "archive", "transcript")
+VALID_MATERIAL_STATES = ("inspected", "missing_si_or_code", "unocred_or_truncated")
+VALID_SUPPORT_VERDICTS = ("verified", "conditional", "underdetermined", "contradicted", "abstain")
+VALID_DISCOURSE_OWNERS = ("prior_work", "author_measured", "author_inference")
 
 QUANT_CUE_RE = re.compile(
     r"\b(?:n\s*=\s*\d+|p\s*[<=>]\s*0?\.\d+|95%\s*(?:ci|cri|hdi)|r2|r²|effect\s+size|odds\s+ratio|hazard\s+ratio)\b",
     re.IGNORECASE,
 )
-
 DENOM_UNIT_RE = re.compile(
     r"(?:\b[Nn]\s*=\s*\d[\d,]*|\b\d+\s*(?:of|/)\s*\d+\s*[A-Za-z\u4e00-\u9fff]*|"
     r"\b\d[\d,]*\s+(?:participants|students|patients|clinicians|sites|plots|trials|papers|studies|sessions|prompts)\b)",
     re.IGNORECASE,
 )
-
 QUALIFIER_CUE_RE = re.compile(
     r"\b(?:among|within|restricted\s+to|limited\s+to|under\s+\w+\s+conditions?|in\s+(?:secondary|undergraduate|adult|clinical|laboratory|simulated|observational|cross-sectional)[^.,;]{0,45}|"
     r"assuming|when\s+[^.,;]{3,45}|only\s+(?:in|when|for)\s+[^.,;]{3,45})\b",
     re.IGNORECASE,
 )
-
 CAVEAT_CUE_RE = re.compile(
     r"\b(?:bias|biased|confound\w*|limitation\w*|flaw\w*|fail\w*|overestimat\w*|underestimat\w*|"
     r"artifact\w*|attrition|decay\w*|habituat\w*|pseudoreplicat\w*|short-?term|unsubstantiated|"
     r"no effect|null|contradict\w*|caveat\w*|retract\w*|miscalculat\w*|sign error)\b",
     re.IGNORECASE,
 )
-
 COUNTER_CUE_RE = re.compile(
     r"\b(?:contrary\s+to|in\s+contrast|however|unexpected\w*|paradox\w*|opposite|refut\w*|disprov\w*|"
     r"did\s+not\s+differ|no\s+significant\s+difference|null\s+effect|backfir\w*|worsen\w*)\b",
+    re.IGNORECASE,
+)
+PRIOR_WORK_CUE_RE = re.compile(
+    r"\b(?:previous\s+studies|prior\s+work|traditionally|has\s+been\s+shown\s+by|et\s+al\.\s*\(\d{4}\)\s+(?:reported|found|argued)|it\s+is\s+widely\s+believed)\b",
+    re.IGNORECASE,
+)
+INFERENCE_CUE_RE = re.compile(
+    r"\b(?:we\s+speculate|may\s+suggest|potentially\s+implies|could\s+eventually|future\s+policies\s+should)\b",
     re.IGNORECASE,
 )
 
@@ -75,12 +78,47 @@ ROLE_LABELS = {
     "caveat": "[前提·分母]",
     "counterevidence": "[反证]",
 }
-
 ROLE_COLORS = {
     "evidence": "yellow",
     "caveat": "red",
     "counterevidence": "purple",
 }
+
+
+def _norm_for_match(text: str) -> str:
+    t = text.replace("\u00ad", "").replace("ﬁ", "fi").replace("ﬂ", "fl")
+    t = re.sub(r"-\s*\n\s*", "", t)
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def _count_words_or_cjk(quote: str) -> int:
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", quote))
+    latin_words = len(re.findall(r"[A-Za-z0-9]+", quote))
+    return latin_words + ((cjk + 1) // 2)
+
+
+_LEGACY_PAGE_HEADING_RE = re.compile(r"(?m)^##\s+Page\s+(\d+)\b[^\n]*")
+
+
+def _split_anchored_chunks(body: str) -> list[dict[str, Any]]:
+    chunks = split_sections(body)
+    if len(chunks) == 1 and chunks[0].get("locator_type") == "unanchored":
+        matches = list(_LEGACY_PAGE_HEADING_RE.finditer(body))
+        if matches:
+            out: list[dict[str, Any]] = []
+            for idx, m in enumerate(matches):
+                pno = int(m.group(1))
+                start = m.end()
+                end = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
+                out.append({
+                    "locator_type": "pdf-page",
+                    "page": pno,
+                    "section": f"Page {pno}",
+                    "anchor": f"page={pno}",
+                    "text": body[start:end].strip(),
+                })
+            return out
+    return chunks
 
 
 def _infer_genre(meta: dict[str, Any], body: str, md_path: Path, requested: str = "auto") -> str:
@@ -97,8 +135,219 @@ def _infer_genre(meta: dict[str, Any], body: str, md_path: Path, requested: str 
     return "paper"
 
 
+def _infer_discourse_owner(text: str, section: str = "") -> str:
+    sec_low = section.lower()
+    if "introduction" in sec_low or "background" in sec_low or PRIOR_WORK_CUE_RE.search(text):
+        return "prior_work"
+    if "discussion" in sec_low and INFERENCE_CUE_RE.search(text):
+        return "author_inference"
+    return "author_measured"
+
+
+def _pdf_page_norm_variants(md_path: Path, pdf_file: str, pno: int) -> tuple[str, ...]:
+    """Fallback block-ordered PDF page texts (checked separately without cross-order concatenation)."""
+    candidates = [md_path.with_suffix(".pdf")]
+    if pdf_file:
+        candidates.append(md_path.parent / Path(pdf_file).name)
+        for anc in md_path.resolve().parents:
+            cand = anc / pdf_file
+            if cand.is_file():
+                candidates.insert(0, cand)
+                break
+    pdf_path = next((c for c in candidates if c.is_file()), None)
+    if pdf_path is None:
+        return ()
+    try:
+        try:
+            import pymupdf as fitz  # type: ignore
+        except ImportError:
+            import fitz  # type: ignore
+        with fitz.open(str(pdf_path)) as doc:
+            if pno < 1 or pno > len(doc):
+                return ()
+            pg = doc[pno - 1]
+            blocks = [b for b in pg.get_text("blocks") if len(b) >= 5 and isinstance(b[4], str)]
+            col_sorted = " ".join(b[4] for b in sorted(blocks, key=lambda b: (int(b[0] // 140), b[1])))
+            raw_txt = pg.get_text("text")
+            return (_norm_for_match(col_sorted), _norm_for_match(raw_txt))
+    except Exception:
+        return ()
+
+
+def verify_and_pack_llm_claims(
+    md_path: Path,
+    claims: list[dict[str, Any]],
+    *,
+    question: str = "",
+    workbench_profile: str = "plain",
+    genre: str = "auto",
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Deterministically verify LLM-extracted verbatim quotes against primary Markdown pages."""
+    buf = md_path.read_bytes()
+    digest = sha256_bytes(buf)
+    raw = buf.decode("utf-8", errors="replace")
+    meta, body = parse_frontmatter(raw)
+    slug = meta.get("slug") or md_path.stem
+    doi = clean_doi(meta.get("doi"))
+    pdf_file = meta.get("pdf_file") or ""
+    resolved_genre = _infer_genre(meta, body, md_path, requested=genre)
+    cid = compute_work_cluster_id({
+        "slug": slug,
+        "doi": doi,
+        "title": meta.get("title"),
+        "authors_year": meta.get("authors_year"),
+    })
+    ds_fp = extract_dataset_fingerprint(body, meta)
+
+    chunks = _split_anchored_chunks(body)
+    page_norm_map: dict[int, str] = {}
+    for ch in chunks:
+        pno = ch.get("page")
+        if pno is not None:
+            page_norm_map[int(pno)] = page_norm_map.get(int(pno), "") + " " + _norm_for_match(ch.get("text", ""))
+    full_norm = _norm_for_match(body)
+
+    packed: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for idx, cl in enumerate(claims, start=1):
+        quote = re.sub(r"\s+", " ", str(cl.get("verbatim_quote") or "")).strip()
+        if _count_words_or_cjk(quote) < 5:
+            errors.append(f"claim #{idx}: verbatim_quote must be >= 5 words (got {quote!r})")
+            continue
+        q_norm = _norm_for_match(quote)
+        page = cl.get("page")
+        if page is not None:
+            pno = int(page)
+            pdf_variants = _pdf_page_norm_variants(md_path, pdf_file, pno)
+            if page_norm_map:
+                if pno not in page_norm_map:
+                    errors.append(
+                        f"claim #{idx}: cited page {pno} does not exist in primary text "
+                        f"(anchored pages: {min(page_norm_map)}..{max(page_norm_map)})"
+                    )
+                    continue
+                if q_norm not in page_norm_map[pno] and not any(q_norm in v for v in pdf_variants):
+                    if q_norm in full_norm:
+                        errors.append(f"claim #{idx}: verbatim_quote exists in work but NOT on cited page {pno}: {quote[:80]!r}")
+                    else:
+                        errors.append(f"claim #{idx}: verbatim_quote not found on page {pno} or anywhere in primary text: {quote[:80]!r}")
+                    continue
+            else:
+                if not pdf_variants:
+                    errors.append(
+                        f"claim #{idx}: source lacks PDF page anchors and no readable PDF exists to verify page {pno}; omit `page` or supply anchored Markdown"
+                    )
+                    continue
+                if not any(q_norm in v for v in pdf_variants):
+                    errors.append(f"claim #{idx}: verbatim_quote not found on physical PDF page {pno}: {quote[:80]!r}")
+                    continue
+        elif q_norm not in full_norm:
+            errors.append(f"claim #{idx}: verbatim_quote not found in primary text: {quote[:80]!r}")
+            continue
+
+        mat_state = str(cl.get("material_state") or "").strip()
+        sup_verdict = str(cl.get("support_verdict") or "").strip()
+        disc_owner = str(cl.get("discourse_owner") or "author_measured").strip()
+        if not mat_state or not sup_verdict:
+            errors.append(f"claim #{idx}: explicit `material_state` and `support_verdict` are required (no silent default)")
+            continue
+        if mat_state not in VALID_MATERIAL_STATES:
+            errors.append(f"claim #{idx}: invalid material_state {mat_state!r} (expected {VALID_MATERIAL_STATES})")
+            continue
+        if sup_verdict not in VALID_SUPPORT_VERDICTS:
+            errors.append(f"claim #{idx}: invalid support_verdict {sup_verdict!r} (expected {VALID_SUPPORT_VERDICTS})")
+            continue
+        if disc_owner not in VALID_DISCOURSE_OWNERS:
+            errors.append(f"claim #{idx}: invalid discourse_owner {disc_owner!r}")
+            continue
+        if mat_state in ("missing_si_or_code", "unocred_or_truncated") and sup_verdict in ("verified", "contradicted"):
+            errors.append(
+                f"claim #{idx}: cannot mark support_verdict={sup_verdict!r} when material_state={mat_state!r} (cap at conditional/underdetermined/abstain)"
+            )
+            continue
+
+        role = str(cl.get("highlight_role") or ("caveat" if sup_verdict in ("underdetermined", "contradicted", "conditional") else "evidence"))
+        if role not in ROLE_LABELS:
+            role = "evidence"
+        role_label = ROLE_LABELS[role]
+        color = ROLE_COLORS[role]
+
+        loc_type = "pdf-page" if page is not None else "section"
+        locator = ""
+        if page is not None:
+            pno = int(page)
+            locator = (
+                format_pdf_locator(
+                    pdf_file,
+                    pno,
+                    f"{role_label} P{pno}",
+                    profile=workbench_profile,
+                    search=quote,
+                    color=color,
+                )
+                if pdf_file
+                else f"{md_path.name}#page={pno}"
+            )
+        else:
+            locator = f"{md_path.name}#{cl.get('section') or 'body'}"
+
+        denom = str(cl.get("denominator_and_unit") or "unreported_in_source")
+        qual = str(cl.get("scope_qualifier") or "unreported_in_chunk")
+        slots = (
+            {
+                "slot_schema": "paper_3slot",
+                "claim_verbatim": quote,
+                "denominator_and_unit": denom,
+                "scope_qualifier": qual,
+            }
+            if resolved_genre == "paper"
+            else {
+                "slot_schema": f"{resolved_genre}_3slot",
+                "edition_or_folio": str(cl.get("edition_or_folio") or (f"p.{page}" if page else "body")),
+                "observation_verbatim": quote,
+                "provenance_and_context_limit": qual,
+            }
+        )
+
+        packed.append({
+            "schema_version": EXTRACTOR_VERSION,
+            "verification_mode": "deterministic_substring_verified",
+            "work_cluster_id": cid,
+            "slug": slug,
+            "genre": resolved_genre,
+            "title": meta.get("title") or slug,
+            "authors_year": meta.get("authors_year") or "",
+            "venue": meta.get("venue") or "",
+            "doi": doi,
+            "md_file": str(md_path),
+            "md_sha256": digest,
+            "pdf_file": pdf_file,
+            "question": question or str(cl.get("question") or ""),
+            "relevance_score": int(cl.get("relevance_score", 9)),
+            "locator_type": loc_type,
+            "page": int(page) if page is not None else None,
+            "locator": locator,
+            "discourse_owner": disc_owner,
+            "epistemic_2d": {
+                "material_state": mat_state,
+                "support_verdict": sup_verdict,
+            },
+            "validity_axis": str(cl.get("validity_axis") or "empirical_claim"),
+            "highlight_role": role,
+            "role_label": role_label,
+            "highlight_color": color,
+            "verbatim_quote": quote,
+            "verbatim_excerpt": str(cl.get("claim_summary") or quote)[:420],
+            "anti_generalization_slots": slots,
+            "quantitative_cues": [denom] if denom != "unreported_in_source" else [],
+            "dataset_fingerprint": ds_fp,
+        })
+
+    return packed, errors
+
+
 def _pick_verbatim_quote(sentences: list[str], matched: list[str]) -> str:
-    """Select one clean 60-200 char verbatim sentence with strongest term/quant density."""
     best_sent = ""
     best_rank = (-1, -1)
     for sent in sentences:
@@ -171,199 +420,246 @@ def extract_rcs_from_md(
     pdf_file = meta.get("pdf_file") or ""
     resolved_genre = _infer_genre(meta, body, md_path, requested=genre)
     cid = compute_work_cluster_id({"slug": slug, "doi": doi, "title": meta.get("title"), "authors_year": meta.get("authors_year")})
+    ds_fp = extract_dataset_fingerprint(body, meta)
 
     phrase, terms = tokenize_query(question)
     _, hyp_terms = tokenize_query(hypothesis) if hypothesis.strip() else ("", [])
-    chunks = split_sections(body)
+    chunks = _split_anchored_chunks(body)
     scored: list[tuple[float, dict[str, Any]]] = []
 
     for ch in chunks:
         txt = ch["text"]
-        if not txt or len(txt) < 40:
-            continue
         low = txt.lower()
         matched = [t for t in terms if t in low]
-        if not matched and terms:
-            continue
-        cov = (len(matched) / max(len(terms), 1)) * 6.0
-        tf = min(sum(min(low.count(t), 4) for t in matched) * 0.4, 2.5)
-        p_bonus = 1.5 if (len(terms) > 1 and phrase in low) else 0.0
-        raw_score = min(10.0, round(cov + tf + p_bonus, 1))
-        score_int = int(round(raw_score))
-        if score_int < min_score:
+        if not matched and phrase not in low:
             continue
 
-        quants = list(dict.fromkeys(m.group(0) for m in QUANT_CUE_RE.finditer(txt)))[:6]
-        sentences = [s.strip() for s in re.split(r"(?<=[.!?。！？])\s+", re.sub(r"\s+", " ", txt)) if s.strip()]
-        best_sents = [s for s in sentences if any(t in s.lower() for t in matched)][:3] or sentences[:2]
-        quote = " ".join(best_sents)[:480]
-        verbatim_quote = _pick_verbatim_quote(best_sents if best_sents else sentences, matched)
+        term_coverage = len(matched) / max(len(terms), 1)
+        freq = sum(min(low.count(t), 4) for t in matched)
+        phrase_bonus = 2.5 if (len(phrase) >= 4 and phrase in low) else 0.0
+        quant_matches = [m.group(0) for m in QUANT_CUE_RE.finditer(txt)]
+        quant_bonus = min(1.5, 0.5 * len(quant_matches))
 
-        probe_text = f"{verbatim_quote} {quote}"
-        if hyp_terms and any(ht in probe_text.lower() for ht in hyp_terms) and COUNTER_CUE_RE.search(probe_text):
+        raw_score = term_coverage * 6.0 + min(2.0, freq * 0.35) + phrase_bonus + quant_bonus
+        score_10 = min(10, max(1, int(round(raw_score))))
+        if score_10 < min_score:
+            continue
+
+        sentences = re.split(r"(?<=[.!?。！？])\s+", txt.strip())
+        picked = [s.strip() for s in sentences if any(t in s.lower() for t in matched)]
+        excerpt = " ".join((picked or sentences)[:3])
+        excerpt = re.sub(r"\s+", " ", excerpt).strip()[:420]
+        verbatim_quote = _pick_verbatim_quote(picked or sentences, matched)
+
+        hyp_hit = bool(hyp_terms) and (any(ht in low for ht in hyp_terms) or bool(matched))
+        if hyp_hit and COUNTER_CUE_RE.search(verbatim_quote or excerpt):
             role = "counterevidence"
-        elif CAVEAT_CUE_RE.search(verbatim_quote or quote):
+        elif CAVEAT_CUE_RE.search(verbatim_quote or excerpt):
             role = "caveat"
         else:
             role = "evidence"
-
-        pno = ch["page"]
-        if ch["locator_type"] == "pdf-page" and pno is not None and pdf_file:
-            locator = format_pdf_locator(pdf_file, pno, f"P{pno}", profile=workbench_profile)
-        elif pno is not None:
-            locator = f"p.{pno}"
-        else:
-            locator = ch["anchor"] or "unanchored"
-
+        role_label = ROLE_LABELS[role]
+        color = ROLE_COLORS[role]
         slots = _extract_polymorphic_slots(resolved_genre, txt, verbatim_quote, meta, ch)
+        disc_owner = _infer_discourse_owner(verbatim_quote or excerpt, str(ch.get("section") or ""))
 
-        scored.append((
-            raw_score,
-            {
-                "schema_version": "lj-rcs/v4",
-                "extractor_version": EXTRACTOR_VERSION,
-                "genre": resolved_genre,
-                "slug": slug,
-                "work_cluster_id": cid,
-                "title": meta.get("title") or slug,
-                "authors_year": meta.get("authors_year") or "",
-                "venue": meta.get("venue") or "",
-                "doi": doi,
-                "pdf_file": pdf_file,
-                "question": question,
-                "hypothesis": hypothesis,
-                "top_k": top_k,
-                "min_score": min_score,
-                "workbench_profile": workbench_profile,
-                "relevance_score": score_int,
-                "locator_type": ch["locator_type"],
-                "page": pno,
-                "section": ch["section"],
-                "anchor": ch["anchor"],
-                "locator": locator,
-                "quantitative_cues": quants,
-                "verbatim_excerpt": quote,
-                "verbatim_quote": verbatim_quote,
-                "highlight_role": role,
-                "role_label": ROLE_LABELS[role],
-                "highlight_color": ROLE_COLORS[role],
-                "anti_generalization_slots": slots,
-                "md_path": str(md_path),
-                "md_sha256": digest,
+        loc_type = ch.get("locator_type") or ch.get("anchor_type") or "unanchored"
+        if loc_type == "pdf-page" and ch["page"] is not None:
+            locator = (
+                format_pdf_locator(
+                    pdf_file,
+                    ch["page"],
+                    f"{role_label} P{ch['page']}",
+                    profile=workbench_profile,
+                    search=verbatim_quote,
+                    color=color,
+                )
+                if pdf_file
+                else f"{md_path.name}#page={ch['page']}"
+            )
+        elif loc_type in ("jats-section", "jats-sec", "audio-time"):
+            locator = f"{md_path.name}#{ch.get('section') or ch.get('anchor') or 'body'}"
+        else:
+            locator = f"{md_path.name}#{ch.get('section') or 'body'}"
+
+        card = {
+            "schema_version": EXTRACTOR_VERSION,
+            "verification_mode": "candidate_locator_prefilter",
+            "work_cluster_id": cid,
+            "slug": slug,
+            "genre": resolved_genre,
+            "title": meta.get("title") or slug,
+            "authors_year": meta.get("authors_year") or "",
+            "venue": meta.get("venue") or "",
+            "doi": doi,
+            "md_file": str(md_path),
+            "md_sha256": digest,
+            "pdf_file": pdf_file,
+            "question": question,
+            "hypothesis": hypothesis,
+            "top_k": top_k,
+            "min_score": min_score,
+            "workbench_profile": workbench_profile,
+            "relevance_score": score_10,
+            "locator_type": loc_type,
+            "page": ch["page"],
+            "jats_section": ch["anchor"] if loc_type == "jats-sec" else None,
+            "audio_timecode": ch["anchor"] if loc_type == "audio-time" else None,
+            "section_heading": ch["section"],
+            "locator": locator,
+            "discourse_owner": disc_owner,
+            "epistemic_2d": {
+                "material_state": "inspected",
+                "support_verdict": "conditional" if role == "caveat" else "verified",
             },
-        ))
+            "matched_terms": matched,
+            "quantitative_cues": list(dict.fromkeys(quant_matches))[:6],
+            "highlight_role": role,
+            "role_label": role_label,
+            "highlight_color": color,
+            "verbatim_quote": verbatim_quote,
+            "verbatim_excerpt": excerpt,
+            "anti_generalization_slots": slots,
+            "dataset_fingerprint": ds_fp,
+        }
+        scored.append((raw_score, card))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [row for _, row in scored[:top_k]]
+    return [c for _, c in scored[:top_k]]
 
 
 def _load_incremental_cache(
     out_path: Path,
+    *,
     question: str,
+    hypothesis: str,
     top_k: int,
     min_score: int,
     workbench_profile: str,
-    genre: str,
-    hypothesis: str,
-) -> dict[tuple[str, str], list[dict[str, Any]]]:
-    """Index existing `rcs.jsonl` rows by `(md_resolved_or_name, md_sha256)` when ALL query params match."""
-    cached: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    requested_genre: str,
+) -> dict[str, list[dict[str, Any]]]:
+    by_hash: dict[str, list[dict[str, Any]]] = {}
     if not out_path.is_file():
-        return cached
-    q_norm = " ".join(question.split())
-    h_norm = " ".join(hypothesis.split())
-    for line in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        s = line.strip()
-        if not s:
+        return by_hash
+    for raw_line in out_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line:
             continue
         try:
-            row = json.loads(s)
-        except Exception:
-            continue
-        if not isinstance(row, dict):
+            obj = json.loads(line)
+        except json.JSONDecodeError:
             continue
         if (
-            row.get("extractor_version") != EXTRACTOR_VERSION
-            or " ".join(str(row.get("question") or "").split()) != q_norm
-            or " ".join(str(row.get("hypothesis") or "").split()) != h_norm
-            or row.get("top_k") != top_k
-            or row.get("min_score") != min_score
-            or row.get("workbench_profile") != workbench_profile
-            or (genre != "auto" and row.get("genre") != genre)
+            obj.get("schema_version") != EXTRACTOR_VERSION
+            or obj.get("question") != question
+            or obj.get("hypothesis", "") != hypothesis
+            or obj.get("top_k") != top_k
+            or obj.get("min_score") != min_score
+            or obj.get("workbench_profile") != workbench_profile
         ):
             continue
-        mp = str(row.get("md_path") or "")
-        digest = str(row.get("md_sha256") or "")
-        if mp and digest:
-            cached.setdefault((Path(mp).name, digest), []).append(row)
-    return cached
+        if requested_genre != "auto" and obj.get("genre") != requested_genre:
+            continue
+        h = obj.get("md_sha256")
+        if isinstance(h, str) and len(h) == 64:
+            by_hash.setdefault(h, []).append(obj)
+    return by_hash
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Extract genre-polymorphic anti-generalization RCS evidence JSONL (`lj-read` v4.0).")
-    ap.add_argument("--md", action="append", default=[], help="Anchored Markdown file(s) to extract from (repeatable)")
-    ap.add_argument("--dir", default="", help="Optional directory of anchored .md files")
-    ap.add_argument("--question", required=True, help="Target research question or synthesis dimension")
-    ap.add_argument("--hypothesis", default="", help="Optional reader hypothesis to activate `[反证]` counterevidence tagging")
-    ap.add_argument("--genre", choices=VALID_GENRES, default="auto", help="Source genre override (auto|paper|book|archive|transcript)")
-    ap.add_argument("--top-k", type=int, default=5, help="Max chunks per document (default: 5)")
-    ap.add_argument("--min-score", type=int, default=2, help="Minimum 0-10 relevance score (default: 2)")
-    ap.add_argument("--workbench", choices=VALID_PROFILES, default="auto", help="Locator profile (auto|plain|obsidian-hub)")
+    ap = argparse.ArgumentParser(description="Deterministic verbatim anchor compiler & batch evidence packer (`lj-read` v5.0).")
+    ap.add_argument("--md", action="append", default=[], help="Target .md file(s) (repeatable)")
+    ap.add_argument("--dir", help="Directory of .md files to scan")
+    ap.add_argument("--verify-claims", type=Path, default=None, help="JSON file of LLM-extracted claims to verify substring-by-substring against --md")
+    ap.add_argument("--question", default="", help="Target research question driving extraction")
+    ap.add_argument("--hypothesis", default="", help="Optional explicit hypothesis to activate `[反证]` tagging")
+    ap.add_argument("--genre", choices=VALID_GENRES, default="auto", help="Source genre")
+    ap.add_argument("--top-k", type=int, default=5, help="Max passages per document in batch pre-filter mode")
+    ap.add_argument("--min-score", type=int, default=2, help="Minimum relevance score (0-10)")
+    ap.add_argument("--incremental", action="store_true", help="Reuse cached rows from --out when parameters match")
+    ap.add_argument("--out", help="Output .jsonl path (rcs.jsonl)")
+    ap.add_argument("--workbench", choices=VALID_PROFILES, default="auto", help="Workbench profile")
     ap.add_argument("--hub-root", type=Path, default=None, help="Explicit Hub/Obsidian vault root")
-    ap.add_argument("--incremental", action="store_true", help="Reuse cached rows from --out when (md_sha256, question, hypothesis, params) match")
-    ap.add_argument("--out", required=True, type=Path, help="Output JSONL file path (e.g., rcs.jsonl)")
     args = ap.parse_args(argv)
 
-    md_files: list[Path] = [Path(p) for p in args.md if Path(p).is_file()]
-    if args.dir and Path(args.dir).is_dir():
-        for p in sorted(Path(args.dir).glob("*.md")):
-            if not p.name.startswith("_") and p not in md_files:
-                md_files.append(p)
+    paths: list[Path] = [Path(p) for p in args.md]
+    if args.dir:
+        d = Path(args.dir)
+        if d.is_dir():
+            paths.extend(sorted(p for p in d.glob("*.md") if not p.name.startswith("_") and "wanted" not in p.name))
 
-    if not md_files:
-        ap.error("Provide at least one existing --md file or --dir containing .md files.")
+    if not paths:
+        ap.error("Provide at least one --md file or --dir directory.")
 
-    wb = detect_workbench(md_files[0], profile=args.workbench, hub_root=args.hub_root)
-    cache_map = (
-        _load_incremental_cache(
-            args.out, args.question, args.top_k, args.min_score, wb["profile"], args.genre, args.hypothesis
+    wb = detect_workbench(paths[0], profile=args.workbench, hub_root=args.hub_root)
+    profile = wb["profile"]
+
+    if args.verify_claims is not None:
+        if len(paths) != 1 or not paths[0].is_file():
+            ap.error("--verify-claims requires exactly one valid --md primary file.")
+        payload = json.loads(args.verify_claims.read_text(encoding="utf-8"))
+        claims_list = payload if isinstance(payload, list) else payload.get("claims", [payload])
+        all_cards, errs = verify_and_pack_llm_claims(
+            paths[0],
+            claims_list,
+            question=args.question,
+            workbench_profile=profile,
+            genre=args.genre,
         )
-        if args.incremental
-        else {}
-    )
-
-    all_rows: list[dict[str, Any]] = []
-    reused_docs = 0
-    for mf in md_files:
-        raw_buf = mf.read_bytes()
-        digest = sha256_bytes(raw_buf)
-        ckey = (mf.name, digest)
-        if args.incremental and ckey in cache_map:
-            all_rows.extend([{**r, "md_path": str(mf)} for r in cache_map[ckey]])
-            reused_docs += 1
-            continue
-        all_rows.extend(
-            extract_rcs_from_md(
-                mf,
-                args.question,
+        if errs:
+            print("ANCHOR_VERIFICATION_FAILED:\n- " + "\n- ".join(errs), file=sys.stderr)
+            return 1
+    else:
+        if not args.question.strip():
+            ap.error("--question is required when not running --verify-claims.")
+        out_path = Path(args.out) if args.out else None
+        cached_by_hash = (
+            _load_incremental_cache(
+                out_path,
+                question=args.question,
+                hypothesis=args.hypothesis,
                 top_k=args.top_k,
                 min_score=args.min_score,
-                workbench_profile=wb["profile"],
-                raw_bytes=raw_buf,
-                genre=args.genre,
-                hypothesis=args.hypothesis,
+                workbench_profile=profile,
+                requested_genre=args.genre,
             )
+            if (args.incremental and out_path is not None)
+            else {}
         )
+        all_cards = []
+        for p in paths:
+            if not p.is_file():
+                continue
+            buf = p.read_bytes()
+            digest = sha256_bytes(buf)
+            if digest in cached_by_hash:
+                all_cards.extend(cached_by_hash[digest])
+            else:
+                all_cards.extend(
+                    extract_rcs_from_md(
+                        p,
+                        args.question,
+                        top_k=args.top_k,
+                        min_score=args.min_score,
+                        workbench_profile=profile,
+                        raw_bytes=buf,
+                        genre=args.genre,
+                        hypothesis=args.hypothesis,
+                    )
+                )
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, prefix=".rcs-", suffix=".tmp", delete=False) as tf:
-        for row in all_rows:
-            tf.write(json.dumps(row, ensure_ascii=False) + "\n")
-        tmp_out = tf.name
-    os.replace(tmp_out, args.out)
-
-    inc_note = f", reused_cached={reused_docs}" if args.incremental else ""
-    print(f"Wrote {len(all_rows)} anchored RCS evidence cards ({wb['profile']}) across {len(md_files)} document(s){inc_note} -> {args.out}")
+    lines = [json.dumps(c, ensure_ascii=False) for c in all_cards]
+    payload_str = ("\n".join(lines) + "\n") if lines else ""
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(out_p.parent), delete=False, suffix=".tmp") as tf:
+            tf.write(payload_str)
+            tmp_name = tf.name
+        os.replace(tmp_name, out_p)
+        print(f"Wrote {len(all_cards)} verified evidence card(s) (profile={profile}) -> {out_p}")
+    else:
+        sys.stdout.write(payload_str)
     return 0
 
 

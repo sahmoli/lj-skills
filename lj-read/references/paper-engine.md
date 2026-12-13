@@ -1,8 +1,69 @@
-# Deep Paper Reading Engine (`Paper` · `lj-read v4.0`)
+# Deep Paper Interrogation Engine (`Paper` · `lj-read v5.0`)
 
-Bind every check to the reader's `why_read` / `serves` objective; never turn deep reading into an ungrounded fill-in-the-blanks ritual or dump an upfront summary wall that induces illusion of explanatory depth (IOED).
+Bind every check to the reader's concrete `why_read` / `serves` question. Never turn paper reading into an ungrounded boilerplate checklist, never perform mental arithmetic on statistics, and never dump an upfront summary wall that induces illusion of explanatory depth (IOED).
 
-## 1. Portable & `lj-deep-read` Companion Schema
+## 1. Anti-IMRaD Reading Order & 2D Epistemic Matrix
+
+Scientific articles are ex-post argumentative reconstructions (`Medawar 1964`), not chronological laboratory logs. When author framing risks spin (`Boutron 2014`), read **outside-in**:
+1. **Stage 0 Preflight & Vault Radar** (`preflight_work.py --audit-code --vault-root ...`) → completeness, `#figure/#table/#formula` PDF rects, `.xlsx` sheets, code files, familiar local references, and dataset collisions.
+2. **Figures & Tables (`150-DPI` full page + `300-DPI` panel crop)** → inspect raw patterns, axes, denominators, and error-bar definitions *before* reading narrative spin.
+3. **Methods, Supplements & Static Code** → lock down sampling frames, repeating units, exclusions, equations, and parameter grids.
+4. **Results & Deterministic Numeric Verification (`verify_numerics.py`)** → audit reported numbers against figures/tables/df.
+5. **Abstract, Introduction & Discussion Last** → run **Two-Way Strip** (`strip-numbers` + `strip-rhetoric`) and separate `discourse_owner` (`prior_work | author_measured | author_inference`).
+
+### 2D Epistemic Matrix (`material_state × support_verdict`)
+Never collapse "unread/missing file" and "scientifically flawed" into one label:
+
+| Dimension | Allowed Values | Rule |
+| :--- | :--- | :--- |
+| **`material_state`** | `inspected` · `missing_si_or_code` · `unocred_or_truncated` | Auto-derived from `preflight_work.py`; missing Methods SI caps dependent claims at `missing_si_or_code`. |
+| **`support_verdict`** | `verified` · `conditional` · `underdetermined` · `contradicted` · `abstain` | `missing_si_or_code` or `unocred_or_truncated` CANNOT receive `verified` or whole-work `contradicted` (`unreported ≠ unexecuted`). |
+| **`discourse_owner`** | `prior_work` · `author_measured` · `author_inference` | Prevents misattributing Introduction literature summaries (`Swales` Move 1) as the paper's own empirical measurement (`Wineburg 1991`). |
+
+## 2. Four-Validity Audit Grid (`Shadish, Cook & Campbell 2002`)
+
+1. **Construct Validity (`Proxy ↔ Target Gap`):**
+   - What physical/digital trace was actually recorded (e.g., camera-trap trigger rate, NDVI greenness, COI metabarcoding reads, survey self-report), and what latent theoretical construct does the title claim (e.g., true population density, ecosystem net primary productivity, viable community richness)?
+   - Under what observation process (detection probability $p < 1$, taxonomic bias, sensor saturation) does the proxy decouple from the construct?
+2. **Statistical Conclusion Validity (`Zero-Mental-Math via verify_numerics.py`):**
+   - Pipe reported numbers into `scripts/verify_numerics.py`:
+     - `statcheck_p`: $t, F, \chi^2, z, r \leftrightarrow p$ rounding interval check; flag `gross_significance_flip` when exact $p$ crosses $\alpha = 0.05$.
+     - `se_vs_sd_trap`: check `mean ± spread (n, 95% CI or t/p)` for `SE` mislabeled as `SD` ($\approx \sqrt{n}$ precision inflation in downstream meta-analyses).
+     - `df_sample_audit`: compare $N_{\text{enrolled}} \ge N_{\text{analyzed}} \ge \text{df}_{\text{resid}} + k$ to expose silent attrition or pseudoreplicated observation-level degrees of freedom (`Hurlbert 1984`).
+     - `grim_grimmer` & `partition_and_scale`: small-$N$ integer mean granularity, mutually-exclusive subgroup sums, `ln` vs `log10` response-ratio confusion ($2.3026\times$), and $10^k$ unit conversion slips.
+3. **Internal Validity (`Causal Warrant & Rival Mechanisms`):**
+   - Identify unblocked confounders, survivorship/collider conditioning, regression-to-the-mean (`baseline → change` coupling under measurement noise), shared-control covariance, or selective attrition.
+   - **Strong Inference (`Chamberlin 1890` / `Platt 1964`):** Articulate at least **1 concrete rival mechanism** generating the *same* observed trace, plus **1 discriminating prediction (`killer contrast`)** that separates author mechanism $M_1$ from rival $M_2$.
+4. **External & Transport Validity (`Scope Qualifiers & Main-Text vs SI Caveat Gap`):**
+   - Preserve `(claim_verbatim + estimand + denominator_and_unit + scope_qualifier)` (`Peters & Chin-Yee 2025` anti-overgeneralization law).
+   - Explicitly compare Main-Text/Abstract headline verbs against Extended Data / Supplementary sensitivity panels (e.g., guild masking across whole assemblages, floor/ceiling denominators, latitudinal/taxonomic coverage holes, spatial block cross-validation drop).
+
+## 3. Domain Method-Family Failure Checklists & Formal-Twin Lenses
+
+Activate only the checklist matching the paper's actual design (never force irrelevant items):
+- **Hierarchical / GLMM / Observational Regression:** True repeating unit vs random-effect grouping; random slopes on focal predictors (`Schielzeth & Forstmeier 2009`); post-treatment or collider covariates; residual spatial/temporal/phylogenetic autocorrelation (`Ploton 2020`).
+- **BACI / Quasi-Experimental / Time-Series Impact:** Parallel pre-trends; impact-driven site selection (`site chosen after extreme high/low year` → RTM); staggered intervention heterogeneity (`TWFE` negative weights); spillover into control units (`SUTVA`).
+- **SDM / MaxEnt / Spatial ML:** Random k-fold CV vs spatial-block CV inflation; background pseudo-absence domain mismatch; presence-only sampling effort confounding (`road/city bias`); extrapolation outside training climate hull (`MESS`).
+- **Systematic Review / Meta-Analysis:** `SE-as-SD` extraction contamination; `lnRR` vs `log10` mixing; shared-control or multi-endpoint non-independence without variance-covariance / RVE; preprint + VoR duplicate cluster counting (`work_cluster_id`); publication-bias asymmetry under high heterogeneity.
+- **Remote Sensing / Nonlinear Aggregation (`Jensen's Inequality`):** Applying nonlinear ecological response $f(\cdot)$ to coarse pixel/monthly mean $\bar{X}$ when $E[f(X)] \neq f(E[X])$ (`scale variance bias`), cloud/topographic aliasing, or sensor calibration drift across Harmonized Landsat/Sentinel epochs.
+
+## 4. Adapted Cognitive Operators & Search-Before-Accuse Discipline
+
+- **Two-Way Strip (`双向剥离`):**
+  1. *Strip-Numbers (`剥数字验机制`):* Remove p-values and percentages; state the mechanism through **observable intermediate addresses** (`where/on what unit can each causal link be observed?`). If only renamed abstract nouns remain, mark `named, not explained`.
+  2. *Strip-Rhetoric (`剥修辞验裸账`):* Strip Abstract/Title booster adjectives (`"dramatic"`, `"universal"`, `"transforms"`) and compare directly against the naked table median/IQR, denominator, and variance explained.
+- **Three-Tier Constraint Separation (`硬约束 / 软惯例 / 自设粉笔线`):** Separate physical/mathematical/sample-size ceilings (`hard`) from disciplinary habits (`soft`) and unforced author modeling conveniences (`chalk-line`, e.g., arbitrary dichotomization or dropping zero counts) — chalk-lines immediately yield new research openings for `serves`.
+- **Mandatory `Search-Before-Accuse` (`Author-Defense Gate`):** Before writing any critique, run lexical searches across main text, SI, and code for key defense terms (`"robust"`, `"sensitivity"`, `"supplement"`, `"spatial"`, `"exclude"`, `"limitation"`). Every major critique MUST specify: (1) exact locator, (2) concrete mechanism of distortion + direction of bias (`attenuates` vs `inflates`), and (3) what unread SI or domain condition would overturn the critique.
+
+## 5. Conversation-First Output, Obsidian Formatting & Opt-In Companion Schema
+
+- **Default Human Reply (`<= 350–450` words):** Deliver a crisp, natural-prose answer tailored to `why_read` (no robotic headings parade, no translationese, no self-praise), embedding clickable `PDF++` verbatim clauses (`>= 5` words) or `#page=K&rect=x0,y0,x1,y1` region anchors.
+- **Obsidian Folding Rule:** Inside `obsidian-hub` vaults, fold secondary audit tables or extended red-team notes inside native **`> [!abstract]-`** collapsible callouts — NEVER wrap Markdown headings/lists inside raw HTML `<details>` in Obsidian (reserve `<details>` for `plain` Markdown repos).
+- **On-Demand Crystallization (`scripts/reading_surfaces.py`):**
+  - Save a single high-signal finding without companion clutter: `reading_surfaces.py pin --md <slug.md> --pin-file <pins.md> --page K --quote "<>=5 verbatim words>" --note "..."`
+  - Append a verified quantitative/method row to `.jsonl`/`.csv`/`.base`: `reading_surfaces.py row --out <rows.jsonl> --input <row.json> --csv-out <rows.csv> --emit-base <reading-table.base>`
+  - Compile a 3-column spatial JSON Canvas X-Ray board: `reading_surfaces.py canvas --spec <spec.json> --out <xray.canvas>`
+- **Opt-In Full Companion Schema (`--emit-companion`, outside `20_wiki/notes/`):**
 ```yaml
 ---
 type: reading-companion
@@ -10,6 +71,7 @@ genre: paper
 reading_status: complete | parked | halted
 reading_gear: Triage | Probe | Forensic-Interactive | Forensic-Batch
 coverage_tier: complete | complete_with_warnings | partial
+material_state: inspected | missing_si_or_code | unocred_or_truncated
 paper: "Full paper title"
 authors: "First Author et al."
 venue: "Journal (YYYY)"
@@ -21,24 +83,4 @@ cssclasses: [lj-deep-read]
 created: YYYY-MM-DD
 ---
 ```
-- Generate the initial skeleton with `scripts/preflight_work.py --md <slug.md> --audit-code --emit-companion <out.md>` (always outside `20_wiki/notes/`), and validate saved companions with `scripts/validate_companion.py`.
-- Anti-anchoring sequence when author framing risks spin (`Boutron 2014`): inspect **Stage 0 Preflight & Artifact Inventory → Figures/Tables (150-DPI full page + 300-DPI panel crop) → Methods/Code/Denominators → Results → Abstract/Discussion last**.
-- **Ledger-First, Soft-Fold Interpretation (`Forensic-Interactive`):** Keep `## 我的预判与位移 (Clean-Room Scratchpad)` and `## 完备性体检与分母裸账` immediately visible at the top; place AI mechanism synthesis, evidence-chain reconstruction, and red-team critique inside `<details class="lj-soft-fold"><summary>展开 AI 证据链重构、隐含前提与红队证伪</summary>...</details>` with a neutral, non-spoiling summary line. Never block access to locators or raw numbers.
-
-## 2. Artifact, Visual & Static Code Verification
-1. **Preflight & Artifact Inventory First:** Record exact main-text page coverage, JATS table-cell parity, SI files, and local/external code or CSV repositories (`Zenodo`/`OSF`/`GitHub`/`Figshare`). Missing SI, un-OCRed pages, or omitted JATS table cells cap claims at `partial coverage` (`unreported ≠ unexecuted`).
-2. **Load-Bearing Evidence & Anti-Generalization Chain:** Trace every central claim through:
-   `claim_verbatim → estimand → denominator_and_unit (or unreported_in_source) → uncertainty target (SD vs SE vs CI) → scope_qualifier`
-   Never strip population, scale, or model-condition qualifiers into generic present-tense generalizations (`Peters & Chin-Yee 2025`).
-3. **Dual-Crop Figure/Table Audit:** Pair the 150-DPI full page (preserving caption & prose cross-references) with 300-DPI cropped panels to check axis baselines/log scales, unequal group denominators (`Garcia-Retamero 2010`), error-bar definitions, and prose ↔ figure ↔ table consistency.
-4. **Bounded Static Code & Data Check:** When companion `.R`/`.py`/`.do`/`.csv` files exist, compare parameter trimming (e.g., silent IQR cuts), sample-size grids, exclusions, and variance/clustering denominators against Methods prose. Label discrepancies `static_code_cue (⚠待核 · 静态审计≠重跑复现)` unless code was explicitly executed.
-5. **Jargon-Free Mechanism Test:** Restate the mechanism in plain causal prose; if removing insider labels leaves a tautology, record `named, not explained`.
-
-## 3. Hidden Assumptions, Falsifier & Creative Extension
-- **Load-Bearing Premise & Falsifier:** Identify the unstated assumption (external-validity leap, temporal/spatial stationarity, proxy-as-construct, baseline–change RTM coupling, or unmodeled rival process) whose failure collapses or narrows the claim, and state a concrete `falsifier` / weakening observation (`grounded` vs `speculative`).
-- **Anti-Performative Critique Gate:** Separate wording/presentation quirks from substantive defects. Every major critique requires: (1) exact page/figure/code-line locator, (2) concrete counterexample or repair, and (3) how the critique itself could be mistaken (e.g., unread SI or domain convention).
-- **Creative Extension (`Eisner / Question Bridge`):** State 1 concrete follow-up test, dataset linkage, or cross-domain transfer this work makes newly tractable for `serves`.
-
-## 4. Citation Lineage & Clean-Room Promotion
-- Label claim-relevant backward foundations and forward refutations `confirmed` (verified in read primary text) vs `inferred` / `lead`.
-- Keep all `PDF++` highlights in the companion `.md` sidecar with non-colorblind text prefixes (`[实证]`, `[前提·分母]`, and `[反证]` when testing an explicit user hypothesis) — never mutate binary `.pdf` files. Promote human reflections into `20_wiki/notes/` solely via `scripts/promote_to_wiki.py`.
+Validate saved companions with `scripts/validate_companion.py` and `../_shared/note_hygiene.py anchor-check <companion.md> --strict`.

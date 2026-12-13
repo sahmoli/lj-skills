@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Ai2 ScholarQA-style deduplicated Evidence Matrix builder (`lj-synthesis` v3.0, stdlib only).
+"""Ai2 ScholarQA-style deduplicated Evidence Matrix builder (`lj-synthesis` v5.0, stdlib only).
 
 Consumes one or more `rcs.jsonl` files produced by `lj-read/scripts/extract_rcs.py`,
 collapses duplicate preprint + published VoR clusters via `work_cluster_id` so syntheses
-never double-count studies, and emits both a structured JSON matrix and a Markdown table
-with exact PDF page (`#page=K`) or JATS section (`jats-sec:...`) anchors.
+never double-count studies, detects cross-study shared-dataset non-independence via
+`dataset_fingerprint` (`dataset_overlap_warnings`), and emits both a structured JSON matrix
+and a Markdown table with exact PDF page (`#page=K`) or JATS section (`jats-sec:...`) anchors.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,60 @@ if str(SHARED_DIR) not in sys.path:
 
 from corpus_schema import compute_work_cluster_id, utc_now_iso  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
+
+_REPO_DOI_RX = re.compile(
+    r"\b(10\.(?:5281/zenodo|5061/dryad|6084/m9\.figshare|17605/osf\.io|7910/dvn|5066/)[A-Za-z0-9._/-]+)",
+    re.I,
+)
+_NAMED_DB_RX = re.compile(
+    r"\b(BioTIME|PREDICTS|Living\s+Planet\s+Index|LPD|Breeding\s+Bird\s+Survey|"
+    r"North\s+American\s+BBS|TRY\s+Plant\s+Trait|COMPADRE|COMADRE|PanTHERIA|EltonTraits|"
+    r"AVONET|GPDD|RivFishTIME|InsectChange|sPlot|ForestGEO)\b",
+    re.I,
+)
+_RAW_PORTAL_DB_SET = {"GBIF", "EBIRD", "NEON", "WORLDCLIM", "CHELSA", "ERA5", "MODIS", "LANDSAT"}
+
+
+def _extract_row_datasets(row: dict[str, Any]) -> tuple[set[str], set[str], set[str]]:
+    repo_dois: set[str] = set()
+    accessions: set[str] = set()
+    named_dbs: set[str] = set()
+
+    fp = row.get("dataset_fingerprint")
+    if isinstance(fp, dict):
+        for d in fp.get("data_repository_dois") or []:
+            if isinstance(d, str) and d.strip():
+                repo_dois.add(d.strip().lower().rstrip(".,;)"))
+        for a in fp.get("accession_ids") or []:
+            if isinstance(a, str) and a.strip():
+                accessions.add(a.strip().upper())
+        for db in fp.get("named_databases") or []:
+            if isinstance(db, str) and db.strip():
+                norm_db = re.sub(r"\s+", " ", db.strip()).upper()
+                if norm_db not in _RAW_PORTAL_DB_SET:
+                    named_dbs.add(norm_db)
+        card = fp.get("dataset_card")
+        if isinstance(card, str) and card.strip():
+            for m in _REPO_DOI_RX.finditer(card):
+                repo_dois.add(m.group(1).lower().rstrip(".,;)"))
+            for m in _NAMED_DB_RX.finditer(card):
+                named_dbs.add(re.sub(r"\s+", " ", m.group(1).strip()).upper())
+
+    slots = row.get("anti_generalization_slots") if isinstance(row.get("anti_generalization_slots"), dict) else {}
+    excerpt = " ".join(
+        str(x)
+        for x in (
+            row.get("verbatim_excerpt") or "",
+            row.get("verbatim_quote") or "",
+            slots.get("claim_verbatim") or "",
+        )
+        if x
+    )
+    for m in _REPO_DOI_RX.finditer(excerpt):
+        repo_dois.add(m.group(1).lower().rstrip(".,;)"))
+    for m in _NAMED_DB_RX.finditer(excerpt):
+        named_dbs.add(re.sub(r"\s+", " ", m.group(1).strip()).upper())
+    return repo_dois, accessions, named_dbs
 
 
 def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: str = "plain") -> dict[str, Any]:
@@ -49,6 +105,11 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
                     "locators": [],
                     "quantitative_cues": [],
                     "evidence_passages": [],
+                    "dataset_fingerprint": {
+                        "data_repository_dois": [],
+                        "accession_ids": [],
+                        "named_databases": [],
+                    },
                 }
                 clusters[cid] = entry
             else:
@@ -80,12 +141,57 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
                     "excerpt": row.get("verbatim_excerpt") or "",
                 })
 
+            r_dois, r_acc, r_dbs = _extract_row_datasets(row)
+            efp = entry["dataset_fingerprint"]
+            for tok in sorted(r_dois):
+                if tok not in efp["data_repository_dois"]:
+                    efp["data_repository_dois"].append(tok)
+            for tok in sorted(r_acc):
+                if tok not in efp["accession_ids"]:
+                    efp["accession_ids"].append(tok)
+            for tok in sorted(r_dbs):
+                if tok not in efp["named_databases"]:
+                    efp["named_databases"].append(tok)
+
     studies = sorted(clusters.values(), key=lambda x: x["max_score"], reverse=True)
+
+    # Detect cross-study shared-dataset non-independence across distinct work_cluster_ids
+    token_index: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for s in studies:
+        fp = s.get("dataset_fingerprint") or {}
+        label = s["authors_year"] or s["slug"] or s["work_cluster_id"]
+        for d in fp.get("data_repository_dois") or []:
+            token_index.setdefault(("repository_doi", d), []).append(
+                {"work_cluster_id": s["work_cluster_id"], "slug": s["slug"], "label": label}
+            )
+        for a in fp.get("accession_ids") or []:
+            token_index.setdefault(("accession_id", a), []).append(
+                {"work_cluster_id": s["work_cluster_id"], "slug": s["slug"], "label": label}
+            )
+        for db in fp.get("named_databases") or []:
+            token_index.setdefault(("named_database", db), []).append(
+                {"work_cluster_id": s["work_cluster_id"], "slug": s["slug"], "label": label}
+            )
+
+    overlap_warnings: list[dict[str, Any]] = []
+    for (kind, token), holders in sorted(token_index.items()):
+        unique_cids = {h["work_cluster_id"] for h in holders}
+        if len(unique_cids) >= 2:
+            overlap_warnings.append({
+                "kind": kind,
+                "severity": "high_exact_archive" if kind in ("repository_doi", "accession_id") else "candidate_verify_subset",
+                "shared_dataset": token,
+                "study_count": len(unique_cids),
+                "work_cluster_ids": sorted(unique_cids),
+                "studies": [h["label"] for h in holders],
+            })
+
     return {
         "schema_version": "lj-evidence-matrix/v3",
         "generated_at": utc_now_iso(),
         "raw_rcs_cards_read": raw_count,
         "unique_work_clusters": len(studies),
+        "dataset_overlap_warnings": overlap_warnings,
         "studies": studies,
     }
 
@@ -96,10 +202,15 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         "",
         f"- **Generated**: `{matrix['generated_at']}`",
         f"- **Unique studies (`work_cluster_id` deduplicated)**: `{matrix['unique_work_clusters']}` (from `{matrix['raw_rcs_cards_read']}` RCS cards)",
+    ]
+    warnings = matrix.get("dataset_overlap_warnings") or []
+    if warnings:
+        lines.append(f"- **Shared-Dataset Non-Independence Alerts**: `{len(warnings)}`")
+    lines.extend([
         "",
         "| Study & Venue | Score | Sample / Quant Cues | Anchored Primary Evidence Excerpt | Exact Locator(s) |",
         "| :--- | ---: | :--- | :--- | :--- |",
-    ]
+    ])
     for s in matrix["studies"]:
         title = s["title"].replace("|", "\\|")
         venue = s["venue"].replace("|", "\\|")
@@ -111,6 +222,23 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         loc_col = ", ".join(s["locators"][:4]) or "`unanchored`"
         lines.append(f"| {study_col} | {s['max_score']} | {quant_col} | {top_ex[:260]} | {loc_col} |")
     lines.append("")
+
+    if warnings:
+        lines.extend([
+            "## Shared-Dataset Overlap Warnings (Cross-Study Non-Independence Check)",
+            "",
+        ])
+        for w in warnings:
+            action_note = (
+                "exact shared archive/accession — adjust $N_{\\text{eff}}$ or model study-cluster covariance."
+                if w.get("severity") == "high_exact_archive"
+                else "curated database shared — verify taxonomic/spatial/temporal subset overlap before treating as independent $N_{\\text{eff}}$."
+            )
+            lines.append(
+                f"- **`{w['shared_dataset']}`** (`{w['kind']}` · `{w.get('severity', 'candidate')}`) across `{w['study_count']}` distinct studies: "
+                f"{', '.join(f'**{st}**' for st in w['studies'])} — {action_note}"
+            )
+        lines.append("")
     return "\n".join(lines)
 
 
