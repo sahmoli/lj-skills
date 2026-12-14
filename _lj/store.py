@@ -5,6 +5,8 @@ replacement by os.replace. Submit a diff for such human-owned documents.
 """
 from contextlib import contextmanager
 import hashlib
+from functools import wraps
+import sys
 import os
 from pathlib import Path
 import stat
@@ -90,6 +92,27 @@ def atomic_write(path: Path, content: str | bytes, expected_sha256: str) -> str:
     data = content.encode("utf-8") if isinstance(content, str) else content
     proposed = hashlib.sha256(data).hexdigest()
     return _commit(path, expected_sha256, proposed, lambda stream: stream.write(data))
+
+
+def report_conflicts(main):
+    """Translate a compare-and-set failure without suppressing unrelated runtime errors."""
+    @wraps(main)
+    def guarded(*args, **kwargs):
+        try:
+            return main(*args, **kwargs)
+        except RuntimeError as exc:
+            if not str(exc).startswith("CAS 409"):
+                raise
+            print("CAS 409: destination is modified, occupied or redirected", file=sys.stderr)
+            return 49
+    return guarded
+
+
+def create_once(path: Path, content: str | bytes) -> str:
+    """Create a generated artifact. An identical retry is safe, an edit is a conflict."""
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    return _commit(Path(path), "missing", hashlib.sha256(data).hexdigest(),
+                   lambda stream: stream.write(data), deduplicate=True)
 
 
 def copy_frozen(source: Path, target: Path, sha256: str) -> str:

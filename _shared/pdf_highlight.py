@@ -23,6 +23,8 @@ import subprocess
 import tempfile
 import urllib.parse
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from typing import Any
 
 LIGATURES = str.maketrans({
@@ -89,6 +91,8 @@ def dump_pdfjs_pages(
     needed: dict[str, list[int]] = {}
     for rel, pages in pages_by_pdf.items():
         norm_rel = rel.replace("\\", "/")
+        from _lj.pages import within
+        within(vault_root, norm_rel)
         existing = dump.get(norm_rel, {})
         missing_p = sorted({int(p) for p in pages if int(p) >= 1 and str(int(p)) not in existing})
         if missing_p:
@@ -323,13 +327,18 @@ def parse_pdf_plus_anchor(anchor: str) -> dict[str, Any]:
             errors.append(f"Malformed anchor segment `{part}`")
             continue
         k, v = part.split("=", 1)
-        params[k.strip().lower()] = v.strip()
+        key = k.strip().lower()
+        if key in params:
+            errors.append("Duplicate PDF anchor parameter")
+        params[key] = v.strip()
 
     if "page" not in params:
         errors.append("Missing `page=K` in PDF anchor")
         return {"ok": False, "kind": "invalid", "page": None, "params": params, "errors": errors}
 
     try:
+        if not re.fullmatch(r"[0-9]{1,7}", params["page"]):
+            raise ValueError("invalid page")
         page_no = int(params["page"])
         if page_no < 1:
             errors.append(f"Page number must be >= 1, got {page_no}")

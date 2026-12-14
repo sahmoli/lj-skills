@@ -27,6 +27,7 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
+from file_cas import atomic_write
 from pdf_highlight import dump_pdfjs_pages, resolve_page_highlight  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
@@ -223,8 +224,12 @@ def main(argv: list[str] | None = None) -> int:
         anchors=anchors,
         strict=args.strict,
     )
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(compiled_text, encoding="utf-8", newline="\n")
+    if stats["ok"]:
+        try:
+            atomic_write(args.out, compiled_text, "missing")
+        except RuntimeError:
+            print("CAS 409: choose a new output path", file=sys.stderr)
+            return 49
 
     if args.json:
         print(json.dumps(stats, ensure_ascii=False, indent=2))

@@ -45,3 +45,34 @@ def inspect_pages(pdf, pages):
 def corroborated(versions, exact: str) -> bool:
     # Do not remove spaces, casefold, normalize units or mix text orders.
     return bool(exact) and any(exact.replace("\r\n", "\n") in v for v in versions)
+
+
+def page_count(pdf_path: Path) -> int | None:
+    try:
+        import pymupdf  # type: ignore
+
+        with pymupdf.open(pdf_path) as doc:
+            return len(doc) if doc.is_pdf and not doc.needs_pass else None
+    except Exception:
+        pass
+    try:
+        import pypdf  # type: ignore
+
+        return len(pypdf.PdfReader(str(pdf_path)).pages)
+    except Exception:
+        pass
+    # A companion's page_count cannot repair an unreadable or replaced PDF.
+    return None
+
+
+def within(root, relative):
+    """Resolve a local document reference, refusing absolute paths and symlink escapes."""
+    from urllib.parse import unquote
+    path = unquote(relative).replace("\\", "/")
+    base = root.resolve()
+    if not path or path.startswith("/") or ":" in path or "\0" in path or ".." in path.split("/"):
+        raise ValueError("invalid relative document path")
+    target = (base / path).resolve()
+    if not target.is_relative_to(base):
+        raise ValueError("document outside authorized directory")
+    return target

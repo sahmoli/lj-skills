@@ -280,7 +280,7 @@ def audit_standalone(
             cnt = Counter(x.lower() for x in issues[k])
             issues[k] = [f"{term} (x{n})" if n > 1 else term for term, n in sorted(cnt.items())]
 
-    ok = not any(issues.values())
+    ok = not (issues["markdown_table_pipes"] or issues["placeholders"])
     return {"mode": "standalone", "has_protocol_layer": bool(split_match), "issues": issues, "ok": ok}
 
 
@@ -343,7 +343,7 @@ def compare_texts(
     has_drift = any(
         isinstance(v, dict) and (v.get("dropped") or v.get("added"))
         for k, v in report.items()
-        if k != "ok"
+        if k not in {"ok", "ai_slop", "causal_inflation"}
     )
     report["ok"] = not has_drift
     return report
@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-term", action="append", default=[], help="Allow specific domain term in Layer 1 (e.g. surveillance in disease papers)")
     ap.add_argument("--allow-abstract-citations", action="store_true", help="Allow inline Author-Year citations inside Abstract")
     ap.add_argument("--json", action="store_true", help="Output JSON report")
-    ap.add_argument("--advisory", action="store_true", help="Always exit 0 even when issues/drift are reported")
+    ap.add_argument("--advisory", action="store_true", help="Compatibility option. Style is advisory and integrity failures always block.")
     args = ap.parse_args(argv)
 
     mode = args.mode or ("standalone" if args.standalone is not None else "diff")
@@ -382,15 +382,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
-        elif res["ok"]:
-            layer_msg = "two-layer firewall active" if res["has_protocol_layer"] else "single-layer"
-            print(f"PASS ({layer_msg}): title, abstract, Layer-1 lexicon/hygiene, Markdown tables, and anti-slop gates clean.")
         else:
-            print("STANDALONE PROSE GATE FAILED — fix the following architectural/hygiene issues:")
+            print("No table or placeholder failures." if res["ok"] else "Unresolved placeholders or malformed tables.")
             for cat, vals in res["issues"].items():
                 if vals:
-                    print(f"  [{cat}] {vals}")
-        return 0 if (res["ok"] or args.advisory) else 1
+                    label = "blocking" if cat in {"markdown_table_pipes", "placeholders"} else "advisory"
+                    print(f"  [{label}] {cat} {vals}")
+        return 0 if res["ok"] else 1
 
     if args.before is None or args.after is None:
         print("FAIL: diff mode requires both --before and --after (or pass --standalone <file.md>).", file=sys.stderr)
@@ -417,7 +415,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
         if res["ok"]:
-            print("PASS: zero numeric, denominator, locator, citation, causal-inflation, table-pipe, or AI-slop drift detected.")
+            print("No blocking drift detected in the checked signals.")
+            for key in ("causal_inflation", "ai_slop"):
+                if res[key]["added"]:
+                    print(f"  [advisory] {key}: {res[key]['added']}")
         else:
             print("DRIFT DETECTED — verify every item below was intentionally authorized:")
             for cat in (
@@ -428,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 d = res.get(cat)
                 if isinstance(d, dict) and (d["dropped"] or d["added"]):
                     print(f"  [{cat}] dropped={d['dropped']} | added={d['added']}")
-    return 0 if (res["ok"] or args.advisory) else 1
+    return 0 if res["ok"] else 1
 
 
 if __name__ == "__main__":

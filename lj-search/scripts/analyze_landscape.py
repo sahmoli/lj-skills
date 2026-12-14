@@ -25,6 +25,7 @@ import math
 import os
 import re
 import unicodedata
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -1063,6 +1064,11 @@ updateSummary();
 """
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
+
+
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Analyze lj-search v4 ledger into Markdown + one-screen editorial HTML cockpit.")
     ap.add_argument("--ledger", required=True, type=Path, help="Input JSON discovery ledger from discover_sources.py")
@@ -1077,19 +1083,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out:
         jp = Path(args.json_out)
         jp.parent.mkdir(parents=True, exist_ok=True)
-        jp.write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        create_once(jp, json.dumps(stats, ensure_ascii=False, indent=2) + "\n")
         print(f"Wrote bibliometric summary JSON: {jp}")
 
     if args.md_out:
         mp = Path(args.md_out)
         mp.parent.mkdir(parents=True, exist_ok=True)
-        mp.write_text(render_landscape_markdown(stats), encoding="utf-8")
+        create_once(mp, render_landscape_markdown(stats))
         print(f"Wrote Markdown landscape report: {mp}")
 
     if args.html_out:
         hp = Path(args.html_out)
         hp.parent.mkdir(parents=True, exist_ok=True)
-        hp.write_text(render_landscape_html(stats), encoding="utf-8")
+        create_once(hp, render_landscape_html(stats))
         print(f"Wrote one-screen HTML cockpit: {hp}")
 
     if not (args.md_out or args.html_out or args.json_out):

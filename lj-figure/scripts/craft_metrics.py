@@ -242,6 +242,11 @@ def audit(path: Path, layout: Path | None) -> tuple[list[str], list[str], dict]:
     return errors, warnings, facts
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
+
+
+@report_conflicts
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("artifact", type=Path)
@@ -257,7 +262,7 @@ def main() -> int:
         print(f"FAIL: {exc}")
         return 2
     if args.json_out:
-        args.json_out.write_text(json.dumps({"facts": facts, "warnings": warnings, "errors": errors}, indent=2) + "\n", encoding="utf-8")
+        create_once(args.json_out, json.dumps({"facts": facts, "warnings": warnings, "errors": errors}, indent=2) + "\n")
     for key, value in facts.items():
         print(f"FACT: {key}={value}")
     for warning in warnings:

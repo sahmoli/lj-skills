@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
 from _lj.policy import boundary, external_args, require_external
 from typing import Any
 
@@ -614,6 +615,7 @@ def run_lineage_probe(
 
 
 @boundary
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Probe a seed paper's pedigree and post-publication battleground (`lj-search` v5.0).")
     ap.add_argument("--doi", required=True, help="Target seed paper DOI (e.g. 10.1111/1365-2664.13499)")
@@ -646,15 +648,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        create_once(args.out, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     if args.manifest_out:
         manifest = build_fetch_manifest(report)
         args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
-        args.manifest_out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        create_once(args.manifest_out, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     md = render_markdown(report)
     if args.md_out:
         args.md_out.parent.mkdir(parents=True, exist_ok=True)
-        args.md_out.write_text(md, encoding="utf-8")
+        create_once(args.md_out, md)
         print(f"Wrote lineage battleground report -> {args.md_out}")
     elif not args.out:
         print(md)

@@ -405,6 +405,11 @@ def validate(
     return result
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
+
+
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     apply_cpu_guard()
     ap = argparse.ArgumentParser(description="Dual-axis (Identity x Role) semantic PDF verifier (`lj-fetch` v3.0).")
@@ -432,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     text = json.dumps(res, ensure_ascii=False, indent=2)
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(text + "\n", encoding="utf-8")
+        create_once(args.json_out, text + "\n")
     print(text)
     if res["status"] == "verified":
         return 0

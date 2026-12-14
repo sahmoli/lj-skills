@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
 from _lj.policy import Denied, boundary, check_payload, external_args, public_json, require_external
 from typing import Any
 
@@ -305,6 +306,7 @@ def screen_records(
 
 
 @boundary
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     t0 = time.monotonic()
     ap = argparse.ArgumentParser(description="LLM-as-Judge batch semantic screener (`lj-search` v6.0).")
@@ -365,11 +367,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.manifest_out:
             mp = Path(args.manifest_out)
             mp.parent.mkdir(parents=True, exist_ok=True)
-            mp.write_text(json.dumps(discover_sources.build_fetch_manifest(results), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            create_once(mp, json.dumps(discover_sources.build_fetch_manifest(results), ensure_ascii=False, indent=2) + "\n")
         if args.media_manifest_out:
             mmp = Path(args.media_manifest_out)
             mmp.parent.mkdir(parents=True, exist_ok=True)
-            mmp.write_text(json.dumps(discover_sources.build_media_manifest(results), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            create_once(mmp, json.dumps(discover_sources.build_media_manifest(results), ensure_ascii=False, indent=2) + "\n")
 
     log_stage_telemetry(
         out_p.parent,

@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""Map-Reduce batch full-text reader & dossier synthesizer via headless `agy` (`lj-synthesis`).
-
-Separates bulk full-text ingestion from final scientific prose drafting:
-  - Map stage (`$LJ_MODEL_FAST` default): packs anchored `.md` sources into `<=120,000`-char
-    batches (splitting giant books cleanly along `<!-- pdf-pNNNN -->` / `<!-- audio-tHH:MM:SS -->`
-    boundaries), reads them concurrently inside isolated `agy --mode plan --sandbox` runs, and
-    persists SHA-256-indexed batch notes so partial or incremental runs never repeat work.
-  - Reduce stage (`$LJ_MODEL_REASONING` default, triggered by `--reduce-out`): synthesizes batch
-    notes into the canonical `lj-synthesis` Dossier Template while guarding `/20_wiki/` cleanrooms
-    and preserving existing `Author Lock` human-authorship sections byte-for-byte.
-"""
+"""Read authorized public extracts in batches. Reduce only a complete, hash-checked map."""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +10,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -31,25 +20,14 @@ for _p in (str(SHARED_DIR), str(SCRIPT_DIR)):
         sys.path.insert(0, _p)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from file_cas import atomic_write, render_revision
+from _lj.store import atomic_write, create_once
 from cli_runner import log_stage_telemetry, run_agy_prompt  # noqa: E402
-from verify_synthesis import extract_lock_section, splice_lock_section  # noqa: E402
+from verify_synthesis import author_section, guarded_revision, managed_privacy, splice_lock_section
 
 PROMPT_VERSION = "v2.0"
 ANCHOR_SPLIT_RE = re.compile(r"(?=<!--\s*(?:pdf-p\d{4}|audio-t\d{2}:\d{2}:\d{2})\s*-->)")
 SKIP_PREFIXES = ("dossier", "search-landscape", "wanted", "batch-")
 SKIP_SEED_RE = re.compile(r"^dr-[a-z0-9_-]+-seed\.md$", re.I)
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    norm = text.replace("\r\n", "\n")
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="\n", dir=str(path.parent), prefix=".lj-", suffix=".tmp", delete=False
-    ) as tf:
-        tf.write(norm)
-        tmp_name = tf.name
-    os.replace(tmp_name, path)
 
 
 def _slugify(value: str, fallback: str = "research-dossier") -> str:
@@ -386,30 +364,20 @@ def ensure_dossier_contract(
 ) -> str:
     """Guarantee valid canonical frontmatter, Author Lock, and Changelog without losing model prose."""
     text = _strip_outer_markdown_fence(draft_text).replace("\r\n", "\n")
-    if not re.match(r"^---\n[\s\S]*?\n---\n", text):
-        fm = (
-            "---\n"
-            "kind: dossier\n"
-            "mode: dossier\n"
-            f'topic: "{topic}"\n'
-            f'title: "{title}"\n'
-            "provenance: ai-draft\n"
-            f"privacy: {privacy}\n"
-            f"source_count: {source_count}\n"
-            f"updated: {updated}\n"
-            "---\n\n"
-        )
-        text = fm + text.lstrip()
-
-    _, lock_txt = extract_lock_section(text)
-    if lock_txt is None:
-        default_lock = (
-            "## 我的直觉、困惑与主线草稿 (Author Lock)\n"
-            "<!-- Human authorship lock: AI and scripts must preserve byte-for-byte -->\n"
-            "- 初始问题与直觉：\n"
-            "- 翻阅材料撞出的新主线："
-        )
-        text = splice_lock_section(text, default_lock)
+    # The submitter controls metadata. A model cannot sign a note or supply a human judgment.
+    body = re.sub(r"\A---\n[\s\S]*?\n---(?:\n|$)", "", text.lstrip("\ufeff"), count=1)
+    front = (
+        "---\nkind: dossier\nmode: dossier\n"
+        f"topic: {json.dumps(topic, ensure_ascii=False)}\n"
+        f"title: {json.dumps(title, ensure_ascii=False)}\n"
+        "provenance: ai-draft\n"
+        f"privacy: {privacy}\nsource_count: {source_count}\nupdated: {updated}\n---\n\n"
+    )
+    template = (
+        "## 我的直觉、困惑与主线草稿 (Author Lock)\n"
+        "<!-- Reserved for the author. -->\n\n"
+    )
+    text = splice_lock_section(front + body.lstrip(), template)
 
     if not re.search(r"^## Changelog\b", text, re.M):
         text = text.rstrip() + (
@@ -459,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
         print("denied: agent execution requires public input and explicit permission", file=sys.stderr)
         return 13
     original = None
+    output_privacy = "private"
     if args.reduce_out is not None and not args.dry_run:
         if args.reduce_out.is_symlink():
             print("denied: redirected dossier", file=sys.stderr)
@@ -472,8 +441,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.expect_reduce_sha256 and args.expect_reduce_sha256 != before:
             print("CAS 409: dossier changed", file=sys.stderr)
             return 49
+        if original is not None:
+            try:
+                old = original.decode("utf-8-sig")
+                output_privacy = managed_privacy(old)
+                author_section(old)
+            except ValueError:
+                print("denied: unsafe to refresh dossier, submit a review diff", file=sys.stderr)
+                return 13
         norm_reduce = args.reduce_out.resolve().as_posix().lower()
-        if "/20_wiki/" in norm_reduce:
+        if "/20_wiki/" in norm_reduce or "/30_work/life/" in norm_reduce:
             print("[FAIL] Cleanroom violation: --reduce-out cannot write inside `20_wiki/`.", file=sys.stderr)
             return 2
 
@@ -609,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             note = (header + res["text"].strip() + "\n").replace("\r\n", "\n")
             digest = hashlib.sha256(note.encode()).hexdigest()
             npath = notes_dir / f"{bid}-{digest}.md"
-            _atomic_write_text(npath, note)
+            create_once(npath, note)
         return {
             "batch_id": bid,
             "status": "ok" if (res["ok"] and res["text"].strip()) else ("error" if res["status"] == "ok" else res["status"]),
@@ -627,7 +604,11 @@ def main(argv: list[str] | None = None) -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = [pool.submit(_run_one_batch, item) for item in plan]
         for fut in futs:
-            results.append(fut.result())
+            try:
+                results.append(fut.result())
+            except RuntimeError:
+                print("CAS 409: batch output conflict", file=sys.stderr)
+                return 49
 
     new_index = {
         "question": args.question,
@@ -679,7 +660,7 @@ def main(argv: list[str] | None = None) -> int:
             scope=args.scope,
             topic=topic_slug,
             title=dossier_title,
-            privacy=args.privacy,
+            privacy=output_privacy,
             source_count=len(md_files),
             failed_batches=failed_batches,
             updated=today,
@@ -698,26 +679,18 @@ def main(argv: list[str] | None = None) -> int:
             print("[FAIL] Reduce stage failed; no dossier committed", file=sys.stderr)
             return 1
 
-        dossier_text = ensure_dossier_contract(
-            rres["text"],
-            topic=topic_slug,
-            title=dossier_title,
-            privacy=args.privacy,
-            source_count=len(md_files),
-            updated=today,
-            map_model=args.map_model,
-            reduce_model=args.reduce_model,
-        )
-        reduce_target = args.reduce_out.resolve()
-        if original is not None:
-            orig_text = original.decode("utf-8-sig")
-            _, orig_lock = extract_lock_section(orig_text)
-            if orig_lock is not None:
-                dossier_text = splice_lock_section(dossier_text, orig_lock)
-
+        reduce_target = args.reduce_out
         try:
-            atomic_write(reduce_target, render_revision(original or b"", dossier_text),
-                         hashlib.sha256(original).hexdigest() if original is not None else "missing")
+            dossier_text = ensure_dossier_contract(
+                rres["text"], topic=topic_slug, title=dossier_title, privacy=output_privacy,
+                source_count=len(md_files), updated=today, map_model=args.map_model,
+                reduce_model=args.reduce_model,
+            )
+            output = guarded_revision(original or b"", dossier_text, preserve=True)
+            atomic_write(reduce_target, output, before)
+        except ValueError:
+            print("denied: ambiguous generated dossier", file=sys.stderr)
+            return 13
         except RuntimeError as exc:
             print(str(exc), file=sys.stderr)
             return 49

@@ -1,6 +1,6 @@
 # Portable Concept Card & Zettelkasten Link Contract
 
-Use this template only when the user explicitly asks to save a durable concept card into a local note vault or Zettelkasten. Ordinary concept explanations stay in chat (or follow [`_shared/note-output.md`](../../_shared/note-output.md)).
+Use this template only when the user explicitly asks to save a durable concept card into a local note vault or Zettelkasten. Ordinary concept explanations stay in chat. For a new draft at an explicitly selected destination, see [save_note.py](../../_shared/save_note.py).
 
 ## 1. Clean-Room & Human-Authorship Rules
 - **No unsolicited AI dumps:** Never write unapproved AI summaries or placeholder stubs into a personal Wiki/Zettelkasten (`20_wiki/notes/`).

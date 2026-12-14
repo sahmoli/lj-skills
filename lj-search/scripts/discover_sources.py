@@ -33,7 +33,6 @@ import os
 import re
 import sys
 import sqlite3
-import tempfile
 import threading
 import time
 import unicodedata
@@ -44,6 +43,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
 from _lj.policy import boundary, check_agent_source, external_args, public_json, require_external
 from typing import Any
 
@@ -2058,6 +2058,7 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
 
 
 @boundary
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Active multi-database literature discovery, Multi-Search RRF fusion & manifest builder (`lj-search` v4.0).")
     ap.add_argument("--query", action="append", default=[], help="Topic search query (repeatable)")
@@ -2499,10 +2500,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out_p.parent, prefix=".disc-", suffix=".tmp", delete=False) as tf:
-            tf.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-            tmp_disc = tf.name
-        os.replace(tmp_disc, out_p)
+        create_once(out_p, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
         log_stage_telemetry(
             out_p.parent,
             stage="discover-sources",
@@ -2518,21 +2516,21 @@ def main(argv: list[str] | None = None) -> int:
         mf_p = Path(args.manifest_out)
         mf_p.parent.mkdir(parents=True, exist_ok=True)
         mf = build_fetch_manifest(deduped)
-        mf_p.write_text(json.dumps(mf, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        create_once(mf_p, json.dumps(mf, ensure_ascii=False, indent=2) + "\n")
         print(f"Wrote fetch manifest: {mf_p} ({len(mf['papers'])} works queued for lj-fetch)")
 
     if args.media_manifest_out:
         mm_p = Path(args.media_manifest_out)
         mm_p.parent.mkdir(parents=True, exist_ok=True)
         mm = build_media_manifest(deduped)
-        mm_p.write_text(json.dumps(mm, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        create_once(mm_p, json.dumps(mm, ensure_ascii=False, indent=2) + "\n")
         print(f"Wrote media manifest: {mm_p} ({len(mm['items'])} media items queued for lj-fetch (Track B))")
 
     md_text = render_markdown(payload)
     if args.md_out:
         md_p = Path(args.md_out)
         md_p.parent.mkdir(parents=True, exist_ok=True)
-        md_p.write_text(md_text, encoding="utf-8")
+        create_once(md_p, md_text)
         print(f"Wrote Markdown discovery ledger: {md_p}")
     elif not args.out and not args.manifest_out:
         print(md_text)

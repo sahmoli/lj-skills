@@ -109,7 +109,11 @@ class TestWorkbenchAndHighlights(unittest.TestCase):
             (root / "20_wiki").mkdir()
             (root / "30_work").mkdir()
             pdf_file = papers / "demo.pdf"
-            pdf_file.write_bytes(b"%PDF-1.4\n%%EOF\n")
+            import pymupdf
+            with pymupdf.open() as doc:
+                for _ in range(5):
+                    doc.new_page()
+                doc.save(pdf_file)
             md_file = papers / "demo.md"
             md_file.write_text(
                 '---\nslug: demo\ntitle: "Demo Study"\nauthors_year: "Doe 2024"\ndoi: "10.1000/demo"\n'

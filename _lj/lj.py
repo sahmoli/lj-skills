@@ -12,6 +12,7 @@ if __package__ in (None, ""):
 
 from _lj.anchors import locate, replay
 from _lj.bindings import check_bindings
+from _lj.layout import LAYOUTS, layout_spec
 from _lj.planner import CATALOG, CODES, plan, status
 from _lj.store import sha256_file
 
@@ -46,6 +47,7 @@ def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="verb", required=True)
     commands.add_parser("route", help="Resolve a public name, operation or legacy alias").add_argument("name")
+    commands.add_parser("layout", help="Return pane roles without opening files").add_argument("name", choices=LAYOUTS)
     p = commands.add_parser("plan", help="Inspect one recipe without opening project files")
     p.add_argument("workflow", choices=CATALOG["recipes"])
     p.add_argument("--stop-after")
@@ -70,6 +72,8 @@ def parser():
 def execute(args):
     if args.verb == "route":
         return route(args.name)
+    if args.verb == "layout":
+        return layout_spec(args.name)
     if args.verb == "plan":
         return {"workflow": args.workflow, "nodes": plan(args.workflow, stop_after=args.stop_after,
                                                          medium=args.medium, text_only=args.text_only)}

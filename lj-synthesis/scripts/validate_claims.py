@@ -34,6 +34,7 @@ import hashlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
 from evidence_contract import checks  # noqa: E402
+from _lj.pages import page_count as _get_pdf_page_count
 
 
 CORE_STATUSES = frozenset({"supported", "contested", "underdetermined"})
@@ -139,24 +140,6 @@ def _parse_int(val: Any) -> int | None:
         return val
     if isinstance(val, str) and re.fullmatch(r"-?\d+", val.strip()):
         return int(val.strip())
-    return None
-
-
-def _get_pdf_page_count(pdf_path: Path) -> int | None:
-    try:
-        import pymupdf  # type: ignore
-
-        with pymupdf.open(pdf_path) as doc:
-            return len(doc) if doc.is_pdf and not doc.needs_pass else None
-    except Exception:
-        pass
-    try:
-        import pypdf  # type: ignore
-
-        return len(pypdf.PdfReader(str(pdf_path)).pages)
-    except Exception:
-        pass
-    # A companion's page_count cannot repair an unreadable or replaced PDF.
     return None
 
 

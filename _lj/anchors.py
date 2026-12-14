@@ -46,6 +46,9 @@ def _bounds(text: str, scope: dict) -> tuple[int, int]:
             marks = [(int(m[1]), m.start(), m.end()) for m in legacy.finditer(text, start)]
     elif kind == "time":
         marks = [(m[1], m.start(), m.end()) for m in TIME.finditer(text, start)]
+    elif kind == "jats":
+        pattern = re.compile(r"<!--\s*jats-sec:([^\s>]+?)\s*-->")
+        marks = [(m[1], m.start(), m.end()) for m in pattern.finditer(text, start)]
     elif kind == "section":
         marks = [(m[2].strip(), m.start(), m.end()) for m in HEADING.finditer(text, start)]
     else:

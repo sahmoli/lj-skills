@@ -8,4 +8,4 @@ Complete requested local drafts, file edits, builds, and relevant checks within 
 
 Use checks relevant to the artifact; load the review rubric only for review-specific judgment, and consult [shared inference exclusions](exclusions.md) when screening causal, statistical, or proxy claims. Follow the user's preferred conversation language; artifact language follows the request and project convention.
 
-For completed LJ skill results, save a standalone local Markdown note when appropriate under the [unified note contract](note-output.md). Explicit read-only/no-save instructions and task-specific output paths take precedence. Saving a note does not authorize Wiki/Mem promotion, history collection, or external actions.
+Only save a separate note on request. Use [save_note.py](save_note.py) with an explicit destination. A machine draft starts private and unconfirmed.

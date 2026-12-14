@@ -738,6 +738,11 @@ def run_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.store import create_once, report_conflicts
+
+
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Closed-world statistical, granularity & arithmetic forensic verifier (`lj-read` v5.0).")
     ap.add_argument("--input", type=Path, help="JSON file containing a list of numeric check items (or '-' for stdin)")
@@ -761,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(rendered, encoding="utf-8")
+        create_once(args.out, rendered)
     print(rendered, end="")
     if args.fail_on_discrepancy and report["confirmed_discrepancies"] > 0:
         return 1

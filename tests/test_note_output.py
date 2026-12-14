@@ -1,6 +1,6 @@
 import importlib.util
 from datetime import datetime, timezone
-import json
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,9 +17,9 @@ class NoteOutputTests(unittest.TestCase):
             path = notes.save_note("# 判断\n\n观察不等于推断。", "观察/解释：区别?", "lj-question",
                                    Path(temp), ["https://example.org/original"],
                                    {"coverage": "partial"}, datetime(2026, 10, 20, 7, 30, tzinfo=timezone.utc))
-            self.assertEqual(path.name, "20261020T153000--观察-解释：区别__question.md")
+            self.assertEqual(path.name, "20261020T073000--观察-解释：区别__question.md")
             text = path.read_text(encoding="utf-8")
-            self.assertIn('date: "2026-10-20T15:30:00+08:00"', text)
+            self.assertIn('date: "2026-10-20T07:30:00+00:00"', text)
             self.assertIn('coverage: "partial"', text)
             self.assertIn('https://example.org/original', text)
             self.assertTrue(text.endswith("观察不等于推断。\n"))
@@ -45,14 +45,17 @@ class NoteOutputTests(unittest.TestCase):
                     notes.save_note(**params)
             self.assertEqual(list(Path(temp).iterdir()), [])
 
-    def test_every_entrypoint_and_compat_copy_can_resolve_output_contract(self):
-        for entry in ROOT.glob("lj-*/SKILL.md"):
-            with self.subTest(entry=entry.parent.name):
-                self.assertIn("../_shared/note-output.md", entry.read_text(encoding="utf-8"))
-                self.assertTrue((entry.parent / "../_shared/note-output.md").is_file())
-        settings = json.loads((ROOT / "_shared/note-settings.json").read_text(encoding="utf-8"))
-        self.assertEqual(settings["windows_directory"], "~/Documents/lj-notes")
-        self.assertEqual(settings["env_override"], "LJ_NOTES_DIR")
+    def test_destination_is_explicit_and_protected_inputs_cannot_self_approve(self):
+        with patch.dict(notes.os.environ, {"LJ_NOTES_DIR": ""}), self.assertRaises(ValueError):
+            notes.default_directory()
+        with tempfile.TemporaryDirectory() as root:
+            dest = Path(root)
+            for key in ("provenance", "privacy"):
+                with self.assertRaises(ValueError):
+                    notes.save_note("body", "test", "lj-read", dest, metadata={key: "approved"})
+            with self.assertRaises(ValueError):
+                notes.save_note("body", "test", "lj-read", dest / "20_wiki" / "notes")
+            self.assertEqual(list(dest.iterdir()), [])
 
 
 if __name__ == "__main__":

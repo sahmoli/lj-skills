@@ -46,6 +46,8 @@ from pdf_highlight import BOILERPLATE_RE  # noqa: E402
 from search_local_corpus import parse_frontmatter  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
+from _lj.store import atomic_write, report_conflicts
+
 PREFLIGHT_VERSION = "lj-preflight/v5.0"
 
 MAX_ZIP_ENTRIES = 200
@@ -925,7 +927,7 @@ def emit_companion_skeleton(
     vault_root: Path | None,
 ) -> None:
     """Opt-in (`--emit-companion`) compact Four-Validity audit companion outside `20_wiki/notes/`."""
-    norm_out = out_path.resolve().as_posix()
+    norm_out = out_path.resolve().as_posix().casefold()
     if "/20_wiki/notes/" in norm_out or "/wiki/sources/" in norm_out:
         raise ValueError("Refusing to write AI companion skeleton into clean-room `20_wiki/notes/`.")
 
@@ -989,7 +991,7 @@ def emit_companion_skeleton(
         + fold_block
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(skeleton, encoding="utf-8")
+    atomic_write(out_path, skeleton, "missing")
 
 
 def run_preflight(
@@ -1135,6 +1137,7 @@ def run_preflight(
     }
 
 
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Stage 0 completeness, region indexer, XLSX/table parser & vault pedigree radar (`lj-read` v5.0).")
     ap.add_argument("--md", required=True, type=Path, help="Page/section-anchored Markdown file to preflight")

@@ -1,25 +1,10 @@
 #!/usr/bin/env python3
-"""Deterministic truthfulness, privacy, CAS & human-lock verifier for `lj-synthesis` (v3.0).
-
-Portable across standalone project folders (`plain`) and Obsidian-style vaults (`obsidian-hub`):
-  1. Cleanroom & privacy firewall: blocks writing syntheses inside `20_wiki/`; enforces
-     `privacy: private` -> `30_work/life/` when inside a Hub vault.
-  2. Human authorship lock + SHA-256 optimistic CAS (`exit 49` on 409 Conflict): preserves
-     `## 我的直觉、困惑与主线草稿 (Author Lock)` or `## 我的判断 (My Take)` byte-for-byte.
-  3. Multi-format source anchor verification:
-     - PDF wikilinks `[[.../<slug>.pdf#page=K&selection=...&color=...\\|...]]` -> PDF exists,
-       `1 <= K <= page_count`, valid PDF++ `selection` / `rect` / `search` syntax, and exact
-       `PDF.js` text-layer bounds when `--pdfjs-dump` / `--verify-pdfjs` is supplied.
-     - Standard Markdown PDF links `[label](rel.pdf#page=K)` -> PDF exists & `1 <= K <= page_count`.
-     - JATS / Markdown wikilinks -> target `.md` exists; rejects fake `#Page K` headings on PDFs.
-     - `obsidian://open?...` URIs -> enforces `%23page%3D` percent-encoding.
-"""
+"""Verify legacy dossiers. Human-authored regions and evidence upgrades have independent guards."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
 import re
 import sys
 import urllib.parse
@@ -34,10 +19,9 @@ if str(SHARED_DIR) not in sys.path:
 from pdf_highlight import dump_pdfjs_pages, parse_pdf_plus_anchor, verify_selection_bounds  # noqa: E402
 from workbench import detect_workbench  # noqa: E402
 
-LOCK_PATTERNS = (
-    r"(## 我的直觉、困惑与主线草稿 \(Author Lock\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
-    r"(## 我的判断 \(My Take\)\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
-    r"(## My Take\n[\s\S]*?)(?=\n## |\n---\n|\Z)",
+AUTHOR_HEADING = re.compile(
+    r"^ {0,3}##[ \t]+(?:我的直觉、困惑与主线草稿 \(Author Lock\)|我的判断(?: \(My Take\))?|My Take|Author Lock)[ \t]*$",
+    re.I,
 )
 
 WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]|#\\]+)(?:#([^\]|\\]+))?(?:\\?\|[^\]]*)?\]\]")
@@ -45,14 +29,12 @@ MD_PDF_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s#]+\.pdf)(?:#([^)\s]+))?\)
 
 
 from file_cas import atomic_write, render_revision
+from _lj.anchors import locate
+from _lj.pages import page_count as get_pdf_page_count, within
 
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    return sha256_bytes(path.read_bytes())
 
 
 def default_vault_root(target: Path) -> Path:
@@ -72,56 +54,84 @@ def extract_frontmatter(text: str) -> dict[str, str]:
     return out
 
 
-def extract_lock_section(text: str) -> tuple[str | None, str | None]:
-    norm = text.replace("\r\n", "\n")
-    for pat in LOCK_PATTERNS:
-        m = re.search(pat, norm)
-        if m:
-            return pat, m.group(1)
-    return None, None
+def lock_spans(text: str) -> list[tuple[int, int]]:
+    """Track physical lines, including thematic breaks and fenced examples, without normalizing bytes."""
+    start = None
+    spans = []
+    fence = ""
+    offset = 0
+    for row in text.splitlines(keepends=True):
+        line = row.rstrip("\r\n")
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}[ \t]*", line):
+                fence = ""
+        elif match := re.match(r"^ {0,3}(\x60{3,}|~{3,})", line):
+            fence = match[1]
+        elif re.match(r"^ {0,3}##(?:[ \t]|$)", line):
+            if start is not None:
+                spans.append((start, offset))
+                start = None
+            if AUTHOR_HEADING.fullmatch(line):
+                start = offset
+        offset += len(row)
+    if start is not None:
+        spans.append((start, offset))
+    return spans
+
+
+def author_section(text: str) -> str:
+    spans = lock_spans(text)
+    if len(spans) != 1:
+        raise ValueError("expected one author section")
+    return text[slice(*spans[0])]
 
 
 def splice_lock_section(draft_text: str, original_lock: str) -> str:
-    norm = draft_text.replace("\r\n", "\n")
-    for pat in LOCK_PATTERNS:
-        if re.search(pat, norm):
-            return re.sub(pat, lambda _: original_lock, norm, count=1)
-    m_h2 = re.search(r"(?m)^##\s+", norm)
-    if m_h2:
-        return norm[: m_h2.start()] + original_lock + "\n\n" + norm[m_h2.start() :]
-    return norm.rstrip() + "\n\n" + original_lock + "\n"
+    spans = lock_spans(draft_text)
+    if len(spans) > 1:
+        raise ValueError("ambiguous author sections")
+    if spans:
+        begin, end = spans[0]
+        suffix = draft_text[end:]
+        if suffix and not original_lock.endswith(("\n", "\r")):
+            original_lock += "\n"
+        return draft_text[:begin] + original_lock + suffix
+    heading = re.search(r"(?m)^##[ \t]+", draft_text)
+    if heading:
+        pos = heading.start()
+        return draft_text[:pos] + original_lock.rstrip("\r\n") + "\n\n" + draft_text[pos:]
+    return draft_text.rstrip() + "\n\n" + original_lock
 
 
-def get_pdf_page_count(pdf_path: Path) -> int | None:
-    try:
-        import pymupdf  # type: ignore
-
-        doc = pymupdf.open(pdf_path)
-        n = len(doc)
-        doc.close()
-        return n
-    except Exception:
-        pass
-    try:
-        import pypdf  # type: ignore
-
-        return len(pypdf.PdfReader(str(pdf_path)).pages)
-    except Exception:
-        pass
-    companion_md = pdf_path.with_suffix(".md")
-    if companion_md.exists():
-        try:
-            head = companion_md.read_text(encoding="utf-8", errors="replace")[:2048]
-            m = re.search(r"^page_count:\s*(\d+)\s*$", head, re.M)
-            if m:
-                return int(m.group(1))
-        except Exception:
-            pass
-    return None
+def managed_privacy(text: str) -> str:
+    """Only an explicitly AI-authored draft may be refreshed in place."""
+    meta = extract_frontmatter(text)
+    if meta.get("provenance") != "ai-draft" or meta.get("privacy") not in {"private", "lab-internal", "public-candidate"}:
+        raise ValueError("a draft requires local provenance and privacy")
+    header = text.lstrip("\ufeff").replace("\r\n", "\n").split("\n---", 1)[0]
+    for name in ("privacy", "provenance"):
+        keys = re.findall(rf"(?im)^[ \t]*['\"]?{name}['\"]?[ \t]*:", header)
+        if len(keys) != 1:
+            raise ValueError("ambiguous metadata")
+    return meta["privacy"]
 
 
-def normalize_ws(s: str) -> str:
-    return re.sub(r"[\s\u00ad\xad\-–—_*`>]+", "", s.lower())
+def guarded_revision(original: bytes, draft: str, *, preserve: bool) -> bytes:
+    """Bind the original section to the actual output bytes after line-ending conversion."""
+    privacy = managed_privacy(draft)
+    if not original:
+        return draft.encode("utf-8")
+    old = original.decode("utf-8-sig")
+    if managed_privacy(old) != privacy:
+        raise ValueError("a revision cannot promote or reclassify a document")
+    locked = author_section(old)
+    revised = render_revision(original, draft).decode("utf-8")
+    if not preserve and author_section(revised).replace("\r\n", "\n") != locked.replace("\r\n", "\n"):
+        raise ValueError("changed author section")
+    revised = splice_lock_section(revised, locked)
+    if author_section(revised) != locked:
+        raise ValueError("cannot preserve exact author bytes")
+    return revised.encode("utf-8")
 
 
 def verify_content(
@@ -150,16 +160,16 @@ def verify_content(
     except ValueError:
         rel_target = target_path.as_posix()
 
-    if "/20_wiki/" in f"/{rel_target}":
+    if "/20_wiki/" in f"/{target_path.resolve().as_posix().casefold()}":
         errors.append(f"Cleanroom violation: synthesis dossier cannot live inside `20_wiki/` ({rel_target}).")
 
     privacy = fm.get("privacy", "")
-    if is_hub_vault and privacy == "private" and not rel_target.startswith("30_work/life/"):
-        errors.append(f"Privacy violation: `privacy: private` synthesis in Hub vault MUST reside under `30_work/life/`, got `{rel_target}`.")
-
-    _, lock_txt = extract_lock_section(norm)
-    if lock_txt is None:
-        errors.append("Missing mandatory human-lock section (`## 我的直觉、困惑与主线草稿 (Author Lock)` or `## 我的判断 (My Take)`).")
+    if privacy and privacy not in {"private", "lab-internal", "public-candidate", "published"}:
+        errors.append("Unknown privacy classification.")
+    if is_hub_vault and rel_target.casefold().startswith("30_work/life/"):
+        errors.append("Personal material is outside the research workspace.")
+    if len(lock_spans(norm)) != 1:
+        errors.append("Expected exactly one human lock section (Author Lock or My Take).")
     if not allow_missing_changelog and not re.search(r"^## Changelog\b", norm, re.M):
         errors.append("Missing mandatory `## Changelog` section.")
 
@@ -170,26 +180,6 @@ def verify_content(
         if key not in page_count_cache:
             page_count_cache[key] = get_pdf_page_count(pdf_file)
         return page_count_cache[key]
-
-    for m_uri in re.finditer(r"obsidian://open\?[^\s)\]>\"']+", norm):
-        uri = m_uri.group(0)
-        if "#page=" in uri:
-            errors.append(f"Unencoded `#page=` in Obsidian URI: `{uri}` -> use `%23page%3D`.")
-        parsed = urllib.parse.urlparse(uri)
-        qs = urllib.parse.parse_qs(parsed.query)
-        if "file" in qs:
-            raw_file = urllib.parse.unquote(qs["file"][0])
-            file_part, _, frag = raw_file.partition("#")
-            cand = vault_root / file_part
-            if not cand.exists() and not cand.with_suffix(".md").exists():
-                errors.append(f"Obsidian URI target does not exist: `{file_part}`.")
-            if frag:
-                info = parse_pdf_plus_anchor(frag)
-                if info.get("page") is not None:
-                    pno = info["page"]
-                    pc = cached_pages(cand)
-                    if pc is not None and (pno < 1 or pno > pc):
-                        errors.append(f"Obsidian URI page out of range: `{file_part}#page={pno}` (page_count={pc}).")
 
     stripped_code = re.sub(r"```[\s\S]*?```", "", norm)
     stripped_code = re.sub(r"`[^`\n]+`", "", stripped_code)
@@ -202,13 +192,17 @@ def verify_content(
     def check_pdf_ref(raw_rel: str, anchor: str) -> None:
         nonlocal checked_pdf_links, checked_selections, checked_rects
         norm_rel = raw_rel.replace("\\", "/")
-        pdf_file = vault_root / norm_rel
+        try:
+            pdf_file = within(vault_root, norm_rel)
+        except (OSError, ValueError, RuntimeError):
+            errors.append("PDF outside workspace")
+            return
         if not pdf_file.exists():
             errors.append(f"Broken PDF link: `{raw_rel}` not found under `{vault_root}`.")
             return
         checked_pdf_links += 1
         if not anchor:
-            warnings.append(f"PDF link `{raw_rel}` has no `#page=K` locator.")
+            errors.append(f"PDF link `{raw_rel}` has no `#page=K` locator.")
             return
 
         info = parse_pdf_plus_anchor(anchor)
@@ -218,7 +212,7 @@ def verify_content(
 
         pno = info["page"]
         pc = cached_pages(pdf_file)
-        if pc is not None and (pno < 1 or pno > pc):
+        if pc is None or pno < 1 or pno > pc:
             errors.append(f"PDF page out of bounds: `{raw_rel}#page={pno}` (total pages={pc}).")
             return
 
@@ -236,15 +230,37 @@ def verify_content(
             else:
                 checked_rects += 1
 
+    for m_uri in re.finditer(r"obsidian://open\?[^\s)\]>\"']+", norm):
+        uri = m_uri.group(0)
+        if "#page=" in uri:
+            errors.append(f"Unencoded `#page=` in Obsidian URI: `{uri}` -> use `%23page%3D`.")
+        parsed = urllib.parse.urlparse(uri)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if "file" in qs:
+            raw_file = urllib.parse.unquote(qs["file"][0])
+            file_part, _, frag = raw_file.partition("#")
+            if file_part.lower().endswith(".pdf"):
+                check_pdf_ref(file_part, frag)
+                continue
+            try:
+                cand = within(vault_root, file_part)
+            except (OSError, ValueError, RuntimeError):
+                errors.append("URI outside workspace")
+                continue
+            if not cand.exists() and not cand.with_suffix(".md").exists():
+                errors.append(f"URI target does not exist: {file_part}")
+
     for m_wl in WIKILINK_RE.finditer(stripped_code):
         raw_rel = m_wl.group(1).strip()
         anchor = (m_wl.group(2) or "").strip()
-        if raw_rel.startswith(("<", "example")) or "example.pdf" in raw_rel:
-            continue
         if raw_rel.lower().endswith(".pdf"):
             check_pdf_ref(raw_rel, anchor)
         else:
-            md_file = vault_root / (raw_rel if raw_rel.lower().endswith(".md") else f"{raw_rel}.md")
+            try:
+                md_file = within(vault_root, raw_rel if raw_rel.lower().endswith(".md") else f"{raw_rel}.md")
+            except (OSError, ValueError, RuntimeError):
+                errors.append("Markdown outside workspace")
+                continue
             if not md_file.exists():
                 errors.append(f"Broken Markdown wikilink: `{raw_rel}` not found at `{md_file}`.")
                 continue
@@ -255,7 +271,8 @@ def verify_content(
     for m_ml in MD_PDF_LINK_RE.finditer(stripped_code):
         raw_rel = m_ml.group(1).strip()
         anchor = (m_ml.group(2) or "").strip()
-        if raw_rel.startswith(("http://", "https://", "file://", "example")) or "example.pdf" in raw_rel:
+        if raw_rel.startswith(("http://", "https://")):
+            warnings.append("Remote PDF identity is not checked by the local verifier.")
             continue
         check_pdf_ref(raw_rel, anchor)
 
@@ -263,34 +280,21 @@ def verify_content(
     if check_quotes:
         for directive in re.finditer(r"<!--\s*quote-check\s*:(.*?)(?:-->|\Z)", norm, re.S):
             m_q = re.fullmatch(r"\s*([^|#\s]+)#(p|sec)=([^|\s]+)\s*\|\s*(.*?)\s*", directive[1], re.S)
-            if not m_q or not normalize_ws(m_q[4]).strip("- "):
+            if not m_q or not m_q[4].strip() or not directive[0].endswith("-->"):
                 errors.append("Malformed quote-check: require source, page or section, and quotation.")
                 continue
             q_rel, kind, locator, q_snip = m_q.groups()
-            q_file = (vault_root / q_rel).resolve()
-            if not q_file.is_relative_to(vault_root.resolve()):
-                errors.append("Quote-check source outside vault.")
-                continue
-            if not q_file.exists():
-                errors.append(f"Quote-check source file missing: `{q_rel}`.")
-                continue
-            src_txt = q_file.read_text(encoding="utf-8", errors="replace")
-            if kind == "p":
-                pno = int(locator) if locator.isascii() and locator.isdigit() and len(locator) <= 8 else 0
-                m_sec = re.search(rf"<!-- pdf-p{pno:04d} -->([\s\S]*?)(?=<!-- pdf-p\d{{4}} -->|## Page \d+|\Z)", src_txt)
-                if pno < 1 or m_sec is None:
-                    errors.append(f"unverified_page: {q_rel}#p={pno}")
-                    continue
-                haystack = m_sec.group(1)
-            else:
-                section = re.search(r"<!--\s*jats-sec:" + re.escape(locator) + r"\s*-->([\s\S]*?)(?=<!--\s*jats-sec:|\Z)", src_txt)
-                if not section:
-                    errors.append(f"unverified_section: {q_rel}#sec={locator}")
-                    continue
-                haystack = section[1]
-            checked_quotes += 1
-            if normalize_ws(q_snip) not in normalize_ws(haystack):
-                errors.append(f"Quote mismatch in `{q_rel}`: snippet `{q_snip[:60]}...` not found.")
+            try:
+                q_file = within(vault_root, q_rel)
+                if q_file.suffix.lower() not in {".md", ".txt"}:
+                    raise ValueError("expected a text extract")
+                if kind == "p" and not re.fullmatch(r"[0-9]{1,7}", locator):
+                    raise ValueError("invalid page")
+                scope = {"page": int(locator)} if kind == "p" else {"jats": locator}
+                locate(q_file.read_bytes(), source_id=q_rel, exact=q_snip, scope=scope)
+                checked_quotes += 1
+            except (OSError, ValueError, RuntimeError):
+                errors.append("quote-check failed: passage absent, ambiguous or outside scope")
 
     return {
         "ok": len(errors) == 0,
@@ -371,7 +375,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_from:
         if not args.target:
             ap.error("--write-from requires --target")
-        draft_text = args.write_from.read_text(encoding="utf-8")
+        draft_text = args.write_from.read_text(encoding="utf-8-sig")
+        if args.target.is_symlink():
+            print("CAS 409: redirected target", file=sys.stderr)
+            return 49
         target = args.target.resolve()
         vroot = args.hub_root.resolve() if args.hub_root else default_vault_root(target)
 
@@ -379,30 +386,24 @@ def main(argv: list[str] | None = None) -> int:
         disk_sha = "missing"
         if target.exists():
             original = target.read_bytes()
+            if not original:
+                print("403: no protected region in empty destination", file=sys.stderr)
+                return 43
             disk_sha = sha256_bytes(original)
-            if args.expected_sha256 and args.expected_sha256.lower() != disk_sha.lower():
+            if args.expected_sha256.lower() != disk_sha.lower():
                 msg = {"ok": False, "status": 409, "error": f"CAS 409 Conflict: `{target}` changed on disk."}
                 print(json.dumps(msg, ensure_ascii=False) if args.json else msg["error"], file=sys.stderr)
                 return 49
 
-            orig_text = original.decode("utf-8-sig")
-            _, orig_lock = extract_lock_section(orig_text)
-            if orig_lock is not None:
-                if args.preserve_lock:
-                    draft_text = splice_lock_section(draft_text, orig_lock)
-                    if orig_lock not in draft_text.replace("\r\n", "\n"):
-                        print("FAIL: failed to preserve original human lock bytes.", file=sys.stderr)
-                        return 43
-                else:
-                    _, new_lock = extract_lock_section(draft_text)
-                    if new_lock != orig_lock:
-                        msg = {"ok": False, "status": 403, "error": "Human Authorship Lock violation: lock block differs. Pass --preserve-lock."}
-                        print(json.dumps(msg, ensure_ascii=False) if args.json else msg["error"], file=sys.stderr)
-                        return 43
-
         if args.expected_sha256 and args.expected_sha256.lower() != disk_sha:
             print("CAS 409 Conflict: target no longer matches snapshot", file=sys.stderr)
             return 49
+        try:
+            output = guarded_revision(original, draft_text, preserve=args.preserve_lock)
+            draft_text = output.decode("utf-8-sig")
+        except ValueError:
+            print("403: ambiguous, protected or reclassified draft. Submit a review diff.", file=sys.stderr)
+            return 43
         dump = load_dump(draft_text, vroot)
         res = verify_content(draft_text, target, vroot, check_quotes=args.check_quotes, pdfjs_dump=dump)
         run_claims_gate(vroot, res)
@@ -412,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
 
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            digest = atomic_write(target, render_revision(original, draft_text), disk_sha)
+            digest = atomic_write(target, output, disk_sha)
         except RuntimeError as exc:
             print(str(exc), file=sys.stderr)
             return 49
