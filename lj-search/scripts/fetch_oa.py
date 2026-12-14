@@ -51,7 +51,7 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from corpus_schema import sha256_file
+from _lj.store import atomic_write, copy_frozen, digest_or_missing, sha256_file
 from pdf_facts import PdfFacts, scan_stream
 from transport import PublisherCircuitBreaker, retry_after, transport
 from local_cache import ENTITY_TTL, SEARCH_TTL, metadata_get
@@ -735,32 +735,48 @@ def fetch_jats_xml_markdown(pmcid: str, meta: dict[str, Any], out_dir: Path, slu
     return None
 
 
-def render_xml_markdown(xml_bytes, meta, out_dir, slug, url, api, pmcid=""):
+def _matched_article(xml_bytes, doi, pmcid):
+    """Only article metadata identifies this work. A bibliography DOI is not evidence."""
     from oa_assets import xml_sections, xml_text
-    from file_cas import atomic_write
 
     if not xml_bytes or re.search(rb"<!ENTITY\s", xml_bytes, re.I):
-        return None
+        return []
     try:
         root = ET.fromstring(xml_bytes)
-        sections = xml_sections(root)
+        sections = xml_sections(root)  # also strips namespace prefixes
     except (ET.ParseError, RecursionError):
-        return None
+        return []
+    target = root if root.tag in {"article", "full-text-retrieval-response"} else root.find(".//article")
+    if target is None or target.get("article-type", "").lower() in {
+            "correction", "retraction", "addendum", "peer-review", "reply", "expression-of-concern"}:
+        return []
+    ids = target.findall("./front/article-meta/article-id")
+    dois = {clean_doi(xml_text(e)).lower() for e in ids if e.get("pub-id-type") == "doi"}
+    dois.update(clean_doi(xml_text(e)).lower() for e in target.findall("./coredata/doi"))
+    pmcs = {xml_text(e).strip().upper().removeprefix("PMC") for e in ids
+            if e.get("pub-id-type") in {"pmc", "pmcid"}}
+    if doi and dois != {clean_doi(doi).lower()}:
+        return []
+    if pmcid and (pmcs or not doi) and pmcs != {pmcid.upper().removeprefix("PMC")}:
+        return []
+    return sections
+
+
+def render_xml_markdown(xml_bytes, meta, out_dir, slug, url, api, pmcid=""):
     doi = clean_doi(meta.get("doi")).lower()
-    ids = {clean_doi(xml_text(e)).lower() for e in root.iter()
-           if e.tag in {"doi", "article-id"} and (e.tag == "doi" or e.get("pub-id-type") == "doi")}
-    if (api.endswith("-tdm-api") and (not doi or doi not in ids)) or (doi and ids and doi not in ids):
+    if api.endswith("-tdm-api") and not doi:
         return None
+    sections = _matched_article(xml_bytes, doi, pmcid)
     if not sections:
         return None
 
     xml_sha = sha256_bytes(xml_bytes)
     xml_path = out_dir / f"{slug}.jats.xml"
     md_path = out_dir / f"{slug}.md"
-    md_sha = sha256_file(md_path) if md_path.exists() else "missing"
-    if md_sha != "missing" and b"source_format: jats_xml" not in md_path.read_bytes()[:4000]:
+    md_sha = digest_or_missing(md_path)
+    xml_previous = digest_or_missing(xml_path)
+    if xml_previous not in {"missing", xml_sha}:
         return None
-    atomic_write(xml_path, xml_bytes, sha256_file(xml_path) if xml_path.exists() else "missing")
 
     def yq(v: str) -> str:
         return '"' + (v or "").replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
@@ -803,13 +819,18 @@ def render_xml_markdown(xml_bytes, meta, out_dir, slug, url, api, pmcid=""):
         lines.append(body_md)
         lines.append("")
 
-    atomic_write(md_path, "\n".join(lines), md_sha)
+    rendered = "\n".join(lines)
+    if md_sha != "missing" and sha256_bytes(rendered.encode()) != md_sha:
+        return None
+    atomic_write(xml_path, xml_bytes, xml_previous)
+    atomic_write(md_path, rendered, md_sha)
     return {
         "slug": slug,
         "pmcid": pmcid,
         "xml_path": str(xml_path),
         "md_path": str(md_path),
         "xml_sha256": xml_sha,
+        "md_sha256": sha256_bytes(rendered.encode()),
         "bytes": len(xml_bytes),
         "sections": len(sections),
         "source_url": redact_source_url(url),
@@ -1932,7 +1953,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--open-wanted", action="store_true", help="Open remaining unresolved DOIs in desktop browser (max 10 tabs)")
     ap.add_argument("--open-waf", action="store_true", help="Open only waf_blocked (e.g. HAL Anubis) direct URLs in desktop browser (max 10 tabs)")
     ap.add_argument("--accept-doi-correction", action="store_true", help="Explicitly allow retrying with verified suggested_doi when DOI-vs-Title mismatch is detected (still logs doi_corrected_from)")
-    ap.add_argument("--force", action="store_true", help="Re-download even if verified <slug>.pdf already exists")
+    ap.add_argument("--force", action="store_true", help="Probe again, preserving all existing bytes")
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing .md files when --convert is set")
     ap.add_argument("--fetch-si", action="store_true", help="Fetch verified public PMC supplementary PDFs")
     ap.add_argument("--emit-zotero-batches", action="store_true", help="With --wanted-out, export unresolved DOIs in batches of 50")
@@ -1940,6 +1961,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     require_external(args, agent=args.hunter != "off")
+    if args.wanted_out and digest_or_missing(Path(args.wanted_out)) != "missing":
+        print("CAS 409: supply a new wanted-list path", file=sys.stderr)
+        return 49
     if args.hunter_only and args.hunter == "off":
         ap.error("--hunter-only requires an enabled hunter")
     email = (args.email or "").strip()
@@ -2007,11 +2031,18 @@ def main(argv: list[str] | None = None) -> int:
         with ExitStack() as converters:
             return _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_dir,
                                     state_store, t_fetch_start, converters)
+    except RuntimeError as exc:
+        if "409" not in str(exc):
+            raise
+        print("CAS 409: an existing or concurrent acquisition differs. Keep both for review.", file=sys.stderr)
+        return 49
     finally:
         state_store.flush()
 
 
 def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_dir, state_store, t_fetch_start, converters):
+    report_path = acq_dir / "acquisition-report.json"
+    report_before = digest_or_missing(report_path)
     ledger = out_dir / "_provenance.jsonl"
     today = dt.date.today().isoformat()
 
@@ -2104,6 +2135,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             "is_retracted": meta.get("is_retracted"), "retraction_status": meta.get("retraction_status", "unknown"),
             "title": ctx["title"], "authors_year": ctx["authors_year"], "venue": ctx["venue"],
             "md_file": Path(jres["md_path"]).name, "xml_sha256": jres["xml_sha256"],
+            "md_sha256": jres["md_sha256"],
             "sections": jres["sections"], "source_url": jres["source_url"], "source_api": jres["source_api"],
             "oa_status": candidate["oa_status"] if candidate else "gold/pmc",
             "version": "pmc-record" if jres["source_api"] == "pmc-s3-xml" else "publishedVersion",
@@ -2116,7 +2148,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             append_provenance(ctx["item_ledger"], rec)
             state_store.update(ctx["state_key"], "fetched_jats", slug=slug, doi=doi, title=ctx["title"],
                                attempts=ctx["attempts"], artifact_path=jres["md_path"], si_paths=ctx["si_paths"],
-                               sha256=jres["xml_sha256"])
+                               sha256=jres["xml_sha256"], detail=jres["md_sha256"])
             if item.get("wanted_note") and not ctx["doi_corrected_from"]:
                 atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
             jats_saved.append(rec)
@@ -2155,7 +2187,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 if v["status"] == "verified-si":
                     ctx["si_count"] += 1
                     dest = ctx["target_dir"] / f"{ctx['slug']}-si-{ctx['si_count']}.pdf"
-                    os.replace(temp, dest)
+                    copy_frozen(temp, dest, v["sha256"])
                     ctx["si_paths"].append(str(dest))
                     row = dict(slug=ctx["slug"], doi=ctx["doi"], si_path=str(dest), source_url=redact_source_url(url),
                                source_api="pmc-s3-si", sha256=v["sha256"], role="supplement", oa_status="gold/pmc")
@@ -2165,6 +2197,12 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             finally:
                 _probe_state.pdf_destination = None
                 temp.unlink(missing_ok=True)
+
+    def commit_payload(tmp, dest, digest):
+        try:
+            copy_frozen(tmp, dest, digest)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _try_candidate_list(ctx: dict[str, Any], max_extra: int = 28) -> bool:
         nonlocal wiley_next, sage_next
@@ -2281,7 +2319,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             v = _validate_local_pdf(tmp_pdf, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind, facts=facts)
 
             if v["status"] == "verified":
-                os.replace(tmp_pdf, pdf_path)
+                commit_payload(tmp_pdf, pdf_path, v["sha256"])
                 _fetch_supplements(ctx)
                 digest = v["sha256"]
                 ver_str = (cand.get("version") or "").strip()
@@ -2334,7 +2372,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
 
             if v["status"] == "verified-review":
                 rev_dest = target_dir / f"{slug}-peer-review.pdf"
-                os.replace(tmp_pdf, rev_dest)
+                commit_payload(tmp_pdf, rev_dest, v["sha256"])
                 review_paths.append(str(rev_dest))
                 attempts.append(f"{cand['source_api']}: saved standalone peer review -> {rev_dest.name}")
                 with state_lock:
@@ -2345,7 +2383,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             if v["status"] == "verified-si":
                 ctx["si_count"] += 1
                 si_dest = target_dir / f"{slug}-si-{ctx['si_count']}.pdf"
-                os.replace(tmp_pdf, si_dest)
+                commit_payload(tmp_pdf, si_dest, v["sha256"])
                 si_paths.append(str(si_dest))
                 attempts.append(f"{cand['source_api']}: saved standalone supplement -> {si_dest.name}")
                 with state_lock:
@@ -2356,7 +2394,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             if v["status"] == "needs-review":
                 review_dir.mkdir(parents=True, exist_ok=True)
                 dest = review_dir / f"{slug}.pdf"
-                os.replace(tmp_pdf, dest)
+                commit_payload(tmp_pdf, dest, v["sha256"])
                 attempts.append(f"{cand['source_api']}: needs-review ({v['reason']})")
                 failure_classes.append("needs-review")
                 if v.get("doi_found") and v.get("title_coverage") is not None and v["title_coverage"] < 0.20 and not v.get("author_found"):
@@ -2368,7 +2406,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 continue
 
             rejected_dir.mkdir(parents=True, exist_ok=True)
-            os.replace(tmp_pdf, rejected_dir / f"{slug}.{re.sub(r'[^a-z0-9_-]+', '-', cand['source_api'])}.pdf")
+            commit_payload(tmp_pdf, rejected_dir / f"{slug}.{re.sub(r'[^a-z0-9_-]+', '-', cand['source_api'])}.pdf", v["sha256"])
             attempts.append(f"{cand['source_api']}: rejected ({v['reason']})")
             failure_classes.append("wrong-article" if "wrong-article" in v["reason"] else "truncated-no-eof")
 
@@ -2394,27 +2432,26 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             local = target_dir / f"{slug}.pdf"
             if (receipt.get("state") == "fetched_jats" and (not title or title == receipt.get("title"))):
                 md, xml = local.with_suffix(".md"), local.with_suffix(".jats.xml")
-                if (md.is_file() and xml.is_file() and sha256_file(xml) == receipt.get("sha256")
+                if (md.is_file() and xml.is_file()
+                        and receipt.get("doi", "").lower() == doi.lower()
+                        and digest_or_missing(xml) == receipt.get("sha256")
+                        and digest_or_missing(md) == receipt.get("detail")
                         and Path(receipt.get("artifact_path") or "").resolve() == md.resolve()
-                        and receipt["sha256"].encode() in md.read_bytes()[:4000]):
+                        and doi and _matched_article(xml.read_bytes(), doi, "")):
                     existing.append({"doi": doi, "title": title, "slug": slug, "md_path": str(md), "sha256": receipt["sha256"]})
                     if item.get("wanted_note"):
                         atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
                     return True
             if not local.is_file():
                 continue
-            if (receipt.get("state") == "verified_main" and receipt.get("doi", "").lower() == doi.lower()
-                    and (not title or title == receipt.get("title"))
-                    and Path(receipt.get("artifact_path") or "").resolve() == local.resolve()
-                    and sha256_file(local) == receipt.get("sha256")):
-                digest = receipt["sha256"]
-            else:
-                v = _validate_local_pdf(local, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind)
-                if v["status"] != "verified":
-                    # Preserve existing quarantine/reclassification behavior after metadata enrichment.
-                    continue
-                digest = v["sha256"]
-                state_store.update(key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(local), sha256=digest)
+            # A receipt is a hint. Reclassify the actual bytes under today's identity rules.
+            if local.is_symlink():
+                continue
+            v = _validate_local_pdf(local, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind)
+            if v["status"] != "verified":
+                continue
+            digest = v["sha256"]
+            state_store.update(key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(local), sha256=digest)
             existing.append({"doi": doi, "slug": slug, "title": title or receipt.get("title"), "pdf_path": str(local), "sha256": digest})
             if args.convert:
                 if enqueue((local, {**receipt, **item, "slug": slug})):
@@ -2570,18 +2607,8 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     drain_conversions()
                 print(f"[EXIST] {slug}.pdf verified ({v['pages']}p, role={v['role']}, sha256={digest[:12]})")
                 return None
-            if v["status"] == "verified-review":
-                rev_dest = target_dir / f"{slug}-peer-review.pdf"
-                if not rev_dest.exists():
-                    shutil.move(str(pdf_path), str(rev_dest))
-                else:
-                    review_dir.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(pdf_path), str(review_dir / f"{slug}.cached-peer-review.pdf"))
-                print(f"[REV]   Cached {slug}.pdf is standalone peer review; moved to {rev_dest.name} and continuing hunt for main article.")
-            else:
-                target_q = review_dir if v["status"] in ("needs-review", "verified-si") else rejected_dir
-                target_q.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(pdf_path), str(target_q / f"{slug}.cached-invalid.pdf"))
+            # Never relocate or replace an existing user file based on a classification.
+            raise RuntimeError("CAS 409: cached PDF failed identity checks")
 
         ctx: dict[str, Any] = {
             "item": item, "meta": meta, "slug": slug, "doi": doi, "arxiv_id": arxiv_id or "",
@@ -2853,7 +2880,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         "retry_pending": retry_pending,
         "wanted": wanted,
     }
-    (acq_dir / "acquisition-report.json").write_text(json.dumps(report_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write(report_path, json.dumps(report_payload, ensure_ascii=False, indent=2) + "\n", report_before)
     try:
         from cli_runner import log_stage_telemetry  # noqa: E402
         log_stage_telemetry(
@@ -2899,7 +2926,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 lines.append(f"  - 已捕获独立同行评审记录：`{', '.join(Path(p).name for p in w['review_paths'])}`")
             lines.append(f"  - 终态分类：`{w['failure_class']}` · 检索记录：`{'; '.join(w['attempts'][:3])}`")
         lines.append("")
-        wp.write_text("\n".join(lines), encoding="utf-8")
+        atomic_write(wp, "\n".join(lines), "missing")
         print(f"Wrote wanted list: {wp} ({len(wanted)} terminal items)")
         if args.emit_zotero_batches:
             dois = list(dict.fromkeys(w["doi"] for w in wanted if w["failure_class"] != "doi_mismatch" and re.fullmatch(r"10\.\d{4,9}/[^\s]+", w["doi"])))

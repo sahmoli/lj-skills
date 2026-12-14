@@ -15,20 +15,18 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
-import json
 import re
-import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
-for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
+for _p in (str(SCRIPT_DIR), str(SHARED_DIR), str(SHARED_DIR.parent)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from _lj.store import copy_frozen, sha256_file
 from corpus_schema import append_provenance, atomic_check_off_wanted, clean_doi, parse_wanted_note  # noqa: E402
 from cpu_guard import apply_cpu_guard  # noqa: E402
 from fetch_oa import default_inbox_dir, default_papers_dir  # noqa: E402
@@ -38,34 +36,9 @@ from verify_pdf import extract_pdf_head_info, normalize_text, title_tokens, vali
 INCOMPLETE_SUFFIXES = (".crdownload", ".part", ".tmp", ".download")
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def is_zotero_storage(path: Path) -> bool:
     parts = [p.lower() for p in path.resolve().parts]
     return "zotero" in parts and "storage" in parts
-
-
-def load_known_hashes(out_dir: Path) -> dict[str, str]:
-    known: dict[str, str] = {}
-    ledger = out_dir / "_provenance.jsonl"
-    if ledger.exists():
-        for line in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not line.strip():
-                continue
-            try:
-                obj = json.loads(line)
-                h = obj.get("sha256") or obj.get("pdf_sha256")
-                if h:
-                    known[h] = obj.get("slug") or obj.get("pdf_file") or ""
-            except Exception:
-                continue
-    return known
 
 
 def find_match(
@@ -97,6 +70,16 @@ def find_match(
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return ingest(argv)
+    except RuntimeError as exc:
+        if "409" not in str(exc):
+            raise
+        print("CAS 409: conflicting or edited local material. Preserve both inputs for review.", file=sys.stderr)
+        return 49
+
+
+def ingest(argv: list[str] | None = None) -> int:
     apply_cpu_guard()
     ap = argparse.ArgumentParser(description="Safely ingest user-downloaded / Zotero PDFs into corpus (`lj-fetch` v3.0).")
     ap.add_argument("--from-dir", type=Path, default=Path.home() / "Downloads", help="Source directory to scan (default: ~/Downloads)")
@@ -139,8 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No PDFs found to inspect in {args.from_dir}.")
         return 0
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    known_hashes = load_known_hashes(args.out_dir)
+    if not args.dry_run:
+        args.out_dir.mkdir(parents=True, exist_ok=True)
     ledger = args.out_dir / "_provenance.jsonl"
     pending_dir = args.out_dir / "_pending_match"
     review_dir = args.out_dir / "_needs_review"
@@ -157,16 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
 
         digest = sha256_file(src)
-        if digest in known_hashes:
-            known_slug = Path(known_hashes[digest]).stem
-            if not args.dry_run:
-                for w in wanted_items:
-                    if w.get("slug") == known_slug and w.get("doi") and w.get("wanted_note"):
-                        atomic_check_off_wanted(Path(w["wanted_note"]), known_slug, w["doi"])
-            print(f"[DUP]   {src.name} already in corpus as `{known_hashes[digest]}` (sha256={digest[:12]})")
-            duplicates += 1
-            continue
-
+        # A historical hash in a log does not establish current possession or identity.
         head = extract_pdf_head_info(src)
         if head["error"]:
             print(f"[SKIP]  {src.name}: {head['error']}")
@@ -187,11 +161,15 @@ def main(argv: list[str] | None = None) -> int:
         assert match is not None
         slug = match.get("slug") or re.sub(r"[^a-z0-9-]+", "-", src.stem.lower()).strip("-")
 
+        if not slug or re.search(r'[<>:"/\\|?*\x00-\x1f]', slug) or slug in {".", ".."}:
+            print("Invalid filename in wanted list", file=sys.stderr)
+            return 2
+
         if mtype == "fuzzy_title":
             print(f"[PEND]  {src.name} -> fuzzy title match `{slug}` (no exact DOI); routing to _pending_match/")
             if not args.dry_run:
                 pending_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, pending_dir / f"{slug}__from__{src.name}")
+                copy_frozen(src, pending_dir / f"{slug}__from__{src.name}", digest)
             pending += 1
             continue
 
@@ -204,14 +182,14 @@ def main(argv: list[str] | None = None) -> int:
         if v["status"] == "verified-review":
             print(f"[REV]   {src.name} matched `{slug}` as standalone Peer Review; saving `{slug}-peer-review.pdf` without checking off main paper.")
             if not args.dry_run:
-                shutil.copy2(src, args.out_dir / f"{slug}-peer-review.pdf")
+                copy_frozen(src, args.out_dir / f"{slug}-peer-review.pdf", digest)
             pending += 1
             continue
 
         if v["status"] == "verified-si":
             print(f"[SI]    {src.name} matched `{slug}` as standalone Supplement; saving `{slug}-si-1.pdf` without checking off main paper.")
             if not args.dry_run:
-                shutil.copy2(src, args.out_dir / f"{slug}-si-1.pdf")
+                copy_frozen(src, args.out_dir / f"{slug}-si-1.pdf", digest)
             pending += 1
             continue
 
@@ -219,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[REV]   {src.name} matched `{slug}` but verify_pdf={v['status']} ({v['reason']}); routing to _needs_review/")
             if not args.dry_run:
                 review_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, review_dir / f"{slug}__from__{src.name}")
+                copy_frozen(src, review_dir / f"{slug}__from__{src.name}", digest)
             pending += 1
             continue
 
@@ -229,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[COLLISION] {target_pdf.name} exists with different SHA-256; routing {src.name} to _pending_match/.")
                 if not args.dry_run:
                     pending_dir.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src, pending_dir / f"{slug}__collision__{src.name}")
+                    copy_frozen(src, pending_dir / f"{slug}__collision__{src.name}", digest)
                 pending += 1
                 continue
 
@@ -238,10 +216,12 @@ def main(argv: list[str] | None = None) -> int:
             ingested += 1
             continue
 
-        if args.move:
-            shutil.move(str(src), str(target_pdf))
-        else:
-            shutil.copy2(src, target_pdf)
+        if v.get("sha256") != digest or sha256_file(src) != digest:
+            print("CAS 409: source changed during verification", file=sys.stderr)
+            return 49
+        if target_pdf.exists():
+            duplicates += 1
+        copy_frozen(src, target_pdf, digest)
 
         conv = convert_one(
             target_pdf,
@@ -283,7 +263,11 @@ def main(argv: list[str] | None = None) -> int:
             "redistribution_note": "Local research copy ingested by user; do not redistribute.",
         }
         append_provenance(ledger, rec)
-        known_hashes[digest] = slug
+        if sha256_file(target_pdf) != digest:
+            print("CAS 409: target changed before checkoff", file=sys.stderr)
+            return 49
+        if args.move and src.resolve() != target_pdf.resolve() and sha256_file(src) == digest:
+            src.unlink()
 
         checked = False
         if mtype == "exact_doi" and match.get("wanted_note"):

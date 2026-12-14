@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Convert local PDFs into page-anchored Obsidian Markdown with auto local OCR (`lj-fetch` v3.0).
-
-Compatible with Obsidian PDF++ (`[[10_raw/papers/<slug>.pdf#page=N|...]]`), stable physical-page
-HTML anchors (`<!-- pdf-p0001 -->`), and SHA-256 provenance.
-
-Engines & OCR:
-  - `pymupdf` (default): fast CPU extraction + automatic zero-cost local `RapidOCR` fallback on
-    scanned pages (`<80` extracted chars/page when `--ocr auto`, or all pages when `--ocr always`).
-  - `docling` (optional): IBM Docling for dense multi-page tables or equations.
-"""
+"""Extract local PDFs into portable UTF-8 Markdown with physical page anchors."""
 from __future__ import annotations
 
 import argparse
@@ -24,6 +15,7 @@ from contextlib import redirect_stdout
 from functools import partial
 from statistics import median
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -49,7 +41,7 @@ def default_papers_dir() -> str:
     return str(Path.cwd() / "papers")
 
 
-from corpus_schema import sha256_file
+from corpus_schema import append_provenance, sha256_file
 from file_cas import atomic_write
 
 
@@ -311,12 +303,6 @@ def convert_one(
     if original and not overwrite and (f"conversion_profile: {profile_hash}\n".encode() in original
                                        and complete_markdown(original, pdf_sha)):
         return {"slug": slug, "status": "skipped", "md_path": str(md_path)}
-    if (original and not overwrite and b"source_format: pdf" not in original
-            and b"<!-- pdf-p" not in original):
-        raise ValueError("Existing Markdown has no converter provenance; explicit overwrite required")
-    if not rel_prefix:
-        rel_prefix = "10_raw/books" if pdf_path.parent.name == "books" else "10_raw/papers"
-
     if engine == "docling":
         pages, converter_str, ocr_pages = extract_pages_docling(pdf_path)
     else:
@@ -326,12 +312,13 @@ def convert_one(
     total_chars = sum(len(re.sub(r"\s+", "", p)) for p in pages)
     avg_chars = (total_chars / page_count) if page_count else 0.0
     needs_ocr_check = page_count > 0 and avg_chars < 120
-    rel_pdf = f"{rel_prefix}/{pdf_path.name}"
+    rel_pdf = f"{rel_prefix}/{pdf_path.name}" if rel_prefix else pdf_path.name
+    href = quote(rel_pdf, safe="/")
     page_sections: list[str] = []
     for i, text in enumerate(pages):
         pno = i + 1
         page_sections.append(
-            f"## Page {pno} · [[{rel_pdf}#page={pno}|打开原版 PDF 第 {pno} 页]]\n"
+            f"## Page {pno} · [Original page]({href}#page={pno})\n"
             f"<!-- pdf-p{pno:04d} -->\n\n"
             f"{text or '*(本页无可提取文本，可能为扫描图或纯图形页，请直接核对原版 PDF)*'}\n"
         )
@@ -346,19 +333,18 @@ def convert_one(
 
     fm_lines = [
         "---",
-        f"slug: {slug}",
+        f"slug: {yaml_quote(str(slug))}",
         f"title: {yaml_quote(title)}",
         f"authors_year: {yaml_quote(authors_year)}",
         f"venue: {yaml_quote(venue)}",
         f"doi: {yaml_quote(doi)}",
         "source_format: pdf",
         f"conversion_profile: {profile_hash}",
-        f"serves: {serves}",
+        f"serves: {yaml_quote(str(serves))}",
         "read_status: ready",
         "provenance: source",
         "privacy: private",
         f"pdf_file: {yaml_quote(rel_pdf)}",
-        f"note_file: {yaml_quote(f'20_wiki/notes/{slug}.md')}",
         f"page_count: {page_count}",
         f"ocr_pages: {ocr_pages}",
         f"pdf_sha256: {yaml_quote(pdf_sha)}",
@@ -374,9 +360,8 @@ def convert_one(
     header = [
         f"# {authors_year + ' · ' if authors_year else ''}{title}",
         "",
-        f"> - 原版文件：[[{rel_pdf}|打开原版 PDF]]（`DOI: {doi or '无'}`，共 {page_count} 页，`SHA-256: {pdf_sha[:12]}`）",
-        f"> - 我的笔记：[[20_wiki/notes/{slug}|✍️ 打开 / 新建我的精读笔记]]（按住 Ctrl 点击可右侧分屏配 `PDF++`）",
-        "> - **检索视图提醒**：本 Markdown 仅用于全文检索与定位；引用关键数字、分母、图注与限定语前，请点上方页码直链回原版 PDF 视觉复核。",
+        f"> [Original PDF]({href}) · {page_count} pages · SHA-256 {pdf_sha}",
+        "> Check numbers, denominators and qualifiers on the original page before citing.",
         "",
         "---",
         "",
@@ -389,6 +374,11 @@ def convert_one(
     rendered = (full_md + f"\n<!-- lj-pdf-md-sha256: {footer} -->\n").encode()
     if not complete_markdown(rendered, pdf_sha):
         raise ValueError("Page-anchor verification failed")
+    if original is not None and not rendered.startswith(original):
+        # A genuine truncation is a byte prefix. A note, edited page or unknown
+        # legacy conversion is not disposable, even with --overwrite.
+        if not overwrite or not complete_markdown(original, pdf_sha):
+            raise RuntimeError("CAS 409 Conflict: preserve the existing Markdown and review a separate extraction")
     atomic_write(md_path, rendered, expected)
     print(f"[CONV]  {md_path.name} ({page_count} pages, ocr_pages={ocr_pages}, {converter_str})")
     if needs_ocr_check and engine != "docling" and ocr_pages == 0:
@@ -409,7 +399,10 @@ def convert_one(
 
 def _convert_task(task, **options):
     pdf_path, meta, _ = task
-    return convert_one(pdf_path, meta, **options)
+    try:
+        return convert_one(pdf_path, meta, **options)
+    except RuntimeError as exc:
+        return {"slug": pdf_path.stem, "status": "failed", "error": str(exc)}
 
 
 def _serial_worker():
@@ -419,7 +412,7 @@ def _serial_worker():
     for name, meta, _ in request["tasks"][:20]:
         try:
             with redirect_stdout(sys.stderr):
-                result = convert_one(Path(name), meta, **request["options"])
+                result = _convert_task((Path(name), meta, False), **request["options"])
         except (Exception, SystemExit) as exc:
             result = {"status": "failed", "error": type(exc).__name__, "slug": Path(name).stem}
         results.append(result)
@@ -439,14 +432,14 @@ def convert_batch_isolated(tasks, **options):
 
 def main(argv: list[str] | None = None) -> int:
     apply_cpu_guard()
-    ap = argparse.ArgumentParser(description="Convert local PDFs into page-anchored Obsidian Markdown with auto local OCR.")
+    ap = argparse.ArgumentParser(description="Convert local PDFs into page-anchored Markdown with auto local OCR.")
     ap.add_argument("--pdf", action="append", default=[], help="PDF path to convert (repeatable)")
     ap.add_argument("--manifest", help="Optional JSON manifest matching fetch_oa.py schema")
     ap.add_argument("--papers-dir", default=default_papers_dir(), help="Papers directory (default: $LJ_PAPERS_DIR or ./papers)")
     ap.add_argument("--engine", choices=["pymupdf", "docling"], default="pymupdf", help="Extraction engine (default: pymupdf)")
     ap.add_argument("--ocr", choices=["auto", "always", "off"], default="auto", help="Local RapidOCR policy for low-text pages (default: auto)")
     ap.add_argument("--max-ocr-pages", type=int, default=40, help="Max pages to OCR per file when --ocr auto/always (0=unlimited, default: 40)")
-    ap.add_argument("--overwrite", action="store_true", help="Overwrite existing .md files")
+    ap.add_argument("--overwrite", action="store_true", help="Regenerate an intact unmodified extraction of the same PDF")
     ap.add_argument("--profile", choices=("fast", "forensic"), default="fast")
     ap.add_argument("--workers", type=int, default=recommended_pdf_workers())
     args = ap.parse_args(argv)
@@ -480,10 +473,10 @@ def main(argv: list[str] | None = None) -> int:
         for (_, _, log), res in zip(batch, output):
             results.append(res)
             if log and res["status"] == "converted":
-                ledger.parent.mkdir(parents=True, exist_ok=True)
-                with ledger.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"event": "pdf_to_md", **res}, ensure_ascii=False) + "\n")
+                append_provenance(ledger, {"event": "pdf_to_md", **res})
 
+    if not tasks:
+        ap.error("no matching local PDF files")
     pending = list(tasks.values())
     if len(pending) <= 1:
         record(pending, map(convert, pending))
@@ -509,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     failures = [r for r in results if r["status"] == "failed"]
     for result in failures:
         print(f"[CONV-FAIL] {result['slug']}: {result['error']}", file=sys.stderr)
-    return int(bool(failures))
+    return 49 if any("409" in item["error"] for item in failures) else int(bool(failures))
 
 
 if __name__ == "__main__":

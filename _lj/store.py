@@ -89,16 +89,39 @@ def atomic_write(path: Path, content: str | bytes, expected_sha256: str) -> str:
     path = Path(path)
     data = content.encode("utf-8") if isinstance(content, str) else content
     proposed = hashlib.sha256(data).hexdigest()
+    return _commit(path, expected_sha256, proposed, lambda stream: stream.write(data))
+
+
+def copy_frozen(source: Path, target: Path, sha256: str) -> str:
+    """Install verified bytes once. A different object with the same name is a conflict."""
+    import shutil
+    if not isinstance(sha256, str) or len(sha256) != 64:
+        raise ValueError("expected the verified source digest")
+
+    def stage(stream):
+        with source.open("rb") as reader:
+            shutil.copyfileobj(reader, stream, length=1024 * 1024)
+        stream.flush()
+        if sha256_file(Path(stream.name)) != sha256:
+            raise RuntimeError("CAS 409 Conflict: source changed during copy")
+
+    return _commit(target, "missing", sha256, stage, deduplicate=True)
+
+
+def _commit(path, expected_sha256, proposed, stage, *, deduplicate=False):
     tmp = None
     with writer_lock(path, suffix="commit-lock"):
-        if digest_or_missing(path) != expected_sha256:
+        current = digest_or_missing(path)
+        if deduplicate and current == proposed:
+            return proposed
+        if current != expected_sha256:
             raise RuntimeError("CAS 409 Conflict: stale snapshot")
         if expected_sha256 == proposed:
             return proposed
         try:
             with tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False) as stream:
                 tmp = Path(stream.name)
-                stream.write(data)
+                stage(stream)
                 stream.flush()
                 os.fsync(stream.fileno())
             if expected_sha256 == "missing":

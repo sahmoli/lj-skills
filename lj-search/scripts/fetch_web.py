@@ -37,7 +37,7 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, str(SHARED_DIR))
 
-from corpus_schema import append_provenance, sha256_bytes, sha256_file, slugify_paper  # noqa: E402
+from corpus_schema import append_provenance, sha256_bytes, slugify_paper  # noqa: E402
 from deepseek_tools import deepseek_fetch, has_deepseek_api_key, is_forbidden_url  # noqa: E402
 
 from cpu_guard import recommended_io_workers
@@ -100,6 +100,7 @@ def fetch_web_item(
     year: int | None = None,
     backend: str = "auto",
     overwrite: bool = False,
+    expected_sha256: str = "missing",
     timeout: int = 35,
 ) -> dict[str, Any]:
     clean_u = (url or "").strip()
@@ -173,7 +174,10 @@ def fetch_web_item(
     with writer_lock(md_path):
         if md_path.exists() and not overwrite:
             return {"url": clean_u, "slug": eff_slug, "status": "skipped_exists", "path": str(md_path)}
-        atomic_write(md_path, raw_bytes, sha256_file(md_path) if md_path.exists() else "missing")
+        try:
+            atomic_write(md_path, raw_bytes, expected_sha256 if overwrite else "missing")
+        except RuntimeError:
+            return {"status": "conflict", "code": 409}
         append_provenance(out_dir / "_provenance.jsonl", {
             "ts": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
             "slug": eff_slug,
@@ -206,7 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", default=default_web_dir(), help="Target web corpus directory (default: $LJ_PAPERS_DIR/../web or ./web)")
     ap.add_argument("--backend", choices=["auto", "deepseek", "defuddle"], default="defuddle", help="Fetcher (external provider requires --allow-agent)")
     ap.add_argument("--timeout", type=int, default=35, help="Per-URL timeout in seconds (default: 35)")
-    ap.add_argument("--overwrite", action="store_true", help="Overwrite existing Markdown files")
+    ap.add_argument("--overwrite", action="store_true", help="Replace one reviewed web extract")
+    ap.add_argument("--expected-sha256", help="Digest captured at review time for --overwrite")
     ap.add_argument("--workers", type=int, default=min(6, recommended_io_workers()))
     external_args(ap, agents=True)
     args = ap.parse_args(argv)
@@ -237,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
     if not tasks:
         ap.error("Provide --url <https://...> and/or --manifest <manifest.json> with kind=='web' items.")
 
+    if args.overwrite and (len(tasks) != 1 or not re.fullmatch("[0-9a-f]{64}", args.expected_sha256 or "")):
+        ap.error("--overwrite requires one destination and its reviewed --expected-sha256")
     out_dir = Path(args.out_dir)
     def fetch(t):
         if is_unsafe_or_forbidden_url(t["url"]):
@@ -244,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with transport().pace(t["url"], interval=.35, timeout=args.timeout):
                 return fetch_web_item(**t, out_dir=out_dir, backend=args.backend,
-                                      overwrite=args.overwrite, timeout=args.timeout)
+                                      overwrite=args.overwrite, expected_sha256=args.expected_sha256, timeout=args.timeout)
         except TimeoutError:
             return {"url": redact_source_url(t["url"]), "status": "failed", "error": "host pacing timeout"}
 
@@ -252,7 +259,9 @@ def main(argv: list[str] | None = None) -> int:
         results = list(workers.map(fetch, tasks))
     print(json.dumps({"out_dir": str(out_dir), "results": results}, ensure_ascii=False, indent=2))
     ok_cnt = sum(1 for r in results if r["status"] in ("ok", "skipped_exists"))
-    return 0 if ok_cnt > 0 else 1
+    if any(r["status"] == "conflict" for r in results):
+        return 49
+    return 0 if ok_cnt == len(results) else 11 if ok_cnt else 1
 
 
 if __name__ == "__main__":

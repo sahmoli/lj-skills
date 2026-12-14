@@ -191,8 +191,14 @@ class FetchTests(unittest.TestCase):
             state_path = root / "_acquisition" / "fetch-state.json"
             state = FetchStateStore(state_path, defer_json_flush=True)
             pdf = root / "known.pdf"
-            pdf.write_bytes(b"verified fixture")
             doi = "10.1000/example"
+            import pymupdf
+            with pymupdf.open() as document:
+                page = document.new_page()
+                page.insert_text((40, 45), "Forest resilience in dry systems\nDOI: " + doi +
+                                 "\nAbstract\n" + "Observed trees after a dry year.\n" * 8)
+                data = document.tobytes()
+            pdf.write_bytes(data.replace(b"%%EOF", b"%" + b"a"*22000 + b"\n%%EOF"))
             state.update(doi, "verified_main", doi=doi, slug="known", artifact_path=str(pdf), sha256=sha256_file(pdf))
             self.assertFalse(state_path.exists())
             with closing(sqlite3.connect(state.db_path)) as db:
@@ -201,6 +207,25 @@ class FetchTests(unittest.TestCase):
             self.assertEqual(json.loads(state_path.read_bytes())["items"][doi]["state"], "verified_main")
             with patch.object(fetch, "batch_enrich_items", side_effect=AssertionError("network before disk")):
                 self.assertEqual(fetch.main(["--online", "--privacy", "published", "--doi", doi, "--out-dir", tmp]), 0)
+
+    def test_article_identifier_is_not_a_reference_and_notes_survive_retries(self):
+        fixture = ("<article><front><article-meta><article-id pub-id-type='doi'>10.9999/other</article-id>"
+                   "</article-meta></front><body><sec><title>Results</title><p>Data.</p></sec></body>"
+                   "<back><ref-list><ref><doi>10.9999/target</doi></ref></ref-list></back></article>")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def render(body):
+                return fetch.render_xml_markdown(body.encode(), {"doi": "10.9999/target"}, root,
+                                                 "paper", "https://example.org", "fixture")
+            self.assertIsNone(render(fixture))
+            target = fixture.replace("other", "target")
+            self.assertIsNone(render(target.replace("<article>", "<article article-type='correction'>")))
+            self.assertTrue(render(target))
+            md = root / "paper.md"
+            annotated = md.read_bytes() + b"New annotation"
+            md.write_bytes(annotated)
+            self.assertIsNone(render(target))
+            self.assertEqual(md.read_bytes(), annotated)
 
     def test_manifest_hints_skip_known_openalex_and_batch_only_missing(self):
         work = {"id": "https://openalex.org/W1", "doi": "https://doi.org/10.1000/known",

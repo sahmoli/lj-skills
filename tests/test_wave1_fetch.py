@@ -134,7 +134,7 @@ class WaveOne(unittest.TestCase):
         self.assertFalse(breaker.available(prefix))
         self.assertGreater(breaker.wait_hint(prefix), 0)
 
-    def test_registry_batches_and_stage0_no_network(self):
+    def test_registry_batches_and_stage0_rejects_forged_receipt(self):
         def responses(url, **kwargs):
             if "openalex" in url:
                 values = parse_qs(urlsplit(url).query)["filter"][0].removeprefix("doi:").split("|")
@@ -159,8 +159,14 @@ class WaveOne(unittest.TestCase):
             state = FetchStateStore(root / "_acquisition" / "fetch-state.json")
             doi = "10.1000/test"
             state.update(doi, "verified_main", doi=doi, slug=slug, artifact_path=str(pdf), sha256=sha256_file(pdf))
-            with patch.object(fetch, "batch_enrich_items", side_effect=AssertionError("network before Stage 0")):
+            # Recomputing a hash of non-PDF bytes must never assert identity.
+            # Stop before the real registry. The valid PDF case lives in FetchTests.
+            with patch.object(fetch, "batch_enrich_items", return_value=[]) as enrich:
                 self.assertEqual(fetch.main(["--online", "--privacy", "published", "--doi", doi, "--out-dir", tmp]), 0)
+                self.assertEqual(enrich.call_args.args[0][0]["doi"], doi)
+                report = json.loads((root / "_acquisition" / "acquisition-report.json").read_bytes())
+                self.assertEqual(report["summary"]["existing_verified"], 0)
+                self.assertEqual(pdf.read_bytes(), b"verified fixture")
 
     def test_cloud_versions_and_complete_xml_tables(self):
         def listing(url, **kwargs):

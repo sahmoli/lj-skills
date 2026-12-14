@@ -42,6 +42,21 @@ class HardBoundary(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.d = Path(tmp.name)
 
+    def test_verified_copy_is_bounded_by_source_and_never_clobbers(self):
+        src, dest = self.d / "source", self.d / "dest"
+        src.write_bytes(b"verified source")
+        expected = store.sha256_file(src)
+        self.assertEqual(store.copy_frozen(src, dest, expected), expected)
+        self.assertEqual(store.copy_frozen(src, dest, expected), expected)
+        src.write_bytes(b"new file")
+        with self.assertRaisesRegex(RuntimeError, "409"):
+            store.copy_frozen(src, dest, store.sha256_file(src))
+        new = self.d / "second"
+        with self.assertRaisesRegex(RuntimeError, "409"):
+            store.copy_frozen(src, new, expected)
+        self.assertFalse(new.exists())
+        self.assertEqual(store.sha256_file(dest), expected)
+
     def test_two_writers_one_original_snapshot(self):
         doc = self.d / "file.md"
         doc.write_bytes(b"original")

@@ -47,6 +47,22 @@ class PdfPipeline(unittest.TestCase):
                 convert_one(pdf,{})
             self.assertEqual(original, md.read_bytes())
 
+    def test_changed_markdown_is_not_a_disposable_extract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "source with spaces.pdf"
+            md = pdf.with_suffix(".md")
+            pdf.write_bytes(b"source")
+            with patch("pdf_to_md.extract_pages_pymupdf", return_value=(["A", "B"], "fixture", 0)):
+                convert_one(pdf, {})
+                original = md.read_bytes()
+                self.assertIn(b"(source%20with%20spaces.pdf#page=2)", original)
+                annotated = original + b"\nMy interpretation.\n"
+                md.write_bytes(annotated)
+                for overwrite in (False, True):
+                    with self.assertRaisesRegex(RuntimeError, "409"):
+                        convert_one(pdf, {}, overwrite=overwrite)
+                    self.assertEqual(md.read_bytes(), annotated)
+
     def test_concurrent_state_processes_preserve_both_dois(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)/"fetch-state.json"
