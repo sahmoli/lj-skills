@@ -1,0 +1,392 @@
+{
+  "v": 1,
+  "recipes": {
+    "WF01": [
+      {
+        "id": "question",
+        "op": "frame",
+        "after": []
+      },
+      {
+        "id": "search",
+        "op": "discover",
+        "after": [
+          "question"
+        ]
+      },
+      {
+        "id": "obtain",
+        "op": "acquire",
+        "after": [
+          "search"
+        ],
+        "before": "scope",
+        "each": "work"
+      },
+      {
+        "id": "read",
+        "op": "inspect",
+        "after": [
+          "obtain"
+        ],
+        "each": "work"
+      },
+      {
+        "id": "test",
+        "op": "quote",
+        "after": [
+          "read"
+        ],
+        "each": "work",
+        "checks": [
+          "source-bytes",
+          "quote-location"
+        ]
+      },
+      {
+        "id": "design",
+        "op": "design",
+        "after": [
+          "question",
+          "test"
+        ],
+        "before": "question"
+      },
+      {
+        "id": "feasibility",
+        "op": "design",
+        "after": [
+          "design"
+        ],
+        "checks": [
+          "probe-or-justified-exemption",
+          "stop-rule"
+        ]
+      },
+      {
+        "id": "proposal",
+        "op": "write",
+        "after": [
+          "feasibility"
+        ]
+      },
+      {
+        "id": "check",
+        "op": "cite",
+        "after": [
+          "proposal"
+        ],
+        "checks": [
+          "identity",
+          "support-review"
+        ]
+      }
+    ],
+    "WF02": [
+      {
+        "id": "query",
+        "op": "frame",
+        "after": []
+      },
+      {
+        "id": "search",
+        "op": "discover",
+        "after": [
+          "query"
+        ],
+        "each": "query"
+      },
+      {
+        "id": "obtain",
+        "op": "acquire",
+        "after": [
+          "search"
+        ],
+        "before": "scope",
+        "each": "work"
+      },
+      {
+        "id": "reconcile",
+        "op": "inspect",
+        "after": [
+          "obtain"
+        ],
+        "checks": [
+          "acquisition-coverage",
+          "metadata-only"
+        ]
+      },
+      {
+        "id": "read",
+        "op": "quote",
+        "after": [
+          "reconcile"
+        ],
+        "before": "corpus",
+        "each": "work",
+        "checks": [
+          "source-bytes",
+          "quote-location"
+        ]
+      },
+      {
+        "id": "matrix",
+        "op": "synthesize",
+        "after": [
+          "read"
+        ],
+        "checks": [
+          "independence-review",
+          "counterevidence"
+        ]
+      },
+      {
+        "id": "verify",
+        "op": "cite",
+        "after": [
+          "matrix",
+          "read"
+        ],
+        "checks": [
+          "identity",
+          "support-review"
+        ]
+      },
+      {
+        "id": "view",
+        "op": "view",
+        "after": [
+          "verify"
+        ]
+      }
+    ],
+    "WF03": [
+      {
+        "id": "design",
+        "op": "design",
+        "after": []
+      },
+      {
+        "id": "estimate",
+        "op": "ledger",
+        "after": [
+          "design"
+        ],
+        "before": "scope"
+      },
+      {
+        "id": "recompute",
+        "op": "numbers",
+        "after": [
+          "estimate"
+        ],
+        "checks": [
+          "parent-bytes",
+          "sample-map",
+          "analysis-replay"
+        ]
+      },
+      {
+        "id": "text",
+        "op": "write",
+        "after": [
+          "recompute"
+        ],
+        "before": "claim"
+      },
+      {
+        "id": "figure",
+        "op": "figure",
+        "after": [
+          "recompute"
+        ],
+        "before": "claim",
+        "checks": [
+          "render",
+          "layout",
+          "accessibility"
+        ]
+      },
+      {
+        "id": "trace",
+        "op": "bind",
+        "after": [
+          "text",
+          "figure",
+          "recompute"
+        ],
+        "checks": [
+          "keyed-results",
+          "version-drift"
+        ]
+      },
+      {
+        "id": "check",
+        "op": "cite",
+        "after": [
+          "trace"
+        ],
+        "checks": [
+          "identity",
+          "support-review"
+        ]
+      }
+    ],
+    "WF04": [
+      {
+        "id": "permit",
+        "op": "review",
+        "after": [],
+        "before": "permission",
+        "checks": [
+          "processing-permit",
+          "isolation"
+        ]
+      },
+      {
+        "id": "audit",
+        "op": "cite",
+        "after": [
+          "permit"
+        ],
+        "checks": [
+          "identity",
+          "support-review"
+        ]
+      },
+      {
+        "id": "classify",
+        "op": "review",
+        "after": [
+          "permit",
+          "audit"
+        ]
+      },
+      {
+        "id": "fit",
+        "op": "venue",
+        "after": [
+          "classify"
+        ]
+      },
+      {
+        "id": "response",
+        "op": "write",
+        "after": [
+          "classify",
+          "fit"
+        ],
+        "before": "disposition"
+      },
+      {
+        "id": "trace",
+        "op": "bind",
+        "after": [
+          "response",
+          "classify"
+        ],
+        "checks": [
+          "keyed-results",
+          "version-drift"
+        ]
+      },
+      {
+        "id": "check",
+        "op": "cite",
+        "after": [
+          "trace"
+        ],
+        "checks": [
+          "identity",
+          "support-review"
+        ]
+      }
+    ],
+    "WF05": [
+      {
+        "id": "input",
+        "op": "inspect",
+        "after": [],
+        "checks": [
+          "author-seed-or-impersonal-use"
+        ]
+      },
+      {
+        "id": "read",
+        "op": "quote",
+        "after": [
+          "input"
+        ],
+        "each": "work",
+        "checks": [
+          "source-bytes",
+          "quote-location"
+        ]
+      },
+      {
+        "id": "concept",
+        "op": "concept",
+        "after": [
+          "read"
+        ]
+      },
+      {
+        "id": "deliver",
+        "op": "slides",
+        "after": [
+          "concept"
+        ],
+        "before": "authorship",
+        "choices": [
+          "slides",
+          "web"
+        ],
+        "checks": [
+          "render",
+          "layout",
+          "accessibility"
+        ]
+      },
+      {
+        "id": "check",
+        "op": "cite",
+        "after": [
+          "deliver",
+          "read"
+        ],
+        "checks": [
+          "identity",
+          "support-review"
+        ]
+      }
+    ]
+  },
+  "ops": {
+    "frame": "lj-question",
+    "design": "lj-question",
+    "discover": "lj-search",
+    "acquire": "lj-search",
+    "inspect": "lj-read",
+    "quote": "lj-read",
+    "synthesize": "lj-synthesis",
+    "view": "lj-synthesis",
+    "ledger": "lj-analyze",
+    "numbers": "lj-analyze",
+    "write": "lj-write",
+    "bind": "lj-write",
+    "cite": "lj-cite",
+    "review": "lj-review",
+    "venue": "lj-review",
+    "panel": "lj-panel",
+    "concept": "lj-concept",
+    "figure": "lj-figure",
+    "slides": "lj-slides",
+    "web": "lj-web"
+  },
+  "aliases": {
+    "lj-design": "design",
+    "lj-fetch": "acquire",
+    "lj-journal": "venue",
+    "lj-workflow": "plan"
+  }
+}
