@@ -54,7 +54,8 @@ if str(SHARED_DIR) not in sys.path:
 
 from cpu_guard import recommended_io_workers
 from cli_runner import log_stage_telemetry  # noqa: E402
-from deepseek_tools import compress_search_query, deepseek_search, has_deepseek_api_key  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from provider_tools import compress_search_query, deepseek_search, has_deepseek_api_key  # noqa: E402
 from local_cache import ENTITY_TTL, SEARCH_TTL, SampleCache, metadata_get
 from transport import transport
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper  # noqa: E402

@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Blind Parallel 4-Lineage Multi-Search Framer & Query Hygiene Compiler (`lj-search` v4.0).
-
-Zero third-party dependencies (Python stdlib only).
-Executes truly independent, zero-shared-context framing across 4 heterogeneous model lineages:
-  1. Primary    — Headless Agent CLI (`$LJ_AGENT_BIN`, `$LJ_MODEL_FAST`, or `--primary-frame`)
-  2. Codex      — OpenAI Codex CLI (`$LJ_CODEX_MODEL`, `--ignore-user-config --ephemeral --sandbox read-only`)
-  3. Grok       — Grok CLI (`$LJ_GROK_MODEL`; gracefully skipped if unavailable)
-  4. OpenCode   — OpenCode CLI (`$LJ_OPENCODE_MODEL`, isolated read-only config, hard timeout)
-
-Compiles merged, hygiene-cleaned, language-routed `query-plan.json` (default budget: 12–18 queries)
-plus ready-to-paste CNKI / monograph retrieval cards, enforcing Privacy Gate 0.
-"""
+"""Compile supplied query frames locally. Optional processors require separate permission."""
 from __future__ import annotations
 
 import argparse
@@ -22,14 +11,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
-import tempfile
 import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from _lj.policy import Denied, PUBLIC, boundary, external_args, public_json, require_external
+from _lj.policy import PUBLIC, boundary, external_args, public_json, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -38,8 +25,10 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
 from cpu_guard import recommended_io_workers
-from deepseek_tools import JSONChatError, deepseek_json_chat, gemini_json_chat, grok_json_chat, openai_json_chat
-from cli_runner import CLI_CANCEL_EVENT, DEFAULT_GROK_MODEL, log_stage_telemetry, run_grok_prompt, run_isolated_cli, run_opencode_prompt  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from provider_tools import JSONChatError, deepseek_json_chat, gemini_json_chat, grok_json_chat, openai_json_chat
+from cli_runner import (CLI_CANCEL_EVENT, log_stage_telemetry, run_agy_prompt, run_grok_prompt,
+                        run_isolated_cli, run_opencode_prompt)
 
 DEAD_ZH_SUFFIX_RE = re.compile(r"(?:研究|分析|探讨|综述|初探|浅析|试论|考察|进展|现状)+$")
 DEAD_EN_PREFIX_RE = re.compile(r"^(?:a\s+|the\s+)?(?:study|research|analysis|review|investigation|survey)\s+(?:of|on|into|about)\s+", re.IGNORECASE)
@@ -146,74 +135,6 @@ def extract_json_object(raw_text: str) -> dict[str, Any] | None:
         return None
 
 
-def _resolve_agy_bin() -> str | None:
-    env_bin = os.environ.get("AGY_BIN", "").strip()
-    if env_bin and Path(env_bin).is_file():
-        return env_bin
-    if os.name == "nt":
-        local_app = os.environ.get("LOCALAPPDATA", "")
-        cand = Path(os.environ.get("LJ_AGENT_BIN", ""))
-        if cand.is_file():
-            return str(cand)
-    return shutil.which(os.environ.get("LJ_AGENT_CLI_NAME", "claude"))
-
-
-def _resolve_opencode_bin() -> str | None:
-    env_bin = os.environ.get("OPENCODE_BIN", "").strip()
-    if env_bin and Path(env_bin).is_file():
-        return env_bin
-    if os.name == "nt":
-        backup_dir = Path.home() / ".cache" / "opencode-cli-backup"
-        pinned = backup_dir / "opencode-2.0.32-win-x64-baseline.exe"
-        if pinned.is_file():
-            return str(pinned)
-        cmd = shutil.which("opencode.cmd")
-        if cmd:
-            cmd_dir = Path(cmd).resolve().parent
-            for rel in (
-                r"node_modules\@opencode\cli\bin\opencode.exe",
-                r"node_modules\@opencode\cli\node_modules\@opencode\cli-windows-x64\bin\opencode.exe",
-            ):
-                p = cmd_dir / rel
-                if p.is_file():
-                    return str(p)
-        appdata = os.environ.get("APPDATA", "")
-        if appdata:
-            p = Path(appdata) / r"npm\node_modules\@opencode\cli\bin\opencode.exe"
-            if p.is_file():
-                return str(p)
-    return shutil.which("opencode.exe") or shutil.which("opencode")
-
-
-def _resolve_codex_cmd() -> list[str] | None:
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA", "")
-        js = Path(appdata) / "npm" / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
-        node = shutil.which("node.exe") or shutil.which("node")
-        if js.is_file() and node:
-            return [node, str(js)]
-    c = shutil.which("codex.exe") or shutil.which("codex") or shutil.which("codex.cmd")
-    return [c] if c else None
-
-
-def _resolve_grokbot_cmd() -> list[str] | None:
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA", "")
-        for rel in (
-            r"npm\node_modules\@grokbot\cli\bin\grokbot.js",
-            r"npm\node_modules\grokbot\bin\grokbot.js",
-        ):
-            js = Path(appdata) / rel
-            node = shutil.which("node.exe") or shutil.which("node")
-            if js.is_file() and node:
-                return [node, str(js)]
-    g = shutil.which("grokbot.cmd") or shutil.which("grokbot")
-    return [g] if g else None
-
-
-_CLI_RUNNERS = (run_isolated_cli, run_opencode_prompt, run_grok_prompt)
-
-
 def _valid_frame(frame):
     return isinstance(frame, dict) and isinstance(frame.get("queries"), list) and any(
         isinstance(query, dict) and isinstance(query.get("phrases"), list)
@@ -221,23 +142,35 @@ def _valid_frame(frame):
         for query in frame["queries"])
 
 
-def _frame_lineage(lineage, prompt, timeout, runner, runner_args, api, key_env, model):
+def _frame_lineage(lineage, prompt, timeout, model, effort):
+    """No re-routing. Application errors and arbitrary provider output are not telemetry."""
     start = time.monotonic()
-    if api and os.environ.get(key_env, "").strip() and (run_isolated_cli, run_opencode_prompt, run_grok_prompt) == _CLI_RUNNERS:
+    meta = dict(lineage=lineage, model=model, status="unavailable", frame=None)
+    rest = {"openai": openai_json_chat, "deepseek": deepseek_json_chat,
+            "gemini": gemini_json_chat, "xai": grok_json_chat}
+    if lineage in rest:
         try:
-            options = {"model": model} if model else {}
-            frame = api("Return a single JSON object matching the user's framing schema.", prompt,
-                        max_tokens=4096, timeout=min(timeout, 15), retries=0, **options)
-            if _valid_frame(frame):
-                return {"lineage": lineage, "model": model or lineage + "-rest", "status": "ok",
-                        "elapsed_sec": time.monotonic() - start, "frame": frame}
+            frame = rest[lineage]("Return a single JSON object matching the requested framing schema.",
+                                  prompt, model=model, max_tokens=4096, timeout=timeout, retries=0)
         except JSONChatError:
-            pass
-    cancel = CLI_CANCEL_EVENT.get()
-    elapsed = time.monotonic() - start
-    if (cancel and cancel.is_set()) or elapsed >= timeout:
-        return {"lineage": lineage, "model": model or "", "status": "timeout", "frame": None}
-    return runner(*runner_args, max(1, int(timeout - elapsed)))
+            return meta
+    elif lineage == "codex":
+        executable = shutil.which("codex")
+        if not executable:
+            return meta
+        cmd = [executable, "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"',
+               "--ignore-user-config", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "-"]
+        result = run_isolated_cli(cmd, timeout_sec=timeout, stdin_text=prompt)
+        frame = extract_json_object(result["stdout"]) if result["returncode"] == 0 else None
+    else:
+        run = {"agent": run_agy_prompt, "grok": run_grok_prompt, "opencode": run_opencode_prompt}[lineage]
+        result = run(prompt, model=model, timeout_sec=timeout)
+        if not result["ok"]:
+            return {**meta, "status": result["status"]}
+        frame = extract_json_object(result["text"])
+    if not _valid_frame(frame):
+        return {**meta, "status": "invalid"}
+    return {**meta, "frame": frame, "status": "ok", "elapsed_sec": time.monotonic() - start}
 
 
 def _collect_frames(jobs, results, quorum_wait, timeout):
@@ -286,96 +219,6 @@ def _collect_frames(jobs, results, quorum_wait, timeout):
             thread.join(timeout=max(0, cleanup_deadline - time.monotonic()))
     results.extend({"lineage": name, "status": "quorum-skipped" if enough else "timeout", "frame": None}
                    for name in sorted(pending))
-
-
-def _run_hydrogen_framer(prompt: str, model: str, timeout_sec: int) -> dict[str, Any]:
-    agy = _resolve_agy_bin()
-    if not agy:
-        return {"lineage": "hydrogen", "model": model, "status": "unavailable", "error": "agent CLI binary not found", "frame": None}
-    res = run_isolated_cli([agy, "-p", "-m", model, prompt], timeout_sec=timeout_sec)
-    frame = extract_json_object(res.get("stdout") or "")
-    if res["returncode"] == 0 and frame:
-        return {"lineage": "hydrogen", "model": model, "status": "ok", "elapsed_sec": res["elapsed_sec"], "frame": frame}
-    if res.get("timed_out"):
-        return {"lineage": "hydrogen", "model": model, "status": "timeout", "elapsed_sec": timeout_sec, "error": f"timeout>{timeout_sec}s", "frame": None}
-    return {"lineage": "hydrogen", "model": model, "status": "error", "elapsed_sec": res["elapsed_sec"], "error": (res.get("stderr") or res.get("stdout") or f"exit={res['returncode']}")[:240], "frame": None}
-
-
-def _run_codex_framer(prompt: str, model: str, effort: str, timeout_sec: int) -> dict[str, Any]:
-    cmd_base = _resolve_codex_cmd()
-    if not cmd_base:
-        return {"lineage": "codex", "model": model, "status": "unavailable", "error": "codex CLI not found", "frame": None}
-    cmd = [
-        *cmd_base, "exec",
-        "-m", model,
-        "-c", f'model_reasoning_effort="{effort}"',
-        "--ignore-user-config",
-        "--ephemeral",
-        "--sandbox", "read-only",
-        "--skip-git-repo-check",
-        "-",
-    ]
-    res = run_isolated_cli(cmd, timeout_sec=timeout_sec, stdin_text=prompt)
-    frame = extract_json_object(res.get("stdout") or "")
-    if res["returncode"] == 0 and frame:
-        return {"lineage": "codex", "model": f"{model}·{effort}", "status": "ok", "elapsed_sec": res["elapsed_sec"], "frame": frame}
-    if res.get("timed_out"):
-        return {"lineage": "codex", "model": f"{model}·{effort}", "status": "timeout", "elapsed_sec": timeout_sec, "error": f"timeout>{timeout_sec}s", "frame": None}
-    return {"lineage": "codex", "model": f"{model}·{effort}", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": (res.get("stderr") or res.get("stdout") or f"exit={res['returncode']}")[:240], "frame": None}
-
-
-def _run_grok_framer(prompt: str, bot_name: str, timeout_sec: int, grok_model: str = DEFAULT_GROK_MODEL) -> dict[str, Any]:
-    # Prefer fast, zero-port-9333 headless `grok -p` (`effort=low`, tools stripped)
-    g_res = run_grok_prompt(prompt, model=grok_model, effort="low", timeout_sec=timeout_sec, search_only=False)
-    if g_res["status"] != "unavailable":
-        frame = extract_json_object(g_res.get("text") or "")
-        if g_res["ok"] and frame:
-            return {"lineage": "grok", "model": f"{grok_model}·low", "status": "ok", "elapsed_sec": g_res["elapsed_sec"], "frame": frame}
-        if g_res["status"] == "timeout":
-            return {"lineage": "grok", "model": f"{grok_model}·low", "status": "timeout", "elapsed_sec": timeout_sec, "error": g_res["error"], "frame": None}
-        return {"lineage": "grok", "model": f"{grok_model}·low", "status": "error", "elapsed_sec": g_res["elapsed_sec"], "error": g_res["error"], "frame": None}
-
-    # Legacy fallback: Grok Bot desktop (`grokbot`, skipped cleanly if port 9333 closed)
-    cmd_base = _resolve_grokbot_cmd()
-    if not cmd_base:
-        return {"lineage": "grok", "model": bot_name, "status": "unavailable", "error": "grok and grokbot CLIs not found", "frame": None}
-    tmp_dir = Path(tempfile.mkdtemp(prefix="ljsearch_grok_"))
-    try:
-        probe = run_isolated_cli([*cmd_base, "bots"], timeout_sec=6, cwd=tmp_dir)
-        if probe["returncode"] != 0:
-            return {"lineage": "grok", "model": bot_name, "status": "skipped", "error": "Grok Bot desktop not running", "frame": None}
-        pf = tmp_dir / "frame_prompt.txt"
-        pf.write_text(prompt, encoding="utf-8")
-        res = run_isolated_cli(
-            [*cmd_base, "ask", bot_name, "--file", str(pf), "Read frame_prompt.txt and output ONLY the JSON object."],
-            timeout_sec=timeout_sec,
-            cwd=tmp_dir,
-        )
-        frame = extract_json_object(res.get("stdout") or "")
-        if res["returncode"] == 0 and frame:
-            return {"lineage": "grok", "model": bot_name, "status": "ok", "elapsed_sec": res["elapsed_sec"], "frame": frame}
-        if res.get("timed_out"):
-            return {"lineage": "grok", "model": bot_name, "status": "timeout", "elapsed_sec": timeout_sec, "error": f"timeout>{timeout_sec}s", "frame": None}
-        return {"lineage": "grok", "model": bot_name, "status": "error", "elapsed_sec": res["elapsed_sec"], "error": (res.get("stderr") or res.get("stdout") or f"exit={res['returncode']}")[:240], "frame": None}
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-def _run_deepseek_framer(prompt: str, model: str, timeout_sec: int) -> dict[str, Any]:
-    ds_res = run_opencode_prompt(prompt, model=model, timeout_sec=timeout_sec, allow_websearch=False)
-    if ds_res["status"] == "unavailable":
-        return {"lineage": "deepseek", "model": model, "status": "unavailable", "error": ds_res["error"], "frame": None}
-    frame = extract_json_object(ds_res.get("text") or "")
-    if ds_res["ok"] and frame:
-        return {"lineage": "deepseek", "model": model, "status": "ok", "elapsed_sec": ds_res["elapsed_sec"], "frame": frame}
-    return {
-        "lineage": "deepseek",
-        "model": model,
-        "status": ds_res["status"] if ds_res["status"] == "timeout" else "error",
-        "elapsed_sec": ds_res["elapsed_sec"],
-        "error": ds_res["error"] or "invalid JSON from deepseek",
-        "frame": None,
-    }
 
 
 def _norm_key(text: str) -> str:
@@ -566,17 +409,18 @@ def compile_query_plan(
 
 @boundary
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Blind 4-lineage Multi-Search framer & query hygiene compiler (`lj-search` v4.0).")
+    ap = argparse.ArgumentParser(description="Independent query frame compiler (`lj-search` v4.0).")
     ap.add_argument("--topic", required=True, help="Research topic or core question")
     ap.add_argument("--scope", default="", help="Optional scope / discipline focus hint")
     ap.add_argument("--languages", default="", help="Optional regional archival languages hint (e.g. 'en,zh,fr')")
     ap.add_argument("--primary-frame", default="", help="Optional path to pre-generated JSON frame from current active primary session")
-    ap.add_argument("--lineages", default="hydrogen,codex,grok,deepseek", help="Comma-separated blind lineages to run in parallel")
-    ap.add_argument("--hydrogen-model", default=os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"), help="Headless agent CLI model ID ($LJ_MODEL_FAST)")
-    ap.add_argument("--codex-model", default=os.environ.get("LJ_CODEX_MODEL", "o3-mini"), help="Codex model ID (default: $LJ_CODEX_MODEL)")
-    ap.add_argument("--codex-effort", default="medium", help="Codex reasoning effort (default: medium)")
-    ap.add_argument("--grok-bot", default=os.environ.get("LJ_GROK_BOT", "ResearchCheck"), help="Grok Bot target name")
-    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "deepseek/deepseek-chat"), help="OpenCode CLI model ID ($LJ_OPENCODE_MODEL)")
+    ap.add_argument("--lineages", default="primary", help="Comma-separated processor names. Default: local primary frame")
+    model_env = {"agent": "LJ_MODEL_FAST", "codex": "LJ_CODEX_MODEL", "grok": "LJ_GROK_MODEL",
+                 "opencode": "LJ_OPENCODE_MODEL", "deepseek": "LJ_DEEPSEEK_MODEL",
+                 "openai": "LJ_OPENAI_MODEL", "gemini": "LJ_GEMINI_MODEL", "xai": "LJ_GROK_REST_MODEL"}
+    for adapter, variable in model_env.items():
+        ap.add_argument(f"--{adapter}-model", default=os.environ.get(variable, ""), help=variable)
+    ap.add_argument("--codex-effort", choices=("low", "medium", "high"), default="medium")
     ap.add_argument("--timeout", type=int, default=55, help="Hard per-lineage timeout in seconds (default: 55)")
     ap.add_argument("--quorum-wait", type=float, default=18, help="Stop waiting for stragglers after this many seconds if two frames are valid")
     ap.add_argument("--max-queries", type=int, default=18, help="Max bounded executable queries in plan (default: 18)")
@@ -600,24 +444,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.timeout <= 0 or args.quorum_wait < 0:
         ap.error("--timeout must be positive and --quorum-wait cannot be negative")
-    adapters = {
-        "hydrogen": (_run_hydrogen_framer, (prompt, args.hydrogen_model), gemini_json_chat,
-                     "GEMINI_API_KEY", args.hydrogen_model),
-        "codex": (_run_codex_framer, (prompt, args.codex_model, args.codex_effort), openai_json_chat,
-                  "OPENAI_API_KEY", os.environ.get("LJ_OPENAI_MODEL")),
-        "deepseek": (_run_deepseek_framer, (prompt, args.deepseek_model), deepseek_json_chat,
-                     "DEEPSEEK_API_KEY", os.environ.get("LJ_DEEPSEEK_MODEL")),
-        "grok": (_run_grok_framer, (prompt, args.grok_bot), grok_json_chat,
-                 "XAI_API_KEY", os.environ.get("LJ_GROK_REST_MODEL")),
-    }
-    if set(remote) - adapters.keys():
-        raise Denied()
-    jobs = {name: (prompt, args.timeout, *adapters[name]) for name in remote}
+    if len(set(requested)) != len(requested) or set(remote) - model_env.keys():
+        ap.error("unknown or duplicate processor")
+    jobs = {}
+    for name in remote:
+        model = getattr(args, f"{name}_model")
+        if not model:
+            ap.error(f"supply --{name}-model or set {model_env[name]}")
+        jobs[name] = (prompt, args.timeout, model, args.codex_effort)
     _collect_frames(jobs, results, args.quorum_wait, args.timeout)
-
-    # Deterministic order: hydrogen, codex, grok, deepseek
-    order_rank = {"hydrogen": 0, "codex": 1, "grok": 2, "deepseek": 3}
-    results.sort(key=lambda r: order_rank.get(r.get("lineage", ""), 9))
+    results.sort(key=lambda row: row.get("lineage", ""))
+    if not any(_valid_frame(row.get("frame")) for row in results):
+        print("No usable frames", file=sys.stderr)
+        return 11
 
     plan = compile_query_plan(
         args.topic,
@@ -629,7 +468,12 @@ def main(argv: list[str] | None = None) -> int:
     plan["privacy"] = args.privacy
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    from _lj.store import atomic_write
+    try:
+        atomic_write(out_p, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", "missing")
+    except RuntimeError:
+        print("CAS 409: choose a new plan path", file=sys.stderr)
+        return 49
     for r in results:
         log_stage_telemetry(
             out_p.parent,

@@ -38,7 +38,7 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
         sys.path.insert(0, str(SHARED_DIR))
 
 from corpus_schema import append_provenance, sha256_bytes, slugify_paper  # noqa: E402
-from deepseek_tools import deepseek_fetch, has_deepseek_api_key, is_forbidden_url  # noqa: E402
+from provider_tools import deepseek_fetch, has_deepseek_api_key, is_forbidden_url  # noqa: E402
 
 from cpu_guard import recommended_io_workers
 from file_cas import atomic_write, writer_lock

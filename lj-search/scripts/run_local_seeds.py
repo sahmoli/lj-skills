@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""Canonical Fast Orthogonal Local Seed Runner for WF02 (`lj-search` v6.0, stdlib only).
-
-Runs alongside local discovery and any ChatGPT or Gemini Deep Research tasks,
-generating independent, low-latency seed reports:
-  1. DeepSeek V4.1-Flash (`deepseek/deepseek-chat`) — Chinese scholarship, seminal
-     Chinese lectures/essays/podcasts, cross-cultural classics, and CNKI terms (~20-40s).
-  2. Grok (`grok-4.7 · effort=low`) — Live web/practitioner/Substack/X frontier
-     signals using tool-locked `web_search` ONLY (zero shell/file/fetch tools exposed, ~30-60s).
-
-Design invariants:
-  - Enforces Privacy Gate 0 (`--privacy private` blocked unless `--allow-desensitized-concepts`).
-  - Zero-Anchoring prompts: never pre-plants author/book examples that bias recall.
-  - Compact output budget (3-4 crisp mechanism/tension bullets + 14-20 structured `**...**`
-    seed lines), validated immediately through `discover_sources.parse_seed_report`.
-  - Graceful soft-fail by default: a single engine timeout/offline state never blocks WF02.
-"""
+"""Optional seed generation for public topics. A local executable may contact a remote service."""
 from __future__ import annotations
 
 import argparse
@@ -38,7 +23,7 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
         sys.path.insert(0, _p)
 
 from cli_runner import DEFAULT_GROK_MODEL, log_stage_telemetry, run_grok_prompt, run_opencode_prompt  # noqa: E402
-from deepseek_tools import DEEPSEEK_DEFAULT_MODEL, deepseek_web_chat, has_deepseek_api_key  # noqa: E402
+from provider_tools import deepseek_web_chat  # noqa: E402
 from discover_sources import parse_seed_report  # noqa: E402
 
 
@@ -98,14 +83,20 @@ def normalize_seed_markdown(raw_text: str) -> str:
     return "\n".join(out_lines).strip()
 
 
-def _atomic_write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp", delete=False
-    ) as tf:
-        tf.write(content)
-        tmp_name = tf.name
-    os.replace(tmp_name, path)
+def _save_seeds(path, doc, engine, elapsed, backend):
+    from _lj.store import atomic_write
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        stage = Path(tmp) / path.name
+        stage.write_text(doc, encoding="utf-8")
+        records, dois, books = parse_seed_report(stage)
+    if not (records or dois or books):
+        return dict(engine=engine, status="error", elapsed_sec=elapsed, error="no structured candidates")
+    try:
+        atomic_write(path, doc, "missing")
+    except RuntimeError:
+        return dict(engine=engine, status="conflict", code=409)
+    return dict(engine=engine, backend=backend, status="ok", elapsed_sec=elapsed, path=str(path),
+                parsed_records=len(records), dois=len(dois), books=len(books))
 
 
 def _format_seed_file(
@@ -156,57 +147,29 @@ def run_deepseek_seed(
     privacy: str,
     model: str,
     timeout_sec: int,
-    backend: str = "auto",
+    backend: str = "opencode",
 ) -> dict[str, Any]:
     if privacy not in PUBLIC:
         raise Denied()
-    oc_mocked = getattr(run_opencode_prompt, "__module__", "") != "cli_runner"
-    use_api = (
-        backend == "api"
-        or (backend == "auto" and not oc_mocked and has_deepseek_api_key())
-    )
-    used_engine = "opencode"
+    used_engine = "deepseek-api-web-search" if backend == "api" else "opencode"
     used_model = model
-    if use_api:
-        prompt_live = build_deepseek_zh_seed_prompt(topic, scope, live_search=True)
-        res = deepseek_web_chat(
-            prompt_live,
-            model=DEEPSEEK_DEFAULT_MODEL,
-            thinking=True,
-            web_search=True,
-            max_tokens=4096,
-            timeout=timeout_sec,
-        )
-        if res["ok"]:
-            used_engine = "deepseek-api-web-search"
-            used_model = f"{DEEPSEEK_DEFAULT_MODEL}·deep_search"
-        elif backend == "api":
-            log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek-api", model=DEEPSEEK_DEFAULT_MODEL, status=res["status"], elapsed_sec=res["elapsed_sec"])
-            return {"engine": "deepseek", "status": res["status"], "elapsed_sec": res["elapsed_sec"], "error": res["error"]}
-        else:
-            # Graceful fallback to OpenCode Go when official API fails transiently
-            prompt = build_deepseek_zh_seed_prompt(topic, scope, live_search=False)
-            res = run_opencode_prompt(prompt, model=model, timeout_sec=timeout_sec, allow_websearch=False)
-    else:
-        prompt = build_deepseek_zh_seed_prompt(topic, scope, live_search=False)
+    prompt = build_deepseek_zh_seed_prompt(topic, scope, live_search=backend == "api")
+    if backend == "api":
+        res = deepseek_web_chat(prompt, model=model, thinking=True, web_search=True,
+                                max_tokens=4096, timeout=timeout_sec)
+    elif backend == "opencode":
         res = run_opencode_prompt(prompt, model=model, timeout_sec=timeout_sec, allow_websearch=False)
+    else:
+        raise ValueError("select a seed adapter")
 
     if not res["ok"]:
         log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status=res["status"], elapsed_sec=res["elapsed_sec"])
         return {"engine": "deepseek", "status": res["status"], "elapsed_sec": res["elapsed_sec"], "error": res["error"]}
 
     norm_md = normalize_seed_markdown(res["text"])
-    if len(norm_md) < 200:
-        log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status="short_output", elapsed_sec=res["elapsed_sec"])
-        return {"engine": "deepseek", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": f"output too short ({len(norm_md)} chars)"}
-
     out_path = out_dir / "dr-deepseek-seed.md"
-    engine_slug = "deepseek-flash-web-search" if used_engine == "deepseek-api-web-search" else "opencode-deepseek-v4.1-flash"
-    note_engine = (
-        f"`{DEEPSEEK_DEFAULT_MODEL}` 官方 API 深度思考搜索（`deepseek_web_search` + `thinking`）"
-        if used_engine == "deepseek-api-web-search"
-        else f"`{model}`（OpenCode 离线回退）"
-    )
+    engine_slug = used_engine
+    note_engine = f"{used_model} ({used_engine})"
     doc = _format_seed_file(
         title=f"Deep Research 种子报告 (DeepSeek) — {topic[:60]}",
         engine_slug=engine_slug,
@@ -217,31 +180,7 @@ def run_deepseek_seed(
         body_md=norm_md,
         changelog_line=f"通过 `run_local_seeds.py` ({engine_slug}) 生成中文与跨文化正交种子清单。",
     )
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out_dir, prefix=".ds-seed-", suffix=".md", delete=False) as tf:
-        tf.write(doc)
-        stage_p = Path(tf.name)
-    try:
-        drecs, ddois, dbooks = parse_seed_report(stage_p)
-        total_items = len(drecs) + len(ddois)
-        if total_items == 0:
-            stage_p.unlink(missing_ok=True)
-            log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status="no_sources_parsed", elapsed_sec=res["elapsed_sec"])
-            return {"engine": "deepseek", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": "0 structured citations parsed"}
-        os.replace(stage_p, out_path)
-    except Exception:
-        stage_p.unlink(missing_ok=True)
-        raise
-    log_stage_telemetry(out_dir, stage="local-seed", engine="deepseek", model=used_model, status="ok", elapsed_sec=res["elapsed_sec"], items_count=total_items)
-    return {
-        "engine": "deepseek",
-        "backend": used_engine,
-        "status": "ok",
-        "elapsed_sec": res["elapsed_sec"],
-        "path": str(out_path),
-        "parsed_records": len(drecs),
-        "dois": len(ddois),
-        "books": len(dbooks),
-    }
+    return _save_seeds(out_path, doc, "deepseek", res["elapsed_sec"], used_engine)
 
 
 def run_grok_seed(
@@ -271,10 +210,6 @@ def run_grok_seed(
         return {"engine": "grok", "status": res["status"], "elapsed_sec": res["elapsed_sec"], "error": res["error"]}
 
     norm_md = normalize_seed_markdown(res["text"])
-    if len(norm_md) < 200:
-        log_stage_telemetry(out_dir, stage="local-seed", engine="grok", model=f"{model}·{effort}", status="short_output", elapsed_sec=res["elapsed_sec"])
-        return {"engine": "grok", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": f"output too short ({len(norm_md)} chars)"}
-
     out_path = out_dir / "dr-grok-seed.md"
     doc = _format_seed_file(
         title=f"Deep Research Seed Report (Grok) — {topic[:60]}",
@@ -286,30 +221,7 @@ def run_grok_seed(
         body_md=norm_md,
         changelog_line=f"通过 `run_local_seeds.py` (`{model}`, `effort={effort}`) 生成前沿正交种子清单。",
     )
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out_dir, prefix=".gk-seed-", suffix=".md", delete=False) as tf:
-        tf.write(doc)
-        stage_p = Path(tf.name)
-    try:
-        drecs, ddois, dbooks = parse_seed_report(stage_p)
-        total_items = len(drecs) + len(ddois)
-        if total_items == 0:
-            stage_p.unlink(missing_ok=True)
-            log_stage_telemetry(out_dir, stage="local-seed", engine="grok", model=f"{model}·{effort}", status="no_sources_parsed", elapsed_sec=res["elapsed_sec"])
-            return {"engine": "grok", "status": "error", "elapsed_sec": res["elapsed_sec"], "error": "0 structured citations parsed"}
-        os.replace(stage_p, out_path)
-    except Exception:
-        stage_p.unlink(missing_ok=True)
-        raise
-    log_stage_telemetry(out_dir, stage="local-seed", engine="grok", model=f"{model}·{effort}", status="ok", elapsed_sec=res["elapsed_sec"], items_count=total_items)
-    return {
-        "engine": "grok",
-        "status": "ok",
-        "elapsed_sec": res["elapsed_sec"],
-        "path": str(out_path),
-        "parsed_records": len(drecs),
-        "dois": len(ddois),
-        "books": len(dbooks),
-    }
+    return _save_seeds(out_path, doc, "grok", res["elapsed_sec"], "grok")
 
 
 @boundary
@@ -322,8 +234,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-deepseek", action="store_true", help="Skip DeepSeek Chinese/cross-cultural seed run")
     ap.add_argument("--skip-grok", action="store_true", help="Skip Grok live web/practitioner seed run (recommended for purely historical/classical topics)")
     ap.add_argument("--no-grok-web", action="store_true", help="Disable live web_search in Grok")
-    ap.add_argument("--deepseek-model", default=os.environ.get("LJ_OPENCODE_MODEL", "opencode-go/deepseek-v4.1-flash"))
-    ap.add_argument("--deepseek-backend", choices=["auto", "api", "opencode"], default="auto", help="DeepSeek seed backend: auto (official API deep_search if DEEPSEEK_API_KEY set, else OpenCode), api, or opencode")
+    ap.add_argument("--deepseek-model", help="Model ID for the selected provider")
+    ap.add_argument("--deepseek-backend", choices=["api", "opencode"], default="opencode")
     ap.add_argument("--grok-model", default=DEFAULT_GROK_MODEL)
     ap.add_argument("--grok-effort", default="low")
     ap.add_argument("--timeout", type=int, default=120, help="Per-engine hard timeout in seconds (default: 120)")
@@ -332,6 +244,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     require_external(args, agent=True)
+    args.deepseek_model = args.deepseek_model or os.environ.get(
+        "LJ_OPENCODE_MODEL" if args.deepseek_backend == "opencode" else "LJ_DEEPSEEK_MODEL")
+    if ((not args.skip_deepseek and not args.deepseek_model) or (not args.skip_grok and not args.grok_model)
+            or (args.skip_deepseek and args.skip_grok)):
+        ap.error("select at least one processor and supply its model")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     tasks: dict[concurrent.futures.Future[dict[str, Any]], str] = {}
     results: dict[str, dict[str, Any]] = {}
@@ -353,16 +270,18 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 results[eng] = fut.result()
             except Exception as exc:
-                results[eng] = {"engine": eng, "status": "error", "error": str(exc)[:200]}
+                results[eng] = {"engine": eng, "status": "error", "error": type(exc).__name__}
 
     ok_count = sum(1 for r in results.values() if r.get("status") == "ok")
     fail_count = sum(1 for r in results.values() if r.get("status") != "ok")
     payload = {"ok_count": ok_count, "fail_count": fail_count, "results": results}
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
+    if any(r.get("code") == 409 for r in results.values()):
+        return 49
     if args.strict and fail_count > 0:
         return 1
-    return 0 if (ok_count > 0 or not tasks or not args.strict) else 1
+    return 0 if not fail_count else 11 if ok_count else 1
 
 
 if __name__ == "__main__":

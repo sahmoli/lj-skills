@@ -308,7 +308,8 @@ class FetchV4RegressionTests(unittest.TestCase):
 
             with mock.patch.dict(os.environ, {"OPENCODE_BIN": ""}, clear=False), \
                  mock.patch.object(fetch_oa.shutil, "which", side_effect=fake_which):
-                resolved = fetch_oa._resolve_native_opencode()
+                from cli_runner import resolve_opencode_bin
+                resolved = resolve_opencode_bin()
             self.assertEqual(Path(resolved).resolve(), exe_path.resolve())
 
     def test_hunt_single_item_deepseek_uses_archived_auto_json_and_filters_forbidden(self):
@@ -316,7 +317,7 @@ class FetchV4RegressionTests(unittest.TestCase):
 
         def fake_run(cmd, cwd=None, env=None, **kwargs):
             captured["cmd"] = cmd
-            cfg_path = Path(env["OPENCODE_CONFIG"])
+            cfg_path = Path(kwargs["extra_env"]["OPENCODE_CONFIG"])
             captured["perm"] = json.loads(cfg_path.read_text(encoding="utf-8"))["permission"]
             stdout = "\n".join([
                 json.dumps({"type": "step_start", "part": {"type": "step-start"}}),
@@ -335,11 +336,13 @@ class FetchV4RegressionTests(unittest.TestCase):
                     },
                 }),
             ])
-            return mock.Mock(returncode=0, stdout=stdout, stderr="")
+            return dict(returncode=0, stdout=stdout, stderr="", elapsed_sec=0, timed_out=False)
 
-        with mock.patch.object(fetch_oa, "_resolve_native_opencode", return_value="opencode.exe"), \
-             mock.patch.object(fetch_oa.subprocess, "run", side_effect=fake_run):
+        with mock.patch("cli_runner.resolve_opencode_bin", return_value="opencode.exe"), \
+             mock.patch.dict(os.environ, {"LJ_OPENCODE_MODEL": "fixture"}), \
+             mock.patch("cli_runner.run_isolated_cli", side_effect=fake_run):
             urls = fetch_oa.hunt_single_item_deepseek(
+                mode="opencode",
                 title="Generating Research Questions Through Problematization",
                 authors_year="Alvesson & Sandberg 2011",
                 doi="10.5465/amr.2009.0188",
@@ -351,7 +354,9 @@ class FetchV4RegressionTests(unittest.TestCase):
         self.assertIn("--auto", cmd)
         self.assertIn("--format", cmd)
         self.assertIn("json", cmd)
-        self.assertEqual(captured["perm"], {"bash": "deny", "edit": "deny", "write": "deny", "webfetch": "deny"})
+        self.assertEqual(captured["perm"]["websearch"], "allow")
+        for capability in ("*", "bash", "read", "edit", "write", "webfetch"):
+            self.assertEqual(captured["perm"][capability], "deny")
         self.assertEqual(urls, [
             "https://4cities.eu/wp-content/uploads/2021/11/alvesson.pdf",
             "https://portal.research.lu.se/en/publications/problematization",

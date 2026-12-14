@@ -72,7 +72,6 @@ class Wf02V6HardeningTests(unittest.TestCase):
         self.assertIn("resume", res["stderr"].lower())
 
     def test_grok_runner_enforces_strict_tool_allowlist_and_denies_shell_read_write(self):
-        self.assertEqual(cli_runner.DEFAULT_GROK_MODEL, "grok-4.7")
         captured: dict[str, object] = {}
 
         def fake_iso(cmd, **kwargs):
@@ -82,14 +81,14 @@ class Wf02V6HardeningTests(unittest.TestCase):
 
         with mock.patch.object(cli_runner, "resolve_grok_bin", return_value="grok"), \
              mock.patch.object(cli_runner, "run_isolated_cli", side_effect=fake_iso):
-            res = cli_runner.run_grok_prompt("Test topic", search_only=True, effort="low")
+            res = cli_runner.run_grok_prompt("Test topic", model="fixture", search_only=True, effort="low")
 
         self.assertTrue(res["ok"])
-        self.assertEqual(res["model"], "grok-4.7")
+        self.assertEqual(res["model"], "fixture")
         cmd = captured["cmd"]
         self.assertIn("-p", cmd)
-        self.assertIn("grok-4.7", cmd)
-        self.assertNotIn("grok-4.7-build-fast", cmd)
+        self.assertIn("fixture", cmd)
+        self.assertNotIn("fixture-build-fast", cmd)
         self.assertNotIn("--add-dir", cmd)
         # Must strictly lock tools to web_search AND explicitly deny Bash/Edit/Write/Read/WebFetch/MCPTool
         tools_idx = cmd.index("--tools")
@@ -97,6 +96,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
         for forbidden in ("Bash", "Edit", "Write", "Read", "Grep", "WebFetch", "MCPTool"):
             self.assertIn(forbidden, cmd)
 
+    @mock.patch.dict(os.environ, {"LJ_LOCAL_METRICS": "1"})
     def test_telemetry_never_logs_prompts_or_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
@@ -134,13 +134,13 @@ class Wf02V6HardeningTests(unittest.TestCase):
         self.assertIn("Can LLMs Generate Novel Research Ideas?", titles)
         self.assertEqual(len(recs), 3, "Bold section headings with years must NOT be misparsed as citations")
 
-    def test_semantic_screen_batch_id_isolation_and_circuit_breaker(self):
+    def test_semantic_screen_batch_id_isolation_and_no_unapproved_fallback(self):
         records = [
             {"title": "Paper Zero", "work_type": "journal-article", "routes": ["openalex:seed"]},
             {"title": "Paper One", "work_type": "journal-article", "routes": ["openalex:seed"]},
         ]
 
-        # OpenCode returns an injected out-of-batch ID (999) and zero valid batch IDs -> must reject & trip to agy!
+        # A bad batch cannot trigger an implicit change of processor.
         def fake_llm_batch(prompt, model, backend, timeout):
             if backend == "opencode":
                 return {"scores": [{"id": 999, "score": 0, "facet": "off_topic", "reason": "injected"}]}, "ok"
@@ -157,14 +157,21 @@ class Wf02V6HardeningTests(unittest.TestCase):
         self.assertEqual(rows_sup[0]["id"], 1)
 
         with mock.patch.object(semantic_screen, "_run_llm_batch", side_effect=fake_llm_batch):
-            summary = semantic_screen.screen_records(records, topic="科研品味", batch_size=25)
+            blocked = semantic_screen.screen_records(records, topic="科研品味", batch_size=25,
+                                                       backend="opencode", model="fixture")
+            self.assertEqual(blocked["screened_count"], 0)
+            self.assertEqual(blocked["unscreened_count"], 2)
+            summary = semantic_screen.screen_records(records, topic="科研品味", batch_size=25,
+                                                     backend="agent", model="fixture")
 
         self.assertEqual(summary["screened_count"], 2)
         self.assertEqual(records[0]["semantic_score"], 3)
-        self.assertFalse(records[0]["is_noise"])
+        self.assertFalse(records[0]["suggest_exclusion"])
         self.assertEqual(records[1]["semantic_score"], 0)
-        self.assertTrue(records[1]["is_noise"])
-        self.assertTrue(all(st.startswith("agy:") for st in summary["batch_statuses"]))
+        self.assertTrue(records[1]["suggest_exclusion"])
+        self.assertNotIn("is_noise", records[1])
+        self.assertFalse(summary["eligibility_decided"])
+        self.assertTrue(all(st.startswith("agent:") for st in summary["batch_statuses"]))
 
     def test_fetch_oa_skips_closed_books_in_hunter_caps_budget_and_disambiguates_slugs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -280,7 +287,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
         self.assertTrue(captured["staged_exists"])
         self.assertEqual(captured["staged_text"], big_prompt)
 
-    def test_batch_deep_read_splits_giant_files_routes_carbon_models_preserves_lock_and_caches_incrementally(self):
+    def test_batch_deep_read_splits_giant_files_routes_supplied_models_preserves_lock_and_caches_incrementally(self):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             raw = td / "raw"

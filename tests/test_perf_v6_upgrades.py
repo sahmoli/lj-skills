@@ -22,7 +22,7 @@ for rel in ("_shared", "lj-search/scripts", "lj-search/scripts"):
 import corpus_index as index
 from corpus_schema import FetchStateStore, sha256_file
 import cpu_guard
-from deepseek_tools import JSONChatError, deepseek_json_chat, gemini_json_chat, openai_json_chat
+from provider_tools import JSONChatError, deepseek_json_chat, gemini_json_chat, openai_json_chat
 import discover_sources as discovery
 import fetch_oa as fetch
 from local_cache import metadata_get
@@ -404,7 +404,7 @@ class JudgeTests(unittest.TestCase):
         reply = (200, json.dumps(envelope).encode(), None)
         with patch.object(transport(), "get", return_value=reply) as post:
             for call in (deepseek_json_chat, openai_json_chat):
-                self.assertEqual(call("Return JSON", "one", api_key="SECRET"), obj)
+                self.assertEqual(call("Return JSON", "one", model="fixture", api_key="SECRET"), obj)
                 self.assertNotIn("SECRET", post.call_args.args[0])
                 body = json.loads(post.call_args.kwargs["data"])
                 self.assertEqual(body["response_format"], {"type": "json_object"})
@@ -414,7 +414,7 @@ class JudgeTests(unittest.TestCase):
                     self.assertEqual(body["thinking"], {"type": "disabled"})
         gemini = {"candidates": [{"content": {"parts": [{"text": json.dumps(obj)}]}}]}
         with patch.object(transport(), "get", return_value=(200, json.dumps(gemini).encode(), None)) as post:
-            self.assertEqual(gemini_json_chat("Return JSON", "one", api_key="SECRET"), obj)
+            self.assertEqual(gemini_json_chat("Return JSON", "one", model="fixture", api_key="SECRET"), obj)
             self.assertEqual(json.loads(post.call_args.kwargs["data"])["generationConfig"]["responseMimeType"], "application/json")
 
     def test_systematic_screen_rest_resume_survives_torn_tail_and_reordered_ledger(self):
@@ -427,7 +427,7 @@ class JudgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture"}), \
                 patch.object(screen, "deepseek_json_chat", side_effect=response) as call:
             journal = Path(tmp) / "scores.jsonl"
-            args = dict(mode="systematic", checkpoint=journal, workers=2)
+            args = dict(mode="systematic", checkpoint=journal, workers=2, backend="deepseek", model="fixture")
             summary = screen.screen_records(items, "Forest science", **args)
             self.assertEqual(summary["screened_count"], 2)
             self.assertEqual(call.call_args_list[0].args[0], call.call_args_list[1].args[0])
@@ -444,14 +444,14 @@ class JudgeTests(unittest.TestCase):
             with self.subTest(status=status), patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture"}), \
                     patch.object(screen, "deepseek_json_chat", side_effect=JSONChatError(status, "fixture")) as call:
                 summary = screen.screen_records([{"title": str(i)} for i in range(50)], "Forest",
-                                                mode="systematic", workers=1)
+                                                mode="systematic", workers=1, backend="deepseek", model="fixture")
                 self.assertEqual(summary["fatal_error"], f"fatal:HTTP {status}")
                 self.assertEqual(call.call_count, 1)
 
     def test_quorum_counts_primary_and_rest_and_does_not_wait_for_hung_cli(self):
         frame = {"queries": [{"phrases": ["forest resilience"], "lang": "en", "bucket": "A"}]}
         begun, release = threading.Event(), threading.Event()
-        def slow(*_):
+        def slow(*_, **__):
             begun.set()
             release.wait(4)
             return {"lineage": "grok", "status": "error"}
@@ -461,7 +461,7 @@ class JudgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture", "XAI_API_KEY": ""}), \
                 patch.object(framing, "recommended_io_workers", return_value=4), \
                 patch.object(framing, "deepseek_json_chat", side_effect=direct) as api, \
-                patch.object(framing, "_run_grok_framer", side_effect=slow):
+                patch.object(framing, "run_grok_prompt", side_effect=slow):
             root = Path(tmp)
             primary, out = root / "primary.json", root / "plan.json"
             primary.write_text(json.dumps(frame), encoding="utf-8")
@@ -469,6 +469,7 @@ class JudgeTests(unittest.TestCase):
             try:
                 self.assertEqual(framing.main(["--online", "--privacy", "published", "--allow-agent", "--topic", "forest resilience", "--primary-frame", str(primary),
                                                "--lineages", "deepseek,grok", "--timeout", "4",
+                                               "--deepseek-model", "a", "--grok-model", "b",
                                                "--quorum-wait", "0.05", "--out", str(out)]), 0)
                 self.assertLess(time.monotonic() - start, 2)
                 self.assertIn("quorum-skipped", out.read_text(encoding="utf-8"))

@@ -15,7 +15,7 @@ for _rel in ("_shared", "lj-search/scripts", "lj-search/scripts"):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import deepseek_tools  # noqa: E402
+import provider_tools  # noqa: E402
 import discover_sources  # noqa: E402
 import fetch_oa  # noqa: E402
 import fetch_web  # noqa: E402
@@ -30,14 +30,14 @@ class DeepSeekToolsIntegrationTests(unittest.TestCase):
             'for Snow Leopards Across High-Altitude Pastoralist Landscapes in Central Asia" '
             'filetype:pdf lang:en after:2020 -site:researchgate.net'
         )
-        out = deepseek_tools.compress_search_query(long_q)
+        out = provider_tools.compress_search_query(long_q)
         self.assertLessEqual(len(out), 128)
         self.assertNotIn("filetype:", out.lower())
         self.assertIn("lang:en", out)
         self.assertEqual(out.count('"') % 2, 0)
 
     def test_build_paper_search_query_fits_128_and_excludes_piracy(self):
-        q = deepseek_tools.build_paper_search_query(
+        q = provider_tools.build_paper_search_query(
             title="A Very Long Ecological Paper Title: Including a Detailed Subtitle About Trophic Cascades in Alpine Grasslands Worldwide",
             authors_year="Li, Zhang & Wang (2025)",
             doi="10.1000/test.2025",
@@ -54,12 +54,12 @@ class DeepSeekToolsIntegrationTests(unittest.TestCase):
             "- [Pirate](https://sci-hub.se/10.1000/bad)\n"
             "- [Mirror](https://ora.ox.ac.uk/objects/uuid:1/files/paper.pdf)\n"
         )
-        links = deepseek_tools.extract_pdf_links_from_markdown(md, base_url="https://irgrid.ac.cn/handle/1471x/1")
+        links = provider_tools.extract_pdf_links_from_markdown(md, base_url="https://irgrid.ac.cn/handle/1471x/1")
         self.assertIn("https://irgrid.ac.cn/bitstreams/abc-123/download", links)
         self.assertIn("https://ora.ox.ac.uk/objects/uuid:1/files/paper.pdf", links)
         self.assertTrue(all("sci-hub" not in u for u in links))
-        self.assertEqual(deepseek_tools._clean_result_url("https://example.org/a.pdf#4#8#4"), "https://example.org/a.pdf")
-        self.assertEqual(deepseek_tools._clean_result_url("https://example.org/page.html#1"), "https://example.org/page.html")
+        self.assertEqual(provider_tools._clean_result_url("https://example.org/a.pdf#4#8#4"), "https://example.org/a.pdf")
+        self.assertEqual(provider_tools._clean_result_url("https://example.org/page.html#1"), "https://example.org/page.html")
 
     def test_hunt_single_item_deepseek_api_uses_search_and_repo_landing_fetch(self):
         fake_search_res = {
@@ -134,7 +134,7 @@ class DeepSeekToolsIntegrationTests(unittest.TestCase):
 
     def test_multi_frame_routes_zh_and_bucket_c_to_deepseek_when_enabled(self):
         frames = [{
-            "lineage": "hydrogen",
+            "lineage": "primary",
             "model": "test",
             "status": "ok",
             "frame": {
@@ -174,9 +174,8 @@ class DeepSeekToolsIntegrationTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
-            with mock.patch.object(run_local_seeds, "has_deepseek_api_key", return_value=True), \
-                 mock.patch.object(run_local_seeds, "deepseek_web_chat", return_value=fake_chat):
-                r = run_local_seeds.run_deepseek_seed("雪豹保护", "", td, "snow-leopard", "published", "opencode-go/deepseek-v4.1-flash", 60, backend="api")
+            with mock.patch.object(run_local_seeds, "deepseek_web_chat", return_value=fake_chat):
+                r = run_local_seeds.run_deepseek_seed("雪豹保护", "", td, "snow-leopard", "published", "fixture", 60, backend="api")
             self.assertEqual(r["status"], "ok")
             self.assertEqual(r["backend"], "deepseek-api-web-search")
             self.assertTrue((td / "dr-deepseek-seed.md").is_file())

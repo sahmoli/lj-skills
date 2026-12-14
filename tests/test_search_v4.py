@@ -107,7 +107,7 @@ class SearchV4Tests(unittest.TestCase):
 
         frames = [
             {
-                "lineage": "hydrogen", "model": "gemini-2.5-flash", "status": "ok", "elapsed_sec": 3.1,
+                "lineage": "primary", "model": "fixture", "status": "ok", "elapsed_sec": 3.1,
                 "frame": {
                     "coordinate_axes": ["Compensation moral hazard", "Shepherd labor stress"],
                     "regional_languages": ["en", "fr", "zh"],
@@ -120,7 +120,7 @@ class SearchV4Tests(unittest.TestCase):
                 },
             },
             {
-                "lineage": "codex", "model": "o3-mini·medium", "status": "ok", "elapsed_sec": 4.2,
+                "lineage": "codex", "model": "fixture·medium", "status": "ok", "elapsed_sec": 4.2,
                 "frame": {
                     "coordinate_axes": ["Compensation moral hazard", "Performance payments"],
                     "regional_languages": ["en", "sv"],
@@ -168,7 +168,7 @@ class SearchV4Tests(unittest.TestCase):
             "language": "en",
             "routes": ["openalex:search"],
             "matched_queries": [
-                {"query_id": f"Q0{i}", "lang": "en", "bucket": "A", "family": "en:comp_dup", "framers": ["hydrogen"], "rank": 15}
+                {"query_id": f"Q0{i}", "lang": "en", "bucket": "A", "family": "en:comp_dup", "framers": ["primary"], "rank": 15}
                 for i in range(1, 6)
             ],
         }
@@ -177,7 +177,7 @@ class SearchV4Tests(unittest.TestCase):
             "language": "fr",
             "routes": ["hal:search"],
             "matched_queries": [
-                {"query_id": "Q09", "lang": "fr", "bucket": "B", "family": "fr:alps", "framers": ["hydrogen"], "rank": 1}
+                {"query_id": "Q09", "lang": "fr", "bucket": "B", "family": "fr:alps", "framers": ["primary"], "rank": 1}
             ],
         }
         discover_sources.compute_stratified_rrf([en_dup, fr_gem])
@@ -192,8 +192,8 @@ class SearchV4Tests(unittest.TestCase):
             "query": "Carnivore-Livestock Coexistence / 食肉动物与家畜共存",
             "plan_meta": {
                 "framers": [
-                    {"lineage": "hydrogen", "model": "gemini-2.5-flash", "status": "ok"},
-                    {"lineage": "codex", "model": "o3-mini·medium", "status": "ok"},
+                    {"lineage": "primary", "model": "fixture", "status": "ok"},
+                    {"lineage": "codex", "model": "fixture·medium", "status": "ok"},
                     {"lineage": "grok", "model": "ResearchCheck", "status": "ok"},
                     {"lineage": "deepseek", "model": "deepseek/deepseek-chat", "status": "ok"},
                 ],
@@ -210,8 +210,8 @@ class SearchV4Tests(unittest.TestCase):
                 ],
             },
             "query_ledger": [
-                {"query_id": "Q01", "phrases": ["livestock compensation moral hazard"], "lang": "en", "bucket": "C", "framers": ["hydrogen", "codex"], "fetched_total": 15, "clusters_hit": 10, "unique_clusters_contributed": 3, "runs": [{"source": "openalex", "status": "truncated", "count": 15, "total_available": 4200}]},
-                {"query_id": "Q02", "phrases": ["effets loup sante bergers"], "lang": "fr", "bucket": "B", "framers": ["hydrogen"], "fetched_total": 5, "clusters_hit": 4, "unique_clusters_contributed": 4, "runs": [{"source": "hal", "status": "ok", "count": 5, "total_available": 5}]},
+                {"query_id": "Q01", "phrases": ["livestock compensation moral hazard"], "lang": "en", "bucket": "C", "framers": ["primary", "codex"], "fetched_total": 15, "clusters_hit": 10, "unique_clusters_contributed": 3, "runs": [{"source": "openalex", "status": "truncated", "count": 15, "total_available": 4200}]},
+                {"query_id": "Q02", "phrases": ["effets loup sante bergers"], "lang": "fr", "bucket": "B", "framers": ["primary"], "fetched_total": 5, "clusters_hit": 4, "unique_clusters_contributed": 4, "runs": [{"source": "hal", "status": "ok", "count": 5, "total_available": 5}]},
                 {"query_id": "Q03", "phrases": ["雪豹 家畜 共存"], "lang": "zh", "bucket": "A", "framers": ["deepseek", "grok"], "fetched_total": 8, "clusters_hit": 6, "unique_clusters_contributed": 5, "runs": [{"source": "crossref", "status": "truncated", "count": 8, "total_available": 140}]},
             ],
             "results": [
@@ -220,17 +220,17 @@ class SearchV4Tests(unittest.TestCase):
                     "authors": ["Jens Persson", "Guillaume Chapron"], "year": 2015, "venue": "Conservation Letters",
                     "doi": "10.1111/conl.12171", "cited_by_count": 210, "is_retracted": False, "work_type": "journal-article",
                     "language": "en", "topics": ["Performance Payments", "Pastoral Labor Ergonomics"], "in_local_corpus": True,
-                    "rrf_score": 0.048, "matched_framers": ["hydrogen", "codex", "grok"], "matched_buckets": ["A", "C"],
+                    "rrf_score": 0.048, "matched_framers": ["primary", "codex", "grok"], "matched_buckets": ["A", "C"],
                     "matched_langs": ["en"], "is_blindspot_gem": False, "routes": ["openalex:search", "openalex:cocited(n=6)"],
-                    "matched_queries": [{"query_id": "Q01", "lang": "en", "bucket": "C", "framers": ["hydrogen", "codex"]}],
+                    "matched_queries": [{"query_id": "Q01", "lang": "en", "bucket": "C", "framers": ["primary", "codex"]}],
                 },
                 {
                     "slug": "2022-nicolas-berger", "title": "Effets de la présence du loup sur le travail et la santé des bergers",
                     "authors": ["Nicolas"], "year": 2022, "venue": "HAL INRAE", "doi": None, "cited_by_count": 4,
                     "is_retracted": False, "work_type": "repository", "language": "fr", "topics": ["Pastoral Labor Ergonomics"],
-                    "in_local_corpus": False, "rrf_score": 0.031, "matched_framers": ["hydrogen"], "matched_buckets": ["B"],
+                    "in_local_corpus": False, "rrf_score": 0.031, "matched_framers": ["primary"], "matched_buckets": ["B"],
                     "matched_langs": ["fr"], "is_blindspot_gem": True, "routes": ["hal:search"],
-                    "matched_queries": [{"query_id": "Q02", "lang": "fr", "bucket": "B", "framers": ["hydrogen"]}],
+                    "matched_queries": [{"query_id": "Q02", "lang": "fr", "bucket": "B", "framers": ["primary"]}],
                 },
                 {
                     "slug": "2025-li-snow-leopard", "title": "青藏高原三江源雪豹与牧民家畜损失补偿机制评估",
@@ -292,7 +292,7 @@ class SearchV4Tests(unittest.TestCase):
             {
                 "title": "How to Choose a Good Scientific Problem",
                 "authors": ["Uri Alon"], "year": 2009, "venue": "Molecular Cell",
-                "work_type": "journal-article", "routes": ["openalex:search"], "matched_framers": ["hydrogen"],
+                "work_type": "journal-article", "routes": ["openalex:search"], "matched_framers": ["primary"],
             },
             {
                 "title": "The Craft of Research, Fourth Edition",
@@ -343,9 +343,10 @@ class SearchV4Tests(unittest.TestCase):
         self.assertIsNotNone(extracted)
         self.assertEqual(extracted["scores"][0]["score"], 3)
         prompt = semantic_screen.build_screening_prompt("如何问好科学问题", "Exclude subfield question lists", [{"idx": 0, "title": "How to Choose a Good Scientific Problem", "work_type": "journal-article"}])
-        self.assertIn("subterranean biology", prompt)
+        self.assertIn("Exclude subfield question lists", prompt)
+        self.assertIn("How to Choose a Good Scientific Problem", prompt)
 
-        # Facet-balanced T1 + strict semantic_score=0 noise quarantine
+        # Facet-balanced T1 + nonbinding low-score triage
         results = []
         for i in range(8):
             results.append({
@@ -384,7 +385,8 @@ class SearchV4Tests(unittest.TestCase):
         self.assertIn("b1", t1_slugs)
         self.assertIn("m1", t1_slugs)
         self.assertIn("DR种子", next(r for r in stats["tier1"] if r["slug"] == "m1")["triage_reason"])
-        self.assertIn("n1", noise_slugs)
+        self.assertNotIn("n1", noise_slugs)
+        self.assertIn("n1", t3_slugs)
         self.assertNotIn("n1", t1_slugs)
         self.assertIn("t3", t3_slugs)
 

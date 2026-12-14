@@ -7,7 +7,7 @@ Supports three DeepSeek endpoints backed by `DEEPSEEK_API_KEY` (`https://api.dee
   2. Raw Fetch API (`POST /v1/tools/fetch`): single public URL -> clean Markdown text (25 QPS).
      Strictly for public web essays/interviews or institutional repository HTML landing pages
      (to extract legal `.pdf` links) — NEVER as a PDF binary replacement or paywall bypass.
-  3. Server-Side Web Tools (`POST /chat/completions` on `deepseek-flash`): native thinking-mode
+  3. Server-Side Web Tools (`POST /chat/completions`): native thinking-mode
      `deepseek_web_search` (search / open_page / find_in_page) and `deepseek_read_url`.
 
 Security & Privacy Invariants:
@@ -30,7 +30,7 @@ import urllib.request
 from typing import Any
 
 DEEPSEEK_API_BASE = os.environ.get("DEEPSEEK_API_BASE", "https://api.deepseek.com").rstrip("/")
-DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
+DEEPSEEK_DEFAULT_MODEL = os.environ.get("LJ_DEEPSEEK_MODEL", "")
 MAX_QUERY_CHARS = 128
 MAX_URL_CHARS = 8192
 
@@ -527,14 +527,14 @@ def deepseek_web_chat(
     retries: int = 1,
     api_key: str | None = None,
 ) -> dict[str, Any]:
-    """Call `POST /chat/completions` on `deepseek-flash` with native server-side web tools.
+    """Call `POST /chat/completions` with native server-side web tools.
 
     Note: Per DeepSeek docs, when `thinking=True` AND `web_search=True`, the model enters
     deep-thinking search (`search` / `open_page` / `find_in_page`) and does not invoke
     separate `deepseek_read_url` in the same turn.
     """
     key = get_deepseek_api_key(api_key)
-    if not key:
+    if not key or not model:
         return {
             "ok": False,
             "status": "unavailable",
@@ -544,7 +544,7 @@ def deepseek_web_chat(
             "annotations": [],
             "usage": {},
             "elapsed_sec": 0.0,
-            "error": "DEEPSEEK_API_KEY not set",
+            "error": "API key or model not configured",
         }
 
     messages: list[dict[str, str]] = []
@@ -642,6 +642,8 @@ def _chat_key(name, explicit):
 
 
 def _chat_payload(model, system_prompt, user_prompt):
+    if not model:
+        raise JSONChatError(400, "model not configured")
     return {"model": model, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": system_prompt},
                          {"role": "user", "content": user_prompt}]}
@@ -665,7 +667,7 @@ def deepseek_json_chat(system_prompt, user_prompt, *, model=DEEPSEEK_DEFAULT_MOD
                       body, _chat_content, timeout, retries)
 
 
-def openai_json_chat(system_prompt, user_prompt, *, model="gpt-4.1-mini",
+def openai_json_chat(system_prompt, user_prompt, *, model,
                      max_tokens=1024, timeout=30, retries=2, api_key=None):
     key = _chat_key("OPENAI_API_KEY", api_key)
     body = _chat_payload(model, system_prompt, user_prompt)
@@ -674,17 +676,17 @@ def openai_json_chat(system_prompt, user_prompt, *, model="gpt-4.1-mini",
                       body, _chat_content, timeout, retries)
 
 
-def gemini_json_chat(system_prompt, user_prompt, *, model="gemini-2.5-flash",
+def gemini_json_chat(system_prompt, user_prompt, *, model,
                      max_tokens=1024, timeout=30, retries=2, api_key=None):
     from urllib.parse import quote
 
+    if not model:
+        raise JSONChatError(400, "model not configured")
     key = _chat_key("GEMINI_API_KEY", api_key)
     body = {"systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {"responseMimeType": "application/json",
                                  "maxOutputTokens": max_tokens, "temperature": 0}}
-    if model.startswith("gemini-2.5-flash"):
-        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
     url = "https://generativelanguage.googleapis.com/v1beta/models/" + quote(model, safe="") + ":generateContent"
     return _json_chat(url, {"x-goog-api-key": key}, body,
                       lambda response: "".join(p.get("text", "") for p in
@@ -693,7 +695,7 @@ def gemini_json_chat(system_prompt, user_prompt, *, model="gemini-2.5-flash",
                       timeout, retries)
 
 
-def grok_json_chat(system_prompt, user_prompt, *, model="grok-4.6",
+def grok_json_chat(system_prompt, user_prompt, *, model,
                    max_tokens=1024, timeout=30, retries=2, api_key=None):
     key = _chat_key("XAI_API_KEY", api_key)
     body = {"model": model, "input": _chat_payload(model, system_prompt, user_prompt)["messages"],

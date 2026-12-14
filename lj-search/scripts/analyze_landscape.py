@@ -234,15 +234,15 @@ def analyze_ledger(payload: dict[str, Any]) -> dict[str, Any]:
             tier3_excluded.append(item)
             continue
 
-        if item.get("is_noise") or (sem_sc is not None and int(sem_sc) == 0):
+        if item.get("is_noise"):
             item["triage_tier"] = "NOISE"
             item["triage_reason"] = sem_reason or "相关性不足（已过滤跨界噪音）"
             noise_filtered.append(item)
             continue
 
-        if has_semantic and sem_sc is not None and int(sem_sc) == 1:
+        if has_semantic and sem_sc is not None and int(sem_sc) <= 1:
             item["triage_tier"] = "T3"
-            item["triage_reason"] = f"边缘相关（{sem_reason}）" if sem_reason else "严出暂缓（语义仅边缘相关）"
+            item["triage_reason"] = f"待复核（{sem_reason}）" if sem_reason else "待复核（模型低分）"
             tier3_excluded.append(item)
             continue
 
@@ -567,7 +567,7 @@ def render_landscape_html(stats: dict[str, Any]) -> str:
         prov_legend = "C=ChatGPT DR · M=Gemini DR · G=Grok 4.7 · D=DeepSeek V4.1"
     else:
         lineage_meta = [
-            ("hydrogen", "Primary", "var(--teal)", "P"),
+            ("primary", "Primary", "var(--teal)", "P"),
             ("codex", "Codex", "var(--slate)", "C"),
             ("grok", "Grok", "var(--ochre)", "G"),
             ("deepseek", "DeepSeek", "var(--moss)", "D"),

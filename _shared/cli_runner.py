@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-DEFAULT_GROK_MODEL = os.environ.get("LJ_GROK_MODEL", "grok-4.7")
+DEFAULT_GROK_MODEL = os.environ.get("LJ_GROK_MODEL", "")
 
 if os.name == "nt":
     class _IO_COUNTERS(ctypes.Structure):
@@ -390,62 +390,25 @@ def run_isolated_cli(
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def resolve_opencode_bin(prefer_baseline: bool = True) -> tuple[str | None, bool]:
-    """Return `(binary_path, is_baseline_v20)` for OpenCode CLI."""
-    env_bin = os.environ.get("OPENCODE_BIN", "").strip()
-    if env_bin and Path(env_bin).is_file():
-        return env_bin, ("baseline" in Path(env_bin).name.lower() or "2.0." in Path(env_bin).name)
-
-    if os.name == "nt":
-        if prefer_baseline:
-            backup_dir = Path.home() / ".cache" / "opencode-cli-backup"
-            pinned = backup_dir / "opencode-2.0.32-win-x64-baseline.exe"
-            if pinned.is_file():
-                return str(pinned), True
-            if backup_dir.is_dir():
-                cands = sorted(
-                    (p for p in backup_dir.glob("*baseline*.exe") if p.is_file()),
-                    reverse=True,
-                )
-                if cands:
-                    return str(cands[0]), True
-
-        win_exe = shutil.which("opencode.exe")
-        if win_exe and Path(win_exe).is_file():
-            return win_exe, False
-
-        cmd_path = shutil.which("opencode.cmd")
-        if cmd_path and Path(cmd_path).is_file():
-            cmd_dir = Path(cmd_path).resolve().parent
-            try:
-                cmd_txt = Path(cmd_path).read_text(encoding="utf-8", errors="ignore")
-                m = re.search(r'"%~?dp0%\\([^"]+?opencode\.exe)"', cmd_txt, re.I)
-                if m:
-                    cand = (cmd_dir / m.group(1)).resolve()
-                    if cand.is_file():
-                        return str(cand), False
-            except OSError:
-                pass
-            for rel in (
-                r"node_modules\@opencode\cli\bin\opencode.exe",
-                r"node_modules\@opencode\cli\node_modules\@opencode\cli-windows-x64\bin\opencode.exe",
-            ):
-                cand = cmd_dir / rel
-                if cand.is_file():
-                    return str(cand), False
-
-        appdata = os.environ.get("APPDATA", "")
-        if appdata:
-            for rel in (
-                r"npm\node_modules\@opencode\cli\bin\opencode.exe",
-                r"npm\node_modules\@opencode\cli\node_modules\@opencode\cli-windows-x64\bin\opencode.exe",
-            ):
-                cand = Path(appdata) / rel
-                if cand.is_file():
-                    return str(cand), False
-
-    found = shutil.which("opencode")
-    return (found, False) if found else (None, False)
+def resolve_opencode_bin() -> str | None:
+    """Use an explicit executable or PATH. Never choose cached client backups."""
+    explicit = (os.environ.get("LJ_OPENCODE_BIN") or os.environ.get("OPENCODE_BIN") or "").strip()
+    if explicit:
+        binary = Path(explicit)
+        return str(binary) if binary.is_file() and (os.name != "nt" or binary.suffix.lower() == ".exe") else None
+    if os.name != "nt":
+        return shutil.which("opencode")
+    exe = shutil.which("opencode.exe")
+    if exe:
+        return exe
+    wrapper = shutil.which("opencode.cmd")
+    if wrapper:
+        base = Path(wrapper).resolve().parent
+        for sub in ("bin", "node_modules/@opencode/cli-windows-x64/bin"):
+            candidate = base / "node_modules/@opencode/cli" / sub / "opencode.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
 def extract_opencode_text(raw_stdout: str) -> str:
@@ -470,119 +433,24 @@ def extract_opencode_text(raw_stdout: str) -> str:
     return ANSI_ESCAPE_RE.sub("", raw_stdout).strip()
 
 
-def run_opencode_prompt(
-    prompt: str,
-    *,
-    model: str = os.environ.get("LJ_OPENCODE_MODEL", "opencode-go/deepseek-v4.1-flash"),
-    timeout_sec: int = 60,
-    allow_websearch: bool = False,
-    prefer_baseline: bool = True,
-) -> dict[str, Any]:
-    """Execute a strictly read-only OpenCode prompt with isolated config, cwd, and SQLite retry."""
-    oc_bin, is_baseline = resolve_opencode_bin(prefer_baseline=prefer_baseline)
-    if not oc_bin:
-        return {
-            "ok": False,
-            "status": "unavailable",
-            "elapsed_sec": 0.0,
-            "text": "",
-            "error": "opencode binary not found",
-            "bin": "",
-        }
-
-    perms: dict[str, Any] = {
-        "bash": "deny",
-        "edit": "deny",
-        "write": "deny",
-        "webfetch": "deny",
-    }
-    if not allow_websearch:
-        perms["websearch"] = "deny"
-
-    last_res: dict[str, Any] = {}
-    t_start = time.monotonic()
-    for attempt in range(2):
-        tmp_dir = Path(tempfile.mkdtemp(prefix="lj_oc_"))
-        try:
-            use_inline = (not is_baseline) or len(prompt) <= 6500
-            run_perms = dict(perms)
-            if use_inline:
-                run_perms["read"] = "deny"
-            cfg_path = tmp_dir / "opencode-readonly.json"
-            cfg_path.write_text(json.dumps({"permission": run_perms}) + "\n", encoding="utf-8")
-            extra_env = {
-                "OPENCODE_CONFIG": str(cfg_path),
-                "PWD": str(tmp_dir),
-            }
-            if is_baseline and use_inline:
-                cmd = [
-                    oc_bin,
-                    "run",
-                    "--standalone",
-                    "--auto",
-                    "-m",
-                    model,
-                    prompt,
-                ]
-            elif is_baseline:
-                pfile = tmp_dir / "prompt.md"
-                pfile.write_text(prompt, encoding="utf-8")
-                cmd = [
-                    oc_bin,
-                    "run",
-                    "--standalone",
-                    "--auto",
-                    "-m",
-                    model,
-                    "--file",
-                    str(pfile),
-                    "Follow all instructions in prompt.md concisely. Do not edit files or run shell commands.",
-                ]
-            else:
-                cmd = [
-                    oc_bin,
-                    "run",
-                    "--standalone",
-                    "--archived",
-                    "--auto",
-                    "--format",
-                    "json",
-                    "-m",
-                    model,
-                    prompt,
-                ]
-            rem = max(5, int(timeout_sec - (time.monotonic() - t_start)))
-            last_res = run_isolated_cli(cmd, timeout_sec=rem, cwd=tmp_dir, extra_env=extra_env)
-            txt = extract_opencode_text(last_res.get("stdout", ""))
-            if last_res["returncode"] == 0 and txt:
-                return {
-                    "ok": True,
-                    "status": "ok",
-                    "elapsed_sec": round(time.monotonic() - t_start, 2),
-                    "text": txt,
-                    "error": "",
-                    "bin": oc_bin,
-                }
-            err_blob = f"{last_res.get('stderr', '')} {last_res.get('stdout', '')}"
-            if attempt == 0 and not last_res.get("timed_out") and re.search(
-                r"Standalone server exited|SQLITE_BUSY|database is locked", err_blob, re.I
-            ):
-                time.sleep(0.6)
-                continue
-            break
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    status = "timeout" if last_res.get("timed_out") else "error"
-    err_msg = (last_res.get("stderr") or last_res.get("stdout") or f"exit={last_res.get('returncode')}")[:240]
-    return {
-        "ok": False,
-        "status": status,
-        "elapsed_sec": round(time.monotonic() - t_start, 2),
-        "text": "",
-        "error": f"timeout>{timeout_sec}s" if status == "timeout" else err_msg,
-        "bin": oc_bin,
-    }
+def run_opencode_prompt(prompt: str, *, model: str, timeout_sec: int = 60, allow_websearch=False):
+    """An optional, explicitly selected processor. File and shell tools stay disabled."""
+    executable = resolve_opencode_bin()
+    if not executable or not model:
+        return dict(ok=False, status="unavailable", text="", error="OpenCode binary or model missing", elapsed_sec=0.)
+    with tempfile.TemporaryDirectory(prefix="lj_oc_") as tmp:
+        config = Path(tmp) / "opencode.json"
+        permission = {"*": "deny", "bash": "deny", "read": "deny", "write": "deny", "edit": "deny",
+                      "webfetch": "deny", "websearch": "allow" if allow_websearch else "deny"}
+        config.write_text(json.dumps({"permission": permission}), encoding="utf-8")
+        result = run_isolated_cli([executable, "run", "--archived", "--auto", "--format", "json",
+                                   "-m", model, prompt], timeout_sec=timeout_sec, cwd=Path(tmp),
+                                  extra_env={"OPENCODE_CONFIG": str(config), "PWD": tmp})
+    text = extract_opencode_text(result["stdout"])
+    ok = result["returncode"] == 0 and bool(text) and not result["timed_out"]
+    status = "ok" if ok else "timeout" if result["timed_out"] else "error"
+    return dict(ok=ok, status=status, elapsed_sec=result["elapsed_sec"], text=text if ok else "",
+                error="" if ok else status)
 
 
 def resolve_grok_bin() -> str | None:
@@ -612,7 +480,7 @@ def run_grok_prompt(
       - When `search_only=False`, disables web search completely and strips all local tools.
     """
     grok_bin = resolve_grok_bin()
-    if not grok_bin:
+    if not grok_bin or not model:
         return {
             "ok": False,
             "status": "unavailable",
@@ -691,28 +559,22 @@ def run_grok_prompt(
 
 
 def resolve_agy_bin() -> str | None:
-    """Resolve headless agent CLI binary (`LJ_AGENT_BIN` / `AGY_BIN` -> PATH)."""
-    env_bin = (os.environ.get("LJ_AGENT_BIN") or os.environ.get("AGY_BIN") or "").strip()
-    if env_bin and Path(env_bin).is_file():
-        return env_bin
-    if os.name == "nt":
-        cand = Path(os.environ.get("LJ_AGENT_BIN", ""))
-        if cand.is_file():
-            return str(cand)
-    return shutil.which(os.environ.get("LJ_AGENT_CLI_NAME", "claude"))
+    """An adapter for the explicitly configured headless CLI protocol only."""
+    binary = os.environ.get("LJ_AGENT_BIN", "").strip()
+    return str(Path(binary).resolve()) if binary and Path(binary).is_file() else None
 
 
 def run_agy_prompt(
     prompt: str,
     *,
-    model: str = os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"),
+    model: str = os.environ.get("LJ_MODEL_FAST", ""),
     timeout_sec: int = 180,
     add_dirs: list[Path] | None = None,
     inline_limit: int = 8000,
 ) -> dict[str, Any]:
     """Execute headless agent CLI in read-only plan sandbox, staging large prompts via `--add-dir`."""
     agy_bin = resolve_agy_bin()
-    if not agy_bin:
+    if not agy_bin or not model:
         return {
             "ok": False,
             "status": "unavailable",
@@ -810,7 +672,7 @@ def log_stage_telemetry(
     items_count: int = 0,
 ) -> None:
     """Append secret-free, prompt-free JSONL stage telemetry using atomic O_APPEND write."""
-    if out_dir is None:
+    if out_dir is None or os.environ.get("LJ_LOCAL_METRICS") != "1":
         return
     try:
         from local_cache import cache_home
