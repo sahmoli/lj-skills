@@ -262,20 +262,23 @@ def validate_claim_file(
     legacy_dataset_cluster = meta.get("dataset_cluster")
     evidence_items = meta.get("evidence") or meta.get("sources") or []
     evidence_clusters: list[str] = []
-    confirmatory_evidence_clusters: list[str] = []
-    exploratory_seed_count = 0
+    eligible: set[str] = set()
+    excluded: set[str] = set()
     if isinstance(evidence_items, list):
         for item in evidence_items:
-            if isinstance(item, dict):
-                cid = str(item.get("study_cluster_id") or "").strip()
-                role = str(item.get("role") or "unknown").strip().lower()
-                is_exploratory = role in ("hypothesis-generating", "exploratory", "seed", "night-mode")
-                if is_exploratory:
-                    exploratory_seed_count += 1
-                if cid:
-                    evidence_clusters.append(cid)
-                    if role in ("confirmatory", "test", "replication"):
-                        confirmatory_evidence_clusters.append(cid)
+            if not isinstance(item, dict):
+                continue
+            cid = str(item.get("study_cluster_id") or "").strip()
+            if not cid:
+                continue
+            evidence_clusters.append(cid)
+            role = str(item.get("role") or "unknown").strip().lower()
+            overlap = str(item.get("overlap", "none")).strip().lower()
+            if (role in ("confirmatory", "test", "replication")
+                    and overlap in {"none", "no", "false", "independent", "disjoint"}):
+                eligible.add(cid.lower())
+            else:
+                excluded.add(cid.lower())
 
     if explicit_cluster_field is None and not evidence_clusters and not legacy_dataset_cluster:
         errors.append("Missing required `study_cluster_id` (independent study cluster identifier).")
@@ -302,25 +305,13 @@ def validate_claim_file(
         declared_clusters = [str(x).strip() for x in legacy_dataset_cluster if str(x).strip()]
 
     if evidence_items and n_eff and status in ("supported", "contested"):
-        excluded = {str(i.get("study_cluster_id")).strip().lower() for i in evidence_items
-                    if isinstance(i, dict) and str(i.get("role") or "unknown").strip().lower()
-                    not in ("confirmatory", "test", "replication")}
-        eligible = {x.lower() for x in confirmatory_evidence_clusters} - excluded
+        # One unresolved use of a cohort affects the entire cluster.
+        eligible.intersection_update(c.lower() for c in declared_clusters)
+        eligible.difference_update(excluded, PLACEHOLDER_VALUES, {"unknown"})
         if n_eff > len(eligible):
-            errors.append("n_eff counts unknown, overlapping or exploratory evidence as confirmatory.")
-    # Cross-station double-dipping guard: hypothesis-generating seeds cannot count toward confirmatory n_eff
-    if exploratory_seed_count > 0 and status in ("supported", "contested") and n_eff is not None:
-        if confirmatory_evidence_clusters:
-            unique_conf = len({c.lower() for c in confirmatory_evidence_clusters})
-            if n_eff > unique_conf:
-                errors.append(
-                    f"Cross-station double-dipping detected: `n_eff={n_eff}` counts `hypothesis-generating`/`exploratory` "
-                    f"seed item(s) as confirmatory support (only {unique_conf} independent confirmatory cluster(s))."
-                )
-        elif evidence_items and len(evidence_items) == exploratory_seed_count and n_eff > 0:
             errors.append(
-                "Cross-station double-dipping detected: all evidence items are `hypothesis-generating`/`exploratory`, "
-                f"which cannot support confirmatory `n_eff={n_eff}`."
+                f"Cross-station double-dipping: n_eff={n_eff} exceeds {len(eligible)} eligible clusters. "
+                "Exclude unknown, overlapping and exploratory evidence."
             )
 
     # Legacy dataset_cluster + cluster_count anti-laundering guard

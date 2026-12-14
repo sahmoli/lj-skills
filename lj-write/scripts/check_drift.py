@@ -31,8 +31,9 @@ NUMBER_RE = re.compile(
 DENOM_RE = re.compile(r"\b([nN]\s*=\s*(?:\d{1,3}(?:,\d{3})+|\d+))\b")
 P_OP_RE = re.compile(r"\b([pP]\s*(?:<=|>=|<|>|=|≤|≥)\s*0?\.\d+(?:e[+-]?\d+)?)\b")
 UNIT_PAIR_RE = re.compile(
-    r"(?<![A-Za-z0-9_])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*"
-    r"(%|km2|km²|km|ha|m2|m²|mm|cm|m|°C|K|kg|g|mg|yr|years?|days?|h|min|s)\b"
+    r"(?<![A-Za-z0-9_])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+)\s*"
+    r"(%|km2|km²|km|ha|m2|m²|mm|cm|m|°C|K|[kMGmnµμu]?g|[mµμu]?[Ll]|yr|years?|days?|h|min|s)"
+    r"(\s*/\s*(?:[mµμu]?[Ll]|[kMGmnµμu]?g|m[²³23]?|ha|s))?(?![a-zA-Z0-9²³])"
 )
 FIG_TAB_RE = re.compile(r"\b(?:Fig(?:ure)?s?|Tables?|Appendix|Eq(?:uation)?s?)\.?\s*S?\d+[A-Za-z]?\b", re.I)
 CITE_KEY_RE = re.compile(r"@[A-Za-z0-9_.:-]+|\\cite[a-zA-Z]*\{([^}]+)\}")
@@ -77,9 +78,8 @@ PLACEHOLDER_RE = re.compile(
 
 
 def normalize_math_signs(text: str) -> str:
-    """Convert Unicode minus (U+2212) and numeric en-dash before digits to ASCII '-'."""
-    s = text.replace("\u2212", "-")
-    s = re.sub(r"(?<![\dA-Za-z])\u2013(?=\d|\.\d)", "-", s)
+    """Only arithmetic signals share this normalization. Quotes remain literal."""
+    s = normalize_signs(text)
     return s.replace("≤", "<=").replace("≥", ">=")
 
 
@@ -98,7 +98,8 @@ def extract_signals(raw_text: str) -> dict[str, Counter]:
             cites[m.group(0)] += 1
     for m in AUTHOR_YEAR_RE.finditer(text):
         cites[re.sub(r"\s+", " ", m.group(1)).strip()] += 1
-    units = Counter(f"{m.group(1).replace(',', '')} {m.group(2)}" for m in UNIT_PAIR_RE.finditer(text))
+    units = Counter(f"{m[1].replace(',', '')} {m[2]}{''.join((m[3] or '').split())}"
+                    for m in UNIT_PAIR_RE.finditer(text))
     causal = Counter(m.group(0).lower() for m in STRONG_CAUSAL_RE.finditer(text))
     slop = Counter(m.group(0).lower() for m in AI_SLOP_RE.finditer(text))
     return {
@@ -121,7 +122,7 @@ def diff_counters(before: Counter, after: Counter) -> dict[str, list[str]]:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from _lj.evidence_contract import canonical_ledger_hash as _canonical_ledger_hash
+from _lj.evidence_contract import canonical_ledger_hash as _canonical_ledger_hash, checks, normalize_signs
 from _lj.bindings import check_bindings, labelled_swaps
 from _lj.jsonio import loads
 from _lj.ledger import ratio_error
@@ -341,6 +342,7 @@ def compare_texts(
         if k not in {"ok", "ai_slop", "causal_inflation"}
     )
     report["ok"] = not has_drift
+    report["checks"] = checks(interpretation="needs_review" if has_drift else "not_assessed")
     return report
 
 

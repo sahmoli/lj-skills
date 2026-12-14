@@ -65,6 +65,10 @@ def check_token_edges(text: str, start: int, end: int) -> None:
     quote = text[start:end]
     left = text[:start]
     right = text[end:]
+    # Leading whitespace cannot be used to leave a detached minus outside
+    # a selector. A page comment ending in "-->" is not an inequality.
+    if re.match(r"\s*(?:\d|\.\d)", quote) and re.search(r"[-+−–—±]\s*$", left):
+        raise ValueError("numeric sign clipped at start")
     if quote[0].isdecimal() or re.match(r"\.\d", quote):
         if (re.search(r"[\d.+−<>=≤≥±≈≠-]$", left) or re.search(r"[+−<>≤≥±≈≠-][ \t]+$", left)
                 or re.search(r"\d,$", left)):

@@ -36,7 +36,8 @@ if str(SHARED_DIR) not in sys.path:
 import io
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.anchors import locate
-from _lj.store import atomic_write, digest_or_missing, snapshot, write_revision
+from _lj.pages import companion, inspect_pages, page_observation
+from _lj.store import atomic_write, digest_or_missing, sha256_file, snapshot, write_revision
 from search_local_corpus import parse_frontmatter  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
@@ -477,6 +478,16 @@ def crystallize_margin_pin(
     pdf_file = str(meta.get("pdf_file") or "")
     anchor = locate(data, source_id=slug, exact=verbatim_quote, scope={"page": page})
     q_norm = anchor["selector"]["exact"]
+    pdf = companion(md_path, pdf_file)
+    pdf_sha, pages = inspect_pages(pdf, [page])
+    layer = page_observation(pages, page, q_norm)
+    if meta.get("pdf_sha256") and meta["pdf_sha256"] != pdf_sha:
+        raise ValueError("PDF does not match the declared snapshot")
+    if pdf and layer in {"conflict", "unavailable"}:
+        raise ValueError("unreadable PDF or quote absent on the cited physical page")
+    pdf_file = (pdf_file or pdf.name) if pdf else ""
+    md_sha = anchor["snapshot"]["sha256"]
+    basis = "pdf_page" if layer == "matched" else "markdown_page"
     quote_clean = q_norm.replace("\n", "\n> > ")
     wb = detect_workbench(pin_file, profile=workbench_profile, hub_root=hub_root)
     callout_type, color, badge = PIN_KIND_META.get(kind, PIN_KIND_META["judgment"])
@@ -485,11 +496,18 @@ def crystallize_margin_pin(
         if pdf_file
         else f"`{slug}#page={page}`"
     )
+    if layer == "empty":
+        locator += " · 扫描页无文字层 · 仅转录页锚点"
+    elif layer == "unavailable":
+        locator += " · 仅转录页锚点"
     pin_id = hashlib.sha256(f"{slug}::{page}::{q_norm}::{note.strip()}".encode("utf-8")).hexdigest()[:12]
     date_str = dt.date.today().isoformat()
 
+    proof = f"<!-- lj-pin:{pin_id} md={md_sha} pdf={pdf_sha or 'absent'} basis={basis} -->"
+    receipt = {"pin_id": pin_id, "pin_file": str(pin_file), "locator": locator, "anchor": anchor,
+               "md_sha256": md_sha, "pdf_sha256": pdf_sha, "match_basis": basis, "pdf_text_layer": layer}
     pin_block = (
-        f"<!-- lj-pin:{pin_id} -->\n"
+        f"{proof}\n"
         f"> [!{callout_type}] [{badge}] {locator} · `{date_str}`\n"
         f"> > {quote_clean}\n"
         f"> - **结晶判断**：{note.strip()}\n"
@@ -499,9 +517,10 @@ def crystallize_margin_pin(
     if expected != "missing":
         if not existing.replace("\r\n", "\n").startswith("---\ntype: pdf-margin-pins\n"):
             raise RuntimeError("409: refusing to edit a human document")
-        if f"<!-- lj-pin:{pin_id} -->" in existing:
-            return {"status": "already_present", "pin_id": pin_id, "pin_file": str(pin_file),
-                    "locator": locator, "anchor": anchor}
+        if f"<!-- lj-pin:{pin_id} " in existing:
+            if proof not in existing:
+                raise RuntimeError("409: existing pin has a different or unrecorded source snapshot")
+            return {"status": "already_present", **receipt}
         updated = existing + "\n\n" + pin_block
     else:
         updated = (
@@ -509,9 +528,10 @@ def crystallize_margin_pin(
             f"# 非破坏性页边结晶钉 (`{slug}`)\n\n" + pin_block
         )
 
+    if sha256_file(md_path) != md_sha or (pdf and sha256_file(pdf) != pdf_sha):
+        raise RuntimeError("409: source changed while pinning")
     write_revision(pin_file, updated, expected)
-    return {"status": "pinned", "pin_id": pin_id, "pin_file": str(pin_file),
-            "locator": locator, "anchor": anchor}
+    return {"status": "pinned", **receipt}
 
 
 def _row_md(row: dict) -> str:

@@ -17,7 +17,7 @@ if str(SHARED_DIR) not in sys.path:
 from corpus_schema import compute_work_cluster_id, utc_now_iso  # noqa: E402
 sys.path.insert(0, str(SCRIPT_DIR.parent.parent))
 from _lj.jsonio import loads
-from _lj.evidence_contract import checks
+from _lj.evidence_contract import checks, evidence_digest, read_checks
 from _lj.store import create_once, digest_or_missing, report_conflicts, write_revision
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
@@ -127,6 +127,38 @@ def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
         return "", False
 
 
+def _assess(row: dict, excerpt: str, matched: bool | None) -> tuple[str, dict, bool]:
+    """Replay submitted observations even without file access, without certifying their source."""
+    previous = row.get("checks", {})
+    flags = previous.get("flags", [])
+    if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
+        raise ValueError("invalid flags")
+    flags = list(flags)
+    role = str(row.get("highlight_role") or "").strip().lower()
+    epistemic = row.get("epistemic_2d") or {}
+    if "contradicted" in (row.get("proposed_support_verdict"), epistemic.get("support_verdict")):
+        role = "counterevidence"
+    observation = checks(quote_matched=matched)
+    if row.get("evidence_sha256") or (row.get("schema_version") == "lj-rcs/v7" and row.get("anchor")):
+        if row.get("evidence_sha256") != evidence_digest(row):
+            flags.append("evidence_changed_or_unbound")
+    if matched is False:
+        flags.append("source_replay_failed")
+    elif row.get("evidence_sha256") or "numeric_checks" in row or previous.get("numeric_audit"):
+        # A card can never supply its own successful interpretation or reproduction.
+        proposal = dict(row.get("proposed_comparison") or {})
+        proposal.update(claim_summary=row.get("claim_summary"),
+                        material_state=epistemic.get("material_state"), numeric_checks=row.get("numeric_checks"))
+        replayed = read_checks(excerpt, proposal, source_sha256=row.get("md_sha256", ""))
+        flags.extend(replayed["flags"])
+        audit = observation["numeric_audit"] = replayed["numeric_audit"]
+        if audit != previous.get("numeric_audit", {"status": "not_run"}):
+            flags.append("numeric_receipt_changed")
+    concern = (role in {"counterevidence", "caveat"} or any(f != "locator_candidate_only" for f in flags))
+    observation.update(flags=list(dict.fromkeys(flags)), interpretation="needs_review" if concern else "pending_review")
+    return role, observation, concern
+
+
 def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: str = "plain",
                  source_root: Path | None = None) -> dict[str, Any]:
     clusters: dict[str, dict[str, Any]] = {}
@@ -143,16 +175,11 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
             raw_count += 1
             if not isinstance(row, dict) or not isinstance(row.get("checks", {}), dict):
                 raise ValueError("expected an RCS object with structured checks")
-            flags = row.get("checks", {}).get("flags", [])
-            if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
-                raise ValueError("invalid flags")
-            role = str(row.get("highlight_role") or "").strip().lower()
-            adverse = (role in {"counterevidence", "caveat"} or
-                       any(flag != "locator_candidate_only" for flag in flags))
+            excerpt, matched = _passage(row, source_root)
+            role, observation, adverse = _assess(row, excerpt, matched)
             if int(row.get("relevance_score", 0)) < min_score and not adverse:
                 continue
             cid = row.get("work_cluster_id") or compute_work_cluster_id(row)
-            excerpt, matched = _passage(row, source_root)
             if matched is False:
                 failed_replays += 1
             sid = row.get("study_cluster_id")
@@ -216,11 +243,8 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
                 "source_sha256": row.get("pdf_sha256") if row.get("match_basis") == "pdf_page" else row.get("md_sha256"),
                 "proposed_comparison": row.get("proposed_comparison") or {},
                 "claim_summary": row.get("claim_summary") or "",
-                "checks": checks(
-                    quote_matched=matched,
-                    interpretation="needs_review" if adverse or matched is False else "pending_review",
-                    flags=flags,
-                ),
+                "checks": observation,
+                **({"numeric_checks": row["numeric_checks"]} if "numeric_checks" in row else {}),
             })
 
             r_dois, r_acc, r_dbs = _extract_row_datasets(row)
@@ -308,13 +332,18 @@ def render_markdown(matrix: dict[str, Any]) -> str:
             study_col += f" ({venue})"
         quant_col = ", ".join(f"`{q}`" for q in s["quantitative_cues"][:4]) or "`⚠待核 (inspect PDF)`"
         passages = s["evidence_passages"]
-        top = next((p for p in passages if p["checks"]["quote_matched"] is True), passages[0])
+        concerns = [p for p in passages if p["checks"]["interpretation"] == "needs_review"]
+        opposing = [p for p in passages if p["highlight_role"] == "counterevidence"]
+        discrepancies = [p for p in passages if p["checks"].get("numeric_audit", {}).get("status") == "discrepancy"]
+        pool = opposing or discrepancies or concerns or passages
+        top = next((p for p in pool if p["checks"]["quote_matched"] is True), pool[0])
         label = {True: "matched", None: "candidate", False: "stale"}[top["checks"]["quote_matched"]]
         top_ex = ("[" + label + "] " + top["excerpt"]).replace("|", "\\|").replace("\n", " ")
-        concerns = [p for p in passages if p["checks"]["interpretation"] == "needs_review"]
-        if concerns:
-            top_ex = f"**待复核 {len(concerns)} 条** · " + top_ex
-        priority = [p["locator"] for p in concerns if p["locator"]]
+        notes = [f"{name} {len(rows)} 条" for name, rows in
+                 (("待复核", concerns), ("待核反证", opposing), ("统计不一致", discrepancies)) if rows]
+        if notes:
+            top_ex = "**" + " · ".join(notes) + "** · " + top_ex
+        priority = [p["locator"] for p in [top, *concerns] if p["locator"]]
         loc_col = ", ".join(dict.fromkeys(priority + s["locators"][:4])) or "unanchored"
         lines.append(f"| {study_col} | {s['max_score']} | {quant_col} | {top_ex[:260]} | {loc_col} |")
     lines.append("")

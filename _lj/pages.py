@@ -12,7 +12,10 @@ def companion(md: Path, declared="") -> Path | None:
     if ":" in name or name.startswith("/") or ".." in name.split("/") or not name.lower().endswith(".pdf"):
         return None
     local = md.resolve().parent
-    pdf = local / name.split("/")[-1]
+    parts = Path(name).parts
+    if not parts or (len(parts) > 1 and Path(*local.parts[-len(parts)+1:]) != Path(*parts[:-1])):
+        return None  # a different declared directory cannot authorize a same-name sibling
+    pdf = local / parts[-1]
     if pdf.stem.casefold() != md.stem.casefold():
         return None
     try:
@@ -35,6 +38,8 @@ def inspect_pages(pdf, pages):
                     if type(n) is int and 1 <= n <= len(doc):
                         page = doc[n - 1]
                         texts[n] = tuple(page.get_text("text", sort=order) for order in (False, True))
+                    elif type(n) is int:
+                        texts[n] = ()  # distinct from missing text layer or unreadable PDF
     except (ImportError, RuntimeError, ValueError, OSError):
         texts = {}
     if before != sha256_file(pdf):
@@ -52,6 +57,17 @@ def corroborated(versions, exact: str) -> bool:
         except ValueError:
             continue
     return False
+
+
+def page_observation(texts: dict, page: int, quote: str) -> str:
+    if page not in texts:
+        return "unavailable"
+    versions = texts[page]
+    if not versions:
+        raise ValueError(f"page {page} outside physical PDF")
+    if not any(text.strip() for text in versions):
+        return "empty"
+    return "matched" if corroborated(versions, quote) else "conflict"
 
 
 def page_count(pdf_path: Path) -> int | None:

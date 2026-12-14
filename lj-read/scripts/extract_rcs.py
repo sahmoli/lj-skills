@@ -7,6 +7,7 @@ no automatic verdict on interpretation, independence or reproduction.
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 import os
 import re
@@ -26,13 +27,13 @@ from search_local_corpus import parse_frontmatter, split_sections, tokenize_quer
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from _lj.evidence_contract import checks, read_checks
+from _lj.evidence_contract import checks, comparison_proposal, evidence_digest, read_checks
 from _lj.jsonio import loads
 from _lj.anchors import locate
 from _lj.store import atomic_write, create_once, digest_or_missing, report_conflicts, sha256_file
-from _lj.pages import companion, corroborated, inspect_pages
+from _lj.pages import companion, inspect_pages, page_observation
 
-EXTRACTOR_VERSION = "lj-rcs/v6"
+EXTRACTOR_VERSION = "lj-rcs/v7"
 VALID_GENRES = ("auto", "paper", "book", "archive", "transcript")
 VALID_MATERIAL_STATES = ("inspected", "missing_si_or_code", "unocred_or_truncated")
 VALID_SUPPORT_VERDICTS = ("verified", "conditional", "underdetermined", "contradicted", "abstain")
@@ -214,6 +215,8 @@ def verify_and_pack_llm_claims(
             continue
 
         role = str(cl.get("highlight_role") or ("caveat" if sup_verdict in ("underdetermined", "contradicted", "conditional") else "evidence"))
+        if sup_verdict == "contradicted":
+            role = "counterevidence"
         if role not in ROLE_LABELS:
             role = "evidence"
         role_label = ROLE_LABELS[role]
@@ -260,12 +263,19 @@ def verify_and_pack_llm_claims(
             errors.append(f"claim #{idx}: duplicate claim_id")
             continue
         seen_ids.add(anchor["claim_id"])
-        assessment = read_checks(quote, cl)
+        # Keep the same LF representation in the selector and replayed audit.
+        quote = anchor["selector"]["exact"]
+        assessment = read_checks(quote, cl, source_sha256=digest)
         basis = "markdown_page" if page else "markdown_body"
         if page and (pdf_file or pdf_path or meta.get("pdf_sha256")):
+            try:
+                layer = page_observation(texts, page, quote)
+            except ValueError as exc:
+                errors.append(f"claim #{idx}: {exc}")
+                continue
             if meta.get("pdf_sha256") and pdf_sha != meta["pdf_sha256"]:
                 assessment["flags"].append("pdf_snapshot_mismatch")
-            elif corroborated(texts.get(page, ()), quote):
+            elif layer == "matched":
                 basis = "pdf_page"
             else:
                 assessment["flags"].append("pdf_page_unconfirmed")
@@ -286,10 +296,8 @@ def verify_and_pack_llm_claims(
             "pdf_sha256": pdf_sha,
             "search_locator": search_locator,
             "proposed_support_verdict": sup_verdict,
-            "proposed_comparison": {
-                **{k: str(cl.get(k) or "") for k in ("subject", "comparator", "time_window", "comparison_type")},
-                "comparison_arms": cl.get("comparison_arms") or [],
-            },
+            "proposed_comparison": deepcopy(comparison_proposal(cl)),
+            **({"numeric_checks": deepcopy(cl["numeric_checks"])} if "numeric_checks" in cl else {}),
             "work_cluster_id": cid,
             "slug": slug,
             "genre": resolved_genre,
@@ -324,6 +332,7 @@ def verify_and_pack_llm_claims(
             "quantitative_cues": [denom] if denom != "unreported_in_source" else [],
             "dataset_fingerprint": ds_fp,
         })
+        packed[-1]["evidence_sha256"] = evidence_digest(packed[-1])
 
     if sha256_file(md_path) != digest or (pdf_path and sha256_file(pdf_path) != pdf_sha):
         return [], ["source changed during verification"]
