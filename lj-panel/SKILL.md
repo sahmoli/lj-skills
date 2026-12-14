@@ -21,7 +21,11 @@ Coordinate an **orthogonally diversified, cost-disciplined** verification panel 
 ## Confidentiality & Anti-Sycophancy Rules
 - **Confidentiality Gate:** Never transmit unpublished third-party peer-review manuscripts, grant proposals, `privacy: private` life notes, `.env` files, or credentials to external cloud CLIs.
 - **Anti-Sycophancy Neutral Brief:** Ask independently for flaws, counterexamples, and failure boundaries without hinting at a preferred conclusion; include *"Research/verification only; do not post, send messages, edit files, or modify connected apps."*
-- **Dual-Track Manuscript & Proposal Gate (Anti-Reviewer-Ratchet):** When auditing research proposals or manuscripts (`lj-write` outputs), evaluate **Track A (Senior-Editor Story & Domain Lexicon)** alongside **Track B (Statistical & Methodological Rigor)**. Route edge-case statistical patches strictly downstairs into `## Statistical & Technical Protocol` / SI — never bloat Title, Abstract, or main narrative.
+- **Dual-Track Manuscript & Proposal Gate (Anti-Reviewer-Ratchet):** When auditing research proposals or manuscripts (`lj-write` outputs), evaluate **Track A (Senior-Editor Story & Domain Lexicon)** alongside **Track B (Statistical & Methodological Rigor)**. Route edge-case statistical patches strictly downstairs into `## Statistical & Technical Protocol` / Methods / Limitations / SI — never bloat Title, Highlights, Abstract, or main takeaways.
+- **Anti-Over-Engineering & Stop-Line Guardrail (Academic Manuscript Panels):** When synthesizing multi-model manuscript feedback:
+  1. **Separate Blockers from Perfectionism:** Strictly partition findings into **Must-Fix Publication Blockers** (substantive defects risking Desk Reject / Major Revision against comparable papers published in the target journal over the **past 2 years**) vs. **Optional Perfectionism** (extra models, decorative robustness checks, or taste). Multi-model consensus on optional polish is still optional — never promote it to a blocker.
+  2. **Prevent Compounded Hedging & Machinery Creep:** Do not stack caveats across models (zero stacked hedging modals; zero preemptive disclaimers closing Title, Highlights, Abstract, or final takeaways). Enforce Audit–Rewrite separation (pass only locked substantive directives to the writer, never raw multi-model anxiety) and cap automated critique–rewrite loops at **2–3 rounds**.
+  3. **Mandatory Stop-Line Section:** Every multi-model academic manuscript check MUST emit an explicit **Stop-Line** section naming the analyses, models, and scope boundaries that already meet the target journal bar and must **stay frozen**.
 - **Cross-Platform Graceful Fallback:** Any missing or unauthenticated CLI can be omitted (`--skip-codex`, `--skip-grok`, `--skip-opencode-go`, `--skip-opus`), and exact active vs skipped lineages must be disclosed in the status bar.
 
 ## Execution & Mandatory Succinct Output Format
@@ -40,9 +44,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<skills-root>/lj-panel/scri
 **结论**：1–3 句直接给出最终判断与可执行动作。
 
 **要点**：
-- 3–5 条精炼单句结论，如实标注来源标签 `[共识]` / `[Gemini]` / `[Opus 5.5]` / `[Codex]` / `[Grok 4.7]` / `[Muse-1.3]` / `[DeepSeek]`
+- 3–5 条精炼单句结论，如实标注来源标签 `[共识]` / `[Gemini]` / `[Opus 5.5]` / `[Codex]` / `[Grok 4.7]` / `[Muse-1.3]` / `[DeepSeek]`（稿件评审面板须明确区分 `[Must-Fix Blocker]` 与 `[Optional Perfectionism]`）
 
 **分歧**：仅在存在实质分歧时保留 1–3 行说明采纳依据；无冲突时直接省略本节。
+
+**Stop-Line（稿件/学术评审面板必填）**：明确列出已达目标刊近 2 年发表水准、应保持冻结的分析/模型/范围，禁止跨模型叠加防御性限定词或非必要统计复杂度。
 ```
 
 Follow [../_shared/honesty-constitution.md](../_shared/honesty-constitution.md), [../_shared/handoff-protocol.md](../_shared/handoff-protocol.md), and [../_shared/note-output.md](../_shared/note-output.md).
