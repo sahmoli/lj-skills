@@ -74,7 +74,7 @@ taste:
 caps:
   # For Letters exclude references, display legends and online supporting information. Figure and table counts are combined.
   Letter:
-    words: {value: 3000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 3000, excludes: [references, table_legends, figure_legends, online_supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
     figs_tables: {value: 6, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
     refs: {value: 40, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
     abstract: {value: 150, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}

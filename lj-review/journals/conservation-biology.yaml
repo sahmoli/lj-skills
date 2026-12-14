@@ -73,31 +73,31 @@ taste:
 caps:
   # Count abstract through acknowledgments. Exclude references, display legends and table bodies. Revisions remain subject to the limits.
   Contributed Paper:
-    words: {value: 7000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 7000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
     structure: {value: "Original empirical, theoretical or synthetic research.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Review:
-    words: {value: 8000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 8000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Systematic Review:
-    words: {value: 8000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 8000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Essay:
-    words: {value: 5000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 5000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Research Letter:
-    words: {value: 3500, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 3500, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
     structure: {value: "More focused or preliminary inference than a Contributed Paper.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Practice and Policy:
-    words: {value: 5000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 5000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Methods:
-    words: {value: 7000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 7000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Registered Report:
-    words: {value: "Stage 1 about 3500. Stage 2 up to 7000.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: "Stage 1 about 3500. Stage 2 up to 7000.", excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Comment:
-    words: {value: 2000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 2000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
     abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Diversity:
-    words: {value: 2000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 2000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
     abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
   Letter:
-    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
+    words: {value: 1000, excludes: [references, table_legends, figure_legends, table_bodies], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
     abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/15231739/homepage/forauthors.html", last_verified: "2026-12-14"}
 
 desk_reject_triggers:

@@ -70,11 +70,11 @@ taste:
 caps:
   # For Research Article and Review and Synthesis exclude tables, figure legends and the reference list. Check each category separately.
   Research Article:
-    words: {value: "Target at most 7000. Justify additional length in the cover letter.", confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
+    words: {value: "Target at most 7000. Justify additional length in the cover letter.", excludes: [tables, figure_legends, references], confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
     abstract: {value: 350, confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
     structure: {value: "Empirical, conceptual or theoretical work.", confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
   Review and Synthesis:
-    words: {value: 7000, confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
+    words: {value: 7000, excludes: [tables, figure_legends, references], confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
     abstract: {value: 350, confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
     structure: {value: "Explain the implications of a synthesis for readers outside the specialty.", confidence: "official", source_url: "https://besjournals.onlinelibrary.wiley.com/hub/journal/25758314/author_guidelines", last_verified: "2026-12-14"}
   Perspective:

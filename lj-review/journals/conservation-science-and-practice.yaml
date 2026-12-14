@@ -86,32 +86,32 @@ taste:
 caps:
   # Count abstract through acknowledgments. Exclude title page, references, table captions, figure legends and supporting information.
   Contributed Paper:
-    words: {value: "3000–7000", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: "3000–7000", excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: 200, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     figs_tables: {value: 6, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Review:
-    words: {value: "5000–8000", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: "5000–8000", excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: 200, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Research Note:
-    words: {value: 3000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: 3000, excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: 150, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     figs_tables: {value: "One or two main displays.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Perspective:
-    words: {value: "3000–5000", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: "3000–5000", excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: 150, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Letter:
-    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: 1000, excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Comment:
-    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: 1000, excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Innovations in Practice:
-    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: 1000, excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   Scientific Impact Paper:
-    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: 1000, excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
   In Memoriam:
-    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
+    words: {value: 1000, excludes: [title_page, references, table_captions, figure_legends, supporting_information], confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
     structure: {value: "May include one photograph.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/25784854/homepage/author-guidelines", last_verified: "2026-12-14"}
 
 desk_reject_triggers:
