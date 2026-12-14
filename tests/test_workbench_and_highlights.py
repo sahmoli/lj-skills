@@ -123,7 +123,8 @@ class TestWorkbenchAndHighlights(unittest.TestCase):
             self.assertEqual(len(cards), 1)
             self.assertIn("Compensation triggered moral hazard", cards[0]["verbatim_quote"])
             from urllib.parse import parse_qs
-            locator = cards[0]["locator"]
+            self.assertNotIn("search=", cards[0]["locator"])
+            locator = cards[0]["search_locator"]
             self.assertTrue(locator.startswith("[[") and locator.endswith("]]"))
             target, sep, label = locator[2:-2].partition("|")
             document, _, fragment = target.partition("#")

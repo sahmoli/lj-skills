@@ -34,6 +34,70 @@ def _direction(text: str) -> int:
     return 1 if up else -1
 
 
+def _normalized(value: Any) -> str:
+    text = " ".join(str(value if value is not None else "").casefold().split())
+    return re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", text)
+
+
+def _anchored(value: Any, passage: str) -> bool:
+    word = _normalized(value)
+    left = r"(?<![a-z0-9.+−-])" if word[:1].isdigit() else r"(?<![a-z0-9.])"
+    return bool(word and re.search(left + re.escape(word) +
+                                   r"(?![a-z0-9]|\.\d)", _normalized(passage)))
+
+
+def _comparison_flags(quote: str, summary: str, proposed: dict[str, Any]) -> list[str]:
+    """Check two supplied row excerpts. Never infer subject identity from a shared page."""
+    kind = _normalized(proposed.get("comparison_type")).replace("-", "_")
+    temporal = kind in {"before_after", "pre_post"} or bool(re.search(
+        r"\b(?:before and after|pre[ /-]post|from \d[\d,.%]* to \d)\b|前后对比|(?:治理|干预|修复)后仍|从\s*[\d,.]+\s*[^。]{0,12}[降增升]至",
+        summary, re.I))
+    arms = proposed.get("comparison_arms")
+    if arms is None and not temporal and kind not in {"between_subjects", "between_groups"}:
+        return []
+    if not isinstance(arms, list) or len(arms) != 2 or not all(isinstance(a, dict) for a in arms):
+        return ["comparison_arms_missing"]
+    flags = []
+    spans = []
+    for arm in arms:
+        excerpt = arm.get("excerpt")
+        if not isinstance(excerpt, str):
+            excerpt = ""
+        start = quote.find(excerpt)
+        if not excerpt or start < 0 or quote.find(excerpt, start + 1) >= 0:
+            flags.append("comparison_excerpt_unanchored")
+        else:
+            spans.append((start, start + len(excerpt)))
+        if arm.get("outcome") and not _anchored(arm["outcome"], excerpt):
+            flags.append("comparison_outcome_unanchored")
+        for name in ("subject", "time_window", "value", "denominator_and_unit"):
+            if not _anchored(arm.get(name), excerpt):
+                flags.append("comparison_" + name + "_unanchored")
+    if len(spans) == 2 and max(s[0] for s in spans) < min(s[1] for s in spans):
+        flags.append("comparison_excerpts_overlap")
+    left, right = arms
+    if temporal:
+        if _normalized(left.get("subject")) != _normalized(right.get("subject")):
+            flags.append("before_after_subject_changed")
+        earlier, later = (_normalized(arm.get("time_window")) for arm in arms)
+        if earlier == later:
+            flags.append("before_after_same_window")
+        elif all(re.fullmatch(r"[0-9]{4}", year) for year in (earlier, later)) and earlier > later:
+            flags.append("before_after_reversed_window")
+        try:
+            a, b = (float(_normalized(arm.get("value"))) for arm in arms)
+            direction = _direction(summary)
+            if direction and (b - a) * direction <= 0:
+                flags.append("comparison_direction_conflict")
+        except (ValueError, OverflowError):
+            flags.append("comparison_values_need_review")
+    if _normalized(left.get("denominator_and_unit")) != _normalized(right.get("denominator_and_unit")):
+        flags.append("comparison_denominator_changed")
+    if _normalized(left.get("outcome")) != _normalized(right.get("outcome")):
+        flags.append("comparison_outcome_changed")
+    return list(dict.fromkeys(flags))
+
+
 def read_checks(quote: str, proposed: dict[str, Any]) -> dict[str, Any]:
     """Run only after an independent source substring check. Never echo supplied approvals."""
     flags: list[str] = []
@@ -48,10 +112,9 @@ def read_checks(quote: str, proposed: dict[str, Any]) -> dict[str, Any]:
             if key == "denominator_and_unit":
                 flags.append("denominator_missing")
             continue
-        normalized = " ".join(value.casefold().split())
-        if not re.search(r"(?<![a-z0-9.])" + re.escape(normalized) + r"(?![a-z0-9.]\d|[a-z0-9])",
-                         " ".join(quote.casefold().split())):
+        if not _anchored(value, quote):
             flags.append(key + "_unanchored")
+    flags.extend(_comparison_flags(quote, summary, proposed))
     if proposed.get("material_state") != "inspected":
         flags.append("incomplete_material")
     return checks(quote_matched=True, interpretation="needs_review" if flags else "pending_review", flags=flags)

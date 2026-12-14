@@ -21,7 +21,7 @@ def inventory(path: Path, unit: str, visit: str | None, *, identities=None) -> d
         if not names or len(names) != len(set(names)) or unit not in names or (visit and visit not in names):
             raise ValueError("CSV headers missing, duplicated or do not match the requested keys")
         units: Counter[str] = Counter()
-        keys: set[tuple[str, str]] = set()
+        keys = identities if identities is not None else Counter()
         total = blanks = duplicates = 0
         for row in rows:
             if None in row or None in row.values():
@@ -33,12 +33,9 @@ def inventory(path: Path, unit: str, visit: str | None, *, identities=None) -> d
                 blanks += 1
                 continue
             units[sid] += 1
-            if identities is not None:
-                identities[(sid, occasion)] += 1
-            if visit:
-                key = (sid, occasion)
-                duplicates += int(key in keys)
-                keys.add(key)
+            key = (sid, occasion)
+            duplicates += int(keys[key] > 0)
+            keys[key] += 1
     return {
         "rows": total, "distinct_unit_ids": len(units), "missing_keys": blanks,
         "repeated_units": sum(n > 1 for n in units.values()),
@@ -83,7 +80,23 @@ def compare_outputs(model: dict, observed: dict, tolerance: float) -> list[str]:
     if any(type(model.get(k)) is not type(observed.get(k)) or model.get(k) != observed.get(k)
            for k in ("model_id", "n_analysis", "n_clusters", "cluster_unit")):
         return ["rerun model or population changed"]
-    return [] if same(values(model), values(observed)) else ["rerun terms or numbers changed"]
+    reported, actual = values(model), values(observed)
+    if not same(reported, actual):
+        return ["rerun terms or numbers changed"]
+
+    def signs(value):
+        if isinstance(value, list):
+            return [signs(x) for x in value]
+        return (value > 0) - (value < 0)
+
+    for term, fields in reported.items():
+        for field in ("estimate", "interval"):
+            if field in fields and signs(fields[field]) != signs(actual[term][field]):
+                return ["effect or interval crossed zero within tolerance"]
+        for field in ("numerator", "denominator"):
+            if field in fields and fields[field] != actual[term][field]:
+                return ["counts must agree exactly"]
+    return []
 
 
 def audit(args) -> dict:
@@ -128,7 +141,9 @@ def audit(args) -> dict:
         if counts and (counts["missing_keys"] or counts["duplicate_unit_visits"]):
             errors.append("missing identifiers or duplicate unit/visit keys")
     sample = analysis or raw
-    if raw["repeated_units"] and not args.visit:
+    if ledger.get("analysis_data_sha256") and not analysis:
+        errors.append("declared analysis CSV was not supplied")
+    if (raw["repeated_units"] or sample["repeated_units"]) and not args.visit:
         errors.append("repeated units: supply --visit to verify duplicate keys")
     if sample["repeated_units"] and str(model.get("cluster_unit", "")).lower() in ("independent_row", "single_obs_per_unit"):
         errors.append("repeated units reported as independent observations")
@@ -139,11 +154,16 @@ def audit(args) -> dict:
     if not design.get("unit_column") and args.unit != model.get("cluster_unit"):
         warnings.append("confirm mapping of unit column to design cluster")
     if args.rerun:
-        if args.atol != ledger.get("tolerance", 0) or type(ledger.get("tolerance", 0)) not in (int, float):
-            errors.append("comparison tolerance must match the sealed ledger (default zero)")
+        tolerance = ledger.get("tolerance", 0)
+        if isinstance(tolerance, dict):
+            tolerance = tolerance.get("atol", 0)
+        if type(tolerance) not in (float, int) or not math.isfinite(tolerance) or not 0 <= args.atol <= tolerance:
+            errors.append("tolerance exceeds the sealed limit or no limit was recorded")
         if args.rerun.resolve() in {p.resolve() for p in paths.values() if p} | {args.ledger.resolve()}:
             errors.append("provide an independent rerun result")
         errors.extend(compare_outputs(model, _read_json(args.rerun), args.atol))
+    elif args.atol:
+        errors.append("nonzero tolerance requires a comparison")
     for k, p in supplied.items():
         if p and sha256_file(p) != before[k]:
             errors.append("input changed during audit: " + k)
@@ -152,6 +172,8 @@ def audit(args) -> dict:
         "schema":"lj-handoff/v1", "ok": not errors, "provenance":"ai-draft", "privacy":"private",
         "raw": raw, "analysis": analysis, "input_sha256": before,
         "verified_input_keys": sorted(k for k, v in observed.items() if v == str(ledger.get(k+"_sha256", "")).lower()),
+        "key_subset_checked": bool(analysis and model.get("reshape_mode", "row_filter") == "row_filter"),
+        "independence_confirmed": False, "rerun_execution_verified": False,
         "absolute_tolerance": args.atol, "executed_student_code": False,
         "checks": checks(reproduction=("outputs_compared" if not errors else "unconfirmed") if args.rerun else "not_run"),
         "errors": list(dict.fromkeys(errors)), "warnings": warnings,
@@ -163,7 +185,7 @@ def main(argv=None):
     for name in ("ledger", "data", "script", "design-spec", "environment"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--unit", required=True, help="CSV column at the declared allocation/cluster level")
-    parser.add_argument("--visit", help="Optional observation key within unit")
+    parser.add_argument("--visit", help="Observation key within unit, required for repeated visits")
     parser.add_argument("--analysis-data", type=Path, help="Actual model sample, needed after filtering")
     parser.add_argument("--model-id")
     parser.add_argument("--rerun", type=Path, help="Independent result JSON with model_id, sample counts and estimates")

@@ -1,0 +1,47 @@
+"""Optional literal corroboration against an actual companion PDF. Never infer meaning."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .store import sha256_file
+
+
+def companion(md: Path, declared="") -> Path | None:
+    """Resolve a sibling only, without following a link supplied by document text."""
+    name = str(declared or md.with_suffix(".pdf").name).replace("\\", "/")
+    if ":" in name or name.startswith("/") or ".." in name.split("/") or not name.lower().endswith(".pdf"):
+        return None
+    local = md.resolve().parent
+    pdf = local / name.split("/")[-1]
+    if pdf.stem.casefold() != md.stem.casefold():
+        return None
+    try:
+        return pdf if pdf.is_file() and not pdf.is_symlink() and pdf.resolve().parent == local else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def inspect_pages(pdf, pages):
+    """Return file digest and alternative extraction orders per page. Keep them separate."""
+    if pdf is None:
+        return None, {}
+    before = sha256_file(pdf)
+    texts = {}
+    try:
+        import pymupdf
+        with pymupdf.open(pdf) as doc:
+            if doc.is_pdf and not doc.needs_pass:
+                for n in pages:
+                    if type(n) is int and 1 <= n <= len(doc):
+                        page = doc[n - 1]
+                        texts[n] = tuple(page.get_text("text", sort=order) for order in (False, True))
+    except (ImportError, RuntimeError, ValueError, OSError):
+        texts = {}
+    if before != sha256_file(pdf):
+        raise RuntimeError("409: PDF changed during inspection")
+    return before, texts
+
+
+def corroborated(versions, exact: str) -> bool:
+    # Do not remove spaces, casefold, normalize units or mix text orders.
+    return bool(exact) and any(exact.replace("\r\n", "\n") in v for v in versions)

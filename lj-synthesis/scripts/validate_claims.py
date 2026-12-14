@@ -146,10 +146,8 @@ def _get_pdf_page_count(pdf_path: Path) -> int | None:
     try:
         import pymupdf  # type: ignore
 
-        doc = pymupdf.open(pdf_path)
-        n = len(doc)
-        doc.close()
-        return n
+        with pymupdf.open(pdf_path) as doc:
+            return len(doc) if doc.is_pdf and not doc.needs_pass else None
     except Exception:
         pass
     try:
@@ -158,15 +156,7 @@ def _get_pdf_page_count(pdf_path: Path) -> int | None:
         return len(pypdf.PdfReader(str(pdf_path)).pages)
     except Exception:
         pass
-    companion_md = pdf_path.with_suffix(".md")
-    if companion_md.exists():
-        try:
-            head = companion_md.read_text(encoding="utf-8", errors="replace")[:2048]
-            m = re.search(r"^page_count:\s*(\d+)\s*$", head, re.M)
-            if m:
-                return int(m.group(1))
-        except Exception:
-            pass
+    # A companion's page_count cannot repair an unreadable or replaced PDF.
     return None
 
 
@@ -195,15 +185,15 @@ def _validate_pdf_anchor(
             errors.append(f"Unable to resolve PDF inside vault: `{raw_rel}`.")
             return
     if not anchor:
-        warnings.append(f"PDF anchor `{raw_rel}` has no `#page=K` locator.")
+        (errors if vault_root is not None else warnings).append(f"PDF anchor `{raw_rel}` has no `#page=K` locator.")
         return
     # Check for page= parameter
     m_page = re.search(r"(?:^|&)page=([^&]+)", anchor)
-    if not m_page:
+    if not m_page or len(re.findall(r"(?:^|&)page=", anchor)) != 1:
         errors.append(f"Invalid PDF anchor `#{anchor}` on `{raw_rel}`: missing `page=<int>` parameter.")
         return
     raw_page = m_page.group(1).strip()
-    if not re.fullmatch(r"\d+", raw_page):
+    if not re.fullmatch(r"[0-9]{1,7}", raw_page):
         errors.append(f"Invalid PDF page number `page={raw_page}` on `{raw_rel}`: must be a positive integer.")
         return
     pno = int(raw_page)

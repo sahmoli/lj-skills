@@ -35,7 +35,8 @@ from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # no
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.evidence_contract import checks, read_checks
 from _lj.anchors import locate
-from _lj.store import atomic_write, digest_or_missing
+from _lj.store import atomic_write, digest_or_missing, sha256_file
+from _lj.pages import companion, corroborated, inspect_pages
 
 EXTRACTOR_VERSION = "lj-rcs/v6"
 VALID_GENRES = ("auto", "paper", "book", "archive", "transcript")
@@ -161,6 +162,12 @@ def verify_and_pack_llm_claims(
     })
     ds_fp = extract_dataset_fingerprint(body, meta)
 
+    pages = {int(str(c.get("page"))) for c in claims if isinstance(c, dict)
+             and re.fullmatch(r"[1-9][0-9]{0,6}", str(c.get("page")))}
+    pdf_path = companion(md_path, pdf_file) if pages else None
+    pdf_sha, texts = inspect_pages(pdf_path, pages)
+    if pdf_path and not pdf_file:
+        pdf_file = pdf_path.name
     seen_ids = set()
     packed: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -258,6 +265,20 @@ def verify_and_pack_llm_claims(
             errors.append(f"claim #{idx}: duplicate claim_id")
             continue
         seen_ids.add(anchor["claim_id"])
+        assessment = read_checks(quote, cl)
+        basis = "markdown_page" if page else "markdown_body"
+        if page and (pdf_file or pdf_path or meta.get("pdf_sha256")):
+            if meta.get("pdf_sha256") and pdf_sha != meta["pdf_sha256"]:
+                assessment["flags"].append("pdf_snapshot_mismatch")
+            elif corroborated(texts.get(page, ()), quote):
+                basis = "pdf_page"
+            else:
+                assessment["flags"].append("pdf_page_unconfirmed")
+            if assessment["flags"]:
+                assessment["interpretation"] = "needs_review"
+        search_locator = locator
+        if page and pdf_file:
+            locator = format_pdf_locator(pdf_file, page, f"P{page}", profile=workbench_profile)
         packed.append({
             "anchor": anchor,
             "claim_id": anchor["claim_id"],
@@ -265,9 +286,15 @@ def verify_and_pack_llm_claims(
             "role": cl.get("role") or "unknown",
             "schema_version": EXTRACTOR_VERSION,
             "verification_mode": "quote_matched",
-            "checks": read_checks(quote, cl),
+            "checks": assessment,
+            "match_basis": basis,
+            "pdf_sha256": pdf_sha,
+            "search_locator": search_locator,
             "proposed_support_verdict": sup_verdict,
-            "proposed_comparison": {k: str(cl.get(k) or "") for k in ("subject", "comparator", "time_window")},
+            "proposed_comparison": {
+                **{k: str(cl.get(k) or "") for k in ("subject", "comparator", "time_window", "comparison_type")},
+                "comparison_arms": cl.get("comparison_arms") or [],
+            },
             "work_cluster_id": cid,
             "slug": slug,
             "genre": resolved_genre,
@@ -300,6 +327,8 @@ def verify_and_pack_llm_claims(
             "dataset_fingerprint": ds_fp,
         })
 
+    if sha256_file(md_path) != digest or (pdf_path and sha256_file(pdf_path) != pdf_sha):
+        return [], ["source changed during verification"]
     return packed, errors
 
 
@@ -438,7 +467,11 @@ def extract_rcs_from_md(
         else:
             locator = f"{md_path.name}#{ch.get('section') or 'body'}"
 
+        search_locator = locator
+        if loc_type == "pdf-page" and ch["page"] is not None and pdf_file:
+            locator = format_pdf_locator(pdf_file, ch["page"], f"P{ch['page']}", profile=workbench_profile)
         card = {
+            "search_locator": search_locator,
             "schema_version": EXTRACTOR_VERSION,
             "verification_mode": "candidate_locator_prefilter",
             "checks": checks(interpretation="pending_review", flags=["locator_candidate_only"]),
@@ -494,8 +527,8 @@ def _load_incremental_cache(
     min_score: int,
     workbench_profile: str,
     requested_genre: str,
-) -> dict[str, list[dict[str, Any]]]:
-    by_hash: dict[str, list[dict[str, Any]]] = {}
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    by_hash: dict[tuple[str, str], list[dict[str, Any]]] = {}
     if not out_path.is_file():
         return by_hash
     for raw_line in out_path.read_text(encoding="utf-8", errors="ignore").splitlines():
@@ -510,6 +543,7 @@ def _load_incremental_cache(
             continue  # disposable cache row, never an evidence promotion
         if (
             obj.get("schema_version") != EXTRACTOR_VERSION
+            or obj.get("verification_mode") != "candidate_locator_prefilter"
             or obj.get("question") != question
             or obj.get("hypothesis", "") != hypothesis
             or obj.get("top_k") != top_k
@@ -521,7 +555,7 @@ def _load_incremental_cache(
             continue
         h = obj.get("md_sha256")
         if isinstance(h, str) and len(h) == 64:
-            by_hash.setdefault(h, []).append(obj)
+            by_hash.setdefault((h, str(obj.get("md_file") or "")), []).append(obj)
     return by_hash
 
 
@@ -596,8 +630,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             buf = p.read_bytes()
             digest = sha256_bytes(buf)
-            if digest in cached_by_hash:
-                all_cards.extend(cached_by_hash[digest])
+            if (digest, str(p)) in cached_by_hash:
+                all_cards.extend(cached_by_hash[digest, str(p)])
             else:
                 all_cards.extend(
                     extract_rcs_from_md(

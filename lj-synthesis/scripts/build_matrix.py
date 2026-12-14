@@ -99,6 +99,15 @@ def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
                 or row.get("claim_id") != proof["claim_id"]
                 or quote.replace("\\r\\n", "\\n") != proof["selector"]["exact"]):
             return "", False
+        if row.get("page") != proof.get("scope", {}).get("page"):
+            return "", False
+        if row.get("match_basis") == "pdf_page":
+            from _lj.pages import companion, corroborated, inspect_pages
+            pdf = companion(path, row.get("pdf_file"))
+            page = row.get("page")
+            digest, pages = inspect_pages(pdf, [page])
+            if not digest or digest != row.get("pdf_sha256") or not corroborated(pages.get(page, ()), quote):
+                return "", False
         return proof["selector"]["exact"], True
     except (OSError, KeyError, ValueError, TypeError, RuntimeError, AttributeError):
         return "", False
@@ -178,11 +187,15 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
                     "anchor": row.get("anchor"),
                     "study_cluster_id": sid,
                     "role": row.get("role") or "unknown",
-                    "source_sha256": row.get("md_sha256"),
+                    "match_basis": row.get("match_basis") if matched else None,
+                    "md_sha256": row.get("md_sha256"),
+                    "pdf_sha256": row.get("pdf_sha256"),
+                    "source_sha256": row.get("pdf_sha256") if row.get("match_basis") == "pdf_page" else row.get("md_sha256"),
+                    "proposed_comparison": row.get("proposed_comparison") or {},
                     "claim_summary": row.get("claim_summary") or "",
                     "checks": checks(
                         quote_matched=matched,
-                        interpretation="pending_review",
+                        interpretation="needs_review" if (row.get("checks") or {}).get("flags") or matched is False else "pending_review",
                         flags=(row.get("checks") or {}).get("flags") or [],
                     ),
                 })

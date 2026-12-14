@@ -40,8 +40,11 @@ class TestSynthesisV4Claims(unittest.TestCase):
         self.claims_dir = self.root / "claims"
         self.claims_dir.mkdir(parents=True)
         (self.root / "10_raw" / "papers").mkdir(parents=True)
-        # Companion markdown with page_count for PDF bound checks without needing real PDF binary
-        (self.root / "10_raw" / "papers" / "2026-demo.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        import pymupdf
+        with pymupdf.open() as doc:
+            for _ in range(12):
+                doc.new_page()
+            doc.save(self.root / "10_raw" / "papers" / "2026-demo.pdf")
         (self.root / "10_raw" / "papers" / "2026-demo.md").write_text(
             "---\npage_count: 12\n---\n\n<!-- pdf-p0005 -->\nDemo text.\n",
             encoding="utf-8",
