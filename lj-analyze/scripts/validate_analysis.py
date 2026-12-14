@@ -13,7 +13,9 @@ Validates `results-ledger.json` (optionally cross-checked against `design-spec.j
 from __future__ import annotations
 
 import argparse
-import hashlib
+import re
+import os
+import tempfile
 import json
 import math
 import sys
@@ -32,16 +34,8 @@ VALID_CEILINGS = {
 }
 
 
-def compute_canonical_ledger_hash(data: dict[str, Any]) -> str:
-    payload = {
-        "stage": data.get("stage"),
-        "claim_ceiling": data.get("claim_ceiling"),
-        "data_sha256": data.get("data_sha256", ""),
-        "script_sha256": data.get("script_sha256", ""),
-        "models": data.get("models", []),
-    }
-    canon = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
+from evidence_contract import canonical_ledger_hash as compute_canonical_ledger_hash, checks, input_digests  # noqa: E402
 
 
 def _is_finite_num(v: Any) -> bool:
@@ -63,10 +57,10 @@ def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = N
     if stage == "exploratory" and ceiling not in ("associational/exploratory", "qualitative_descriptive"):
         errors.append("`stage: exploratory` must cap `claim_ceiling` at 'associational/exploratory' or 'qualitative_descriptive'")
 
-    if stage == "confirmatory":
-        for hk in ("data_sha256", "script_sha256"):
-            if not str(data.get(hk) or "").strip():
-                errors.append(f"confirmatory ledger requires non-empty `{hk}`")
+    for hk in ("data_sha256", "script_sha256", "design_spec_sha256", "environment_sha256", "result_sha256", "design_sha256", "run_sha256", "run_manifest_sha256", "analysis_data_sha256"):
+        required = stage == "confirmatory" and hk in ("data_sha256", "script_sha256")
+        if (required or hk in data) and not (isinstance(data.get(hk), str) and re.fullmatch("[0-9a-fA-F]{64}", data[hk])):
+            errors.append(f"`{hk}` must contain 64 hexadecimal SHA-256 characters")
 
     models = data.get("models")
     if not isinstance(models, list) or not models:
@@ -204,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("ledger", type=Path, help="Path to results-ledger.json")
     ap.add_argument("--design-spec", type=Path, default=None, help="Optional design-spec.json to cross-check cluster_unit & circular covariates")
     ap.add_argument("--write-hash", action="store_true", help="Compute and stamp canonical ledger_sha256 into ledger on PASS")
+    ap.add_argument("--data-file", type=Path, help="Check actual input bytes against data_sha256")
+    ap.add_argument("--script-file", type=Path, help="Check actual analysis script bytes")
+    ap.add_argument("--environment-file", type=Path, help="Check environment manifest bytes")
+    ap.add_argument("--require-inputs", action="store_true", help="Fail if data, code, design or environment cannot be checked")
     ap.add_argument("--json", action="store_true", help="Output JSON validation result")
     args = ap.parse_args(argv)
 
@@ -213,10 +211,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.design_spec is not None and not args.design_spec.is_file():
         print(f"FAIL: --design-spec file not found: {args.design_spec}", file=sys.stderr)
         return 1
-    data = json.loads(args.ledger.read_text(encoding="utf-8-sig"))
+    prior = args.ledger.read_bytes()
+    data = json.loads(prior.decode("utf-8-sig"))
     spec = json.loads(args.design_spec.read_text(encoding="utf-8-sig")) if args.design_spec else None
 
     errors, warnings = validate_ledger(data, spec)
+    inputs = {"data": args.data_file, "script": args.script_file,
+              "design_spec": args.design_spec if args.require_inputs or data.get("design_spec_sha256") else None,
+              "environment": args.environment_file}
+    observed, issues = input_digests(data, inputs)
+    errors.extend(issues)
+    absent = sorted(set(inputs) - observed.keys())
+    if absent:
+        (errors if args.require_inputs else warnings).append("Unverified input bytes: " + ", ".join(absent))
     computed_sha = compute_canonical_ledger_hash(data)
     existing_sha = str(data.get("ledger_sha256") or "").strip()
 
@@ -225,15 +232,27 @@ def main(argv: list[str] | None = None) -> int:
 
     if not errors and args.write_hash:
         data["ledger_sha256"] = computed_sha
-        args.ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.ledger.parent, delete=False) as stream:
+            stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            if args.ledger.read_bytes() != prior:
+                errors.append("409: ledger changed while checking")
+            else:
+                os.replace(stream.name, args.ledger)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
 
     ok = len(errors) == 0
     payload = {"ok": ok, "stage": data.get("stage"), "ledger_sha256": computed_sha, "errors": errors, "warnings": warnings}
+    payload["observed_sha256"] = observed
+    payload["checks"] = checks(flags=["validation_failed"] if errors else ["ledger_structure_only"] if absent else ["inputs_checked"])
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         if ok:
-            print(f"PASS: results-ledger.json verified (stage={data.get('stage')}, models={len(data.get('models', []))}, sha256={computed_sha[:12]})")
+            print(f"PASS: ledger checks only, no reproduction or use approval (stage={data.get('stage')}, models={len(data.get('models', []))}, sha256={computed_sha[:12]})")
             for w in warnings:
                 print(f"  WARN: {w}")
         else:

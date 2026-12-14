@@ -33,7 +33,9 @@ from preflight_work import extract_dataset_fingerprint  # noqa: E402
 from search_local_corpus import parse_frontmatter, split_sections, tokenize_query  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
-EXTRACTOR_VERSION = "lj-rcs/v5.0"
+from evidence_contract import checks, read_checks  # noqa: E402
+
+EXTRACTOR_VERSION = "lj-rcs/v5.1"
 VALID_GENRES = ("auto", "paper", "book", "archive", "transcript")
 VALID_MATERIAL_STATES = ("inspected", "missing_si_or_code", "unocred_or_truncated")
 VALID_SUPPORT_VERDICTS = ("verified", "conditional", "underdetermined", "contradicted", "abstain")
@@ -211,6 +213,9 @@ def verify_and_pack_llm_claims(
     errors: list[str] = []
 
     for idx, cl in enumerate(claims, start=1):
+        if not isinstance(cl, dict):
+            errors.append(f"claim #{idx}: expected an object")
+            continue
         quote = re.sub(r"\s+", " ", str(cl.get("verbatim_quote") or "")).strip()
         if _count_words_or_cjk(quote) < 5:
             errors.append(f"claim #{idx}: verbatim_quote must be >= 5 words (got {quote!r})")
@@ -218,6 +223,9 @@ def verify_and_pack_llm_claims(
         q_norm = _norm_for_match(quote)
         page = cl.get("page")
         if page is not None:
+            if not re.fullmatch(r"[1-9]\d{0,6}", str(page)):
+                errors.append(f"claim #{idx}: invalid page number")
+                continue
             pno = int(page)
             pdf_variants = _pdf_page_norm_variants(md_path, pdf_file, pno)
             if page_norm_map:
@@ -312,7 +320,10 @@ def verify_and_pack_llm_claims(
 
         packed.append({
             "schema_version": EXTRACTOR_VERSION,
-            "verification_mode": "deterministic_substring_verified",
+            "verification_mode": "quote_matched",
+            "checks": read_checks(quote, cl),
+            "proposed_support_verdict": sup_verdict,
+            "proposed_comparison": {k: str(cl.get(k) or "") for k in ("subject", "comparator", "time_window")},
             "work_cluster_id": cid,
             "slug": slug,
             "genre": resolved_genre,
@@ -331,14 +342,15 @@ def verify_and_pack_llm_claims(
             "discourse_owner": disc_owner,
             "epistemic_2d": {
                 "material_state": mat_state,
-                "support_verdict": sup_verdict,
+                "support_verdict": "conditional" if sup_verdict in ("verified", "contradicted") else sup_verdict,
             },
             "validity_axis": str(cl.get("validity_axis") or "empirical_claim"),
             "highlight_role": role,
             "role_label": role_label,
             "highlight_color": color,
             "verbatim_quote": quote,
-            "verbatim_excerpt": str(cl.get("claim_summary") or quote)[:420],
+            "verbatim_excerpt": quote[:420],
+            "claim_summary": str(cl.get("claim_summary") or ""),
             "anti_generalization_slots": slots,
             "quantitative_cues": [denom] if denom != "unreported_in_source" else [],
             "dataset_fingerprint": ds_fp,
@@ -485,6 +497,7 @@ def extract_rcs_from_md(
         card = {
             "schema_version": EXTRACTOR_VERSION,
             "verification_mode": "candidate_locator_prefilter",
+            "checks": checks(interpretation="pending_review", flags=["locator_candidate_only"]),
             "work_cluster_id": cid,
             "slug": slug,
             "genre": resolved_genre,
@@ -510,7 +523,7 @@ def extract_rcs_from_md(
             "discourse_owner": disc_owner,
             "epistemic_2d": {
                 "material_state": "inspected",
-                "support_verdict": "conditional" if role == "caveat" else "verified",
+                "support_verdict": "conditional" if role == "caveat" else "underdetermined",
             },
             "matched_terms": matched,
             "quantitative_cues": list(dict.fromkeys(quant_matches))[:6],

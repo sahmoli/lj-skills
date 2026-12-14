@@ -624,8 +624,8 @@ class OutputValidatorContracts(unittest.TestCase):
                 "schema_version": "lj-results-ledger/v3",
                 "stage": "confirmatory",
                 "claim_ceiling": "observational_adjusted",
-                "data_sha256": "abc123",
-                "script_sha256": "def456",
+                "data_sha256": "a" * 64,
+                "script_sha256": "b" * 64,
                 "models": [
                     {
                         "model_id": "M1_freq",

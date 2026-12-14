@@ -119,17 +119,8 @@ def diff_counters(before: Counter, after: Counter) -> dict[str, list[str]]:
     return {"dropped": dropped, "added": added}
 
 
-def _canonical_ledger_hash(data: dict) -> str:
-    import hashlib
-    payload = {
-        "stage": data.get("stage"),
-        "claim_ceiling": data.get("claim_ceiling"),
-        "data_sha256": data.get("data_sha256", ""),
-        "script_sha256": data.get("script_sha256", ""),
-        "models": data.get("models", []),
-    }
-    canon = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
+from evidence_contract import canonical_ledger_hash as _canonical_ledger_hash  # noqa: E402
 
 
 def _collect_ledger_numbers(ledger: dict) -> set[str]:

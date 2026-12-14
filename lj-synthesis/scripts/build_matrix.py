@@ -22,6 +22,7 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
 from corpus_schema import compute_work_cluster_id, utc_now_iso  # noqa: E402
+from evidence_contract import checks  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
 _REPO_DOI_RX = re.compile(
@@ -138,7 +139,15 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
                 entry["evidence_passages"].append({
                     "locator": loc,
                     "score": row.get("relevance_score"),
-                    "excerpt": row.get("verbatim_excerpt") or "",
+                    "excerpt": row.get("verbatim_quote") or row.get("verbatim_excerpt") or "",
+                    "source_sha256": row.get("md_sha256"),
+                    "claim_summary": row.get("claim_summary") or "",
+                    "checks": checks(
+                        quote_matched=True if row.get("verification_mode") == "quote_matched"
+                        and (row.get("checks") or {}).get("quote_matched") is True else None,
+                        interpretation="pending_review",
+                        flags=(row.get("checks") or {}).get("flags") or [],
+                    ),
                 })
 
             r_dois, r_acc, r_dbs = _extract_row_datasets(row)
@@ -223,6 +232,7 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         lines.append(f"| {study_col} | {s['max_score']} | {quant_col} | {top_ex[:260]} | {loc_col} |")
     lines.append("")
 
+    lines.extend(["原文片段仅供定位。解释、复算和使用许可须分别核对。", ""])
     if warnings:
         lines.extend([
             "## Shared-Dataset Overlap Warnings (Cross-Study Non-Independence Check)",

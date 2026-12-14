@@ -1,0 +1,126 @@
+import copy
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for d in ("_shared", "lj-read/scripts", "lj-analyze/scripts", "lj-write/scripts", "lj-synthesis/scripts"):
+    sys.path.insert(0, str(ROOT / d))
+from extract_rcs import verify_and_pack_llm_claims
+from validate_claims import _validate_pdf_anchor
+from validate_analysis import validate_ledger, compute_canonical_ledger_hash
+from check_drift import _canonical_ledger_hash
+from evidence_contract import sha256_file
+
+
+class EvidenceIntake(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_matched_quote_is_never_a_model_approval(self):
+        paper = self.root / "one.md"
+        text = "The surveys found a decline in occupancy at 12 sites."
+        paper.write_text("---\ntitle: Trial\n---\n<!-- pdf-p0001 -->\n" + text, encoding="utf8")
+        good = dict(verbatim_quote=text, page=1, material_state="inspected",
+                    support_verdict="verified", denominator_and_unit="12 sites", claim_summary=text,
+                    checks={"reproduction":"verified", "use_permission":"approved"})
+        for edit, flag in [({}, None), ({"claim_summary":"Occupancy increased at all 12 sites."}, "direction_conflict"),
+                           ({"denominator_and_unit":"120 independent populations"}, "denominator_and_unit_unanchored"),
+                           ({"subject":"Different watershed"}, "subject_unanchored"),
+                           ({"time_window":"1995-1998"}, "time_window_unanchored"),
+                           ({"comparator":"Another mine"}, "comparator_unanchored")]:
+            records, errs = verify_and_pack_llm_claims(paper, [{**good, **edit}], genre="paper")
+            self.assertEqual(errs, [])
+            card = records[0]
+            self.assertTrue(card["checks"]["quote_matched"])
+            self.assertEqual(card["checks"]["reproduction"], "not_run")
+            self.assertEqual(card["checks"]["use_permission"], "not_granted")
+            self.assertEqual(card["verbatim_excerpt"], text)
+            self.assertNotEqual(card["epistemic_2d"]["support_verdict"], "verified")
+            self.assertEqual(card["checks"]["flags"], [flag] if flag else [])
+        for edit in ({"page": 99},{"page":False},{"material_state":"missing_si_or_code"}):
+            records, errs = verify_and_pack_llm_claims(paper, [{**good, **edit}], genre="paper")
+            self.assertTrue(errs)
+            self.assertFalse(records)
+
+    def test_invalid_pdf_paths_are_not_silently_skipped(self):
+        for name in ("missing.pdf", "../outside.pdf", "%2e%2e/outside.pdf", "D:/outside.pdf"):
+            for anchor in ("page=1", ""):
+                errors = []
+                _validate_pdf_anchor(name,anchor,self.root,{},errors,[])
+                self.assertTrue(errors)
+
+    def test_ledger_versions_have_one_definition(self):
+        old = dict(stage="confirmatory",claim_ceiling="observational_adjusted",data_sha256="a"*64,
+                   script_sha256="b"*64,models=[])
+        before = hashlib.sha256(json.dumps(old, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(before, compute_canonical_ledger_hash(old))
+        for key in ("seed","command","design_spec_sha256","environment_sha256","run_manifest","analysis_data_sha256"):
+            edited = dict(old, **{key:"new"})
+            self.assertNotEqual(before, compute_canonical_ledger_hash(edited))
+            self.assertEqual(compute_canonical_ledger_hash(edited), _canonical_ledger_hash(edited))
+        self.assertTrue(any("data_sha256" in x for x in validate_ledger(dict(old,data_sha256="nonempty"))[0]))
+
+    def test_handoff_fails_closed_and_never_executes_code(self):
+        files = {"data":"site,visit\n"+"".join(f"s{i},{j}\n" for i in range(12) for j in range(10)),
+                 "design_spec":'{"cluster_unit":"site","unit_column":"site"}',
+                 "environment":"test fixture", "script":"raise AssertionError('Do not execute')"}
+        for name, text in files.items():
+            (self.root / name).write_text(text,encoding="utf-8")
+        model = dict(model_id="a",paradigm="frequentist",cluster_unit="site",n_raw=120,n_analysis=120,
+                     n_clusters=12,random_effects_or_cluster_se="intercept by site",attrition_steps=[],
+                     detection_or_effort_handling="log-effort offset",sanity_probe={"method":"permutation","passed":True,"summary":"synthetic"},
+                     estimates=[dict(term="x",estimate=-.2,interval=[-.3,-.1],p_value=.004)])
+        ledger = dict(stage="confirmatory",claim_ceiling="observational_adjusted",command="never-run",seed=0,models=[model])
+        ledger.update({name+"_sha256":sha256_file(self.root/name) for name in files})
+
+        def seal():
+            ledger["ledger_sha256"]=compute_canonical_ledger_hash(ledger)
+            (self.root/"ledger.json").write_text(json.dumps(ledger),encoding="utf8")
+
+        def run(*extra):
+            args = [sys.executable,"-B",str(ROOT/"lj-analyze/scripts/audit_handoff.py"),"--ledger","ledger.json",
+                    "--data","data","--script","script","--unit","site","--visit","visit",
+                    "--design-spec","design_spec","--environment","environment",*extra]
+            res = subprocess.run(args,cwd=self.root,capture_output=True,encoding="utf8")
+            result = json.loads(res.stdout)
+            self.assertEqual(res.returncode,0 if result["ok"] else 1)
+            return result
+
+        seal()
+        base = run()
+        self.assertTrue(base["ok"], base)
+        self.assertEqual(base["raw"]["distinct_unit_ids"],12)
+        self.assertEqual(base["raw"]["rows"],120)
+        self.assertEqual(base["checks"]["reproduction"],"not_run")
+        self.assertFalse(base["executed_student_code"])
+        other = copy.deepcopy(model)
+        (self.root/"other").write_text(json.dumps(other))
+        matched = run("--rerun","other")
+        self.assertTrue(matched["ok"])
+        self.assertEqual(matched["checks"]["reproduction"],"outputs_compared")
+        self.assertEqual(matched["checks"]["use_permission"],"not_granted")
+        other["estimates"][0]["estimate"] = .2
+        (self.root/"other").write_text(json.dumps(other))
+        self.assertFalse(run("--rerun","other")["ok"])
+        for changes in (dict(n_clusters=120),dict(random_effects_or_cluster_se="iid"),dict(n_raw=121)):
+            ledger["models"] = [{**model,**changes}]
+            seal()
+            self.assertFalse(run()["ok"])
+        ledger["models"]=[model]
+        seal()
+        (self.root/"data").write_text(files["data"].replace("s0,1","s0,0"),encoding="utf8")
+        changed = run()
+        self.assertFalse(changed["ok"])
+        self.assertTrue(any("input bytes" in x for x in changed["errors"]))
+        self.assertEqual(changed["raw"]["duplicate_unit_visits"],1)
+
+
+if __name__ == "__main__":
+    unittest.main()

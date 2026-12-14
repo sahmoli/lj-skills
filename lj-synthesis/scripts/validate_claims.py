@@ -29,6 +29,12 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
+import hashlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
+from evidence_contract import checks  # noqa: E402
+
 
 CORE_STATUSES = frozenset({"supported", "contested", "underdetermined"})
 EXTENDED_STATUSES = frozenset({"gap", "residue", "incommensurable", "access_failed", "rejected"})
@@ -172,6 +178,22 @@ def _validate_pdf_anchor(
     errors: list[str],
     warnings: list[str],
 ) -> None:
+    pdf_file = None
+    if vault_root is not None:
+        rel = unquote(raw_rel).replace("\\", "/")
+        root = vault_root.resolve()
+        if rel.startswith("/") or ":" in rel or ".." in rel.split("/") or "\x00" in rel:
+            errors.append(f"Unsafe PDF path outside the vault: `{raw_rel}`.")
+            return
+        try:
+            pdf_file = (root / rel).resolve()
+            pdf_file.relative_to(root)
+            if not pdf_file.is_file():
+                errors.append(f"Broken PDF link: `{raw_rel}` does not exist.")
+                return
+        except (OSError, RuntimeError, ValueError):
+            errors.append(f"Unable to resolve PDF inside vault: `{raw_rel}`.")
+            return
     if not anchor:
         warnings.append(f"PDF anchor `{raw_rel}` has no `#page=K` locator.")
         return
@@ -189,16 +211,17 @@ def _validate_pdf_anchor(
         errors.append(f"PDF page out of bounds: `{raw_rel}#page={pno}` (must be >= 1).")
         return
 
-    if vault_root is not None:
-        norm_rel = raw_rel.replace("\\", "/")
-        pdf_file = vault_root / norm_rel
-        if pdf_file.exists():
-            key = str(pdf_file)
-            if key not in page_cache:
-                page_cache[key] = _get_pdf_page_count(pdf_file)
-            pc = page_cache[key]
-            if pc is not None and pno > pc:
-                errors.append(f"PDF page out of bounds: `{raw_rel}#page={pno}` (page_count={pc}).")
+    if pdf_file is not None:
+        key = str(pdf_file)
+        if key not in page_cache:
+            page_cache[key] = _get_pdf_page_count(pdf_file)
+        pc = page_cache[key]
+        if pc is None:
+            errors.append(f"Unverifiable PDF page count: `{raw_rel}`.")
+        elif pno > pc:
+            errors.append(f"PDF page out of bounds: `{raw_rel}#page={pno}` (page_count={pc}).")
+    else:
+        warnings.append(f"No vault root: PDF file and page not checked for `{raw_rel}`.")
 
 
 def validate_claim_file(
@@ -214,7 +237,8 @@ def validate_claim_file(
     warnings: list[str] = []
     cache = page_cache if page_cache is not None else {}
 
-    text = claim_path.read_text(encoding="utf-8", errors="replace")
+    raw = claim_path.read_bytes()
+    text = raw.decode("utf-8-sig", errors="replace")
     meta, body = parse_yaml_frontmatter(text)
 
     if not meta:
@@ -454,6 +478,9 @@ def validate_claim_file(
         "n_eff": n_eff,
         "doc_count": doc_count,
         "confronted": is_confronted,
+        "claim_sha256": hashlib.sha256(raw).hexdigest(),
+        "checks": checks(interpretation="pending_review", flags=["locator_checks_only"]),
+        "pdf_paths_checked": bool(vault_root is not None and pdf_anchor_count and not errors),
         "pdf_anchors": pdf_anchor_count,
         "md_anchors": md_anchor_count,
         "errors": errors,
