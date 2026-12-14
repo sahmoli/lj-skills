@@ -4,6 +4,10 @@
 
 Use [PDF extraction](../scripts/pdf_to_md.py) with `--pdf paper.pdf --ocr off` for a local text-layer pass. Choose OCR explicitly when needed. Inspect columns, equations, signs, page boundaries, tables and sparse scans before relying on extracted text. A page marker records physical position. It does not certify the extraction.
 
+With `--manifest`, each declared title or DOI requires a verified main document. A supplied `sha256` or `pdf_sha256` must match before reuse. Missing files return partial status 11. A conflicting receipt or edited extract returns 49. For an anonymous local extraction give the PDF directly.
+
+Use PyMuPDF with local RapidOCR for scans. The optional Docling text adapter needs a pre-provisioned `LJ_DOCLING_ARTIFACTS` directory and a version accepting local artifacts with remote services and OCR disabled. Run all third-party engines inside the approved offline boundary.
+
 For a wanted list use [local intake](../scripts/ingest_local.py) with `--wanted-note wanted.md --from-dir incoming --out-dir corpus --dry-run`. Review matches and then drop `--dry-run`. A filename or historical receipt is insufficient. Preserve source files. Use [verification](../scripts/verify_pdf.py) to compare actual bytes, expected identifiers, title, authors, year and document role.
 
 ## Still need an authorized copy

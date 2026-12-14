@@ -227,6 +227,7 @@ def ingest(argv: list[str] | None = None) -> int:
             target_pdf,
             {
                 "slug": slug,
+                "sha256": digest,
                 "title": match.get("title") or slug,
                 "authors_year": match.get("authors_year") or "",
                 "venue": match.get("venue") or "",

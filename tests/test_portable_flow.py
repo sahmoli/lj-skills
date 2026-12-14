@@ -26,8 +26,9 @@ class PortableFlow(unittest.TestCase):
                         "--out", "cards.jsonl")
         self.replay = (MATRIX, "cards.jsonl", "--source-root", "sources")
 
-    def cli(self, *args, want=0):
-        res = subprocess.run([sys.executable, "-I", "-S", "-B", "-X", "utf8", *args],
+    def cli(self, *args, want=0, with_site=False):
+        isolated = ["-I"] if with_site else ["-I", "-S"]
+        res = subprocess.run([sys.executable, *isolated, "-B", "-X", "utf8", *args],
                              cwd=self.base, capture_output=True, encoding="utf-8", timeout=25)
         self.assertEqual(res.returncode, want, res.stderr + res.stdout)
         return res.stdout
@@ -36,6 +37,26 @@ class PortableFlow(unittest.TestCase):
         proposal = dict(claim_id="C1", material_state="inspected", support_verdict="conditional",
                         verbatim_quote=self.quote, **scope)
         (self.base / "proposals.json").write_text(json.dumps([proposal]), encoding="utf-8")
+
+    def test_pdf_bytes_are_rechecked_after_conversion_and_before_synthesis(self):
+        try:
+            import pymupdf
+        except ImportError:
+            self.skipTest("PDF integration requires PyMuPDF")
+        converter = ROOT / "lj-search/scripts/pdf_to_md.py"
+        pdf = self.paper.with_suffix(".pdf")
+        with pymupdf.open() as source:
+            source.new_page().insert_text((45, 60), "Introduction")
+            source.new_page().insert_text((45, 60), self.quote)
+            source.save(pdf)
+        self.cli(converter, "--pdf", "sources/paper.pdf", "--pdf", "missing.pdf",
+                 "--ocr", "off", want=11, with_site=True)
+        self.propose(page=2)
+        self.cli(*self.extract, with_site=True)
+        self.assertEqual(json.loads(self.cards.read_bytes())["match_basis"], "pdf_page")
+        self.assertIn("[matched]", self.cli(*self.replay, with_site=True))
+        pdf.write_bytes(pdf.read_bytes() + b"\n% another edition\n")
+        self.cli(*self.replay, want=11, with_site=True)
 
     def test_replay_across_media_and_reject_mutated_locations(self):
         for key, marker, value, field in (

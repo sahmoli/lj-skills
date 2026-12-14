@@ -2327,7 +2327,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             state_store.update(key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(local), sha256=digest)
             existing.append({"doi": doi, "slug": slug, "title": title or receipt.get("title"), "pdf_path": str(local), "sha256": digest})
             if args.convert:
-                if enqueue((local, {**receipt, **item, "slug": slug})):
+                if enqueue((local, {**receipt, **item, "slug": slug, "sha256": digest})):
                     drain_conversions()
             if item.get("wanted_note"):
                 atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
@@ -2472,7 +2472,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 with state_lock:
                     state_store.update(state_key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(pdf_path), sha256=digest)
                     if args.convert:
-                        should_drain = enqueue((pdf_path, {**item, **meta, "slug": slug, "title": title, "authors_year": authors_year, "venue": venue, "doi": doi}))
+                        should_drain = enqueue((pdf_path, {**item, **meta, "slug": slug, "title": title, "authors_year": authors_year, "venue": venue, "doi": doi, "sha256": digest}))
                     if item.get("wanted_note"):
                         atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
                     existing.append({"doi": doi, "title": title, "slug": slug, "pdf_path": str(pdf_path), "sha256": digest})

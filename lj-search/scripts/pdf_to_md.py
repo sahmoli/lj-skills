@@ -43,6 +43,7 @@ def default_papers_dir() -> str:
 
 from corpus_schema import append_provenance, sha256_file
 from file_cas import atomic_write
+from _lj.jsonio import loads
 
 
 def complete_markdown(raw, pdf_sha):
@@ -242,6 +243,9 @@ def extract_pages_pymupdf(pdf_path: Path, ocr_mode: str = "auto", max_ocr_pages:
 
 
 def extract_pages_docling(pdf_path: Path) -> tuple[list[str], str, int]:
+    resources = os.environ.get("LJ_DOCLING_ARTIFACTS", "").strip()
+    if not resources or not Path(resources).is_dir():
+        raise RuntimeError("Docling needs an existing local LJ_DOCLING_ARTIFACTS directory")
     apply_cpu_guard()
     try:
         import torch  # type: ignore
@@ -250,17 +254,17 @@ def extract_pages_docling(pdf_path: Path) -> tuple[list[str], str, int]:
     except Exception:
         pass
     try:
-        from docling.document_converter import DocumentConverter  # type: ignore
-    except ImportError:
-        print(
-            "ERROR: `--engine docling` requested, but `docling` is not installed in this venv.\n"
-            "Install it on demand in the isolated evidence venv:\n"
-            r"  <venv-python> -m pip install docling",
-            file=sys.stderr,
-        )
-        raise SystemExit(2)
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+    except ImportError as exc:
+        raise RuntimeError("install the optional local Docling adapter first") from exc
 
-    converter = DocumentConverter()
+    options = PdfPipelineOptions(artifacts_path=Path(resources).resolve(), enable_remote_services=False, do_ocr=False)
+    if (not getattr(options, "artifacts_path", None) or getattr(options, "enable_remote_services", True)
+            or getattr(options, "do_ocr", True)):
+        raise RuntimeError("Docling lacks the required local pipeline options")
+    converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
     result = converter.convert(str(pdf_path))
     doc = result.document
     import pymupdf
@@ -297,6 +301,11 @@ def convert_one(
     original = md_path.read_bytes() if md_path.exists() else None
     expected = hashlib.sha256(original).hexdigest() if original is not None else "missing"
     pdf_sha = sha256_file(pdf_path)
+    for key in ("sha256", "pdf_sha256"):
+        if key in meta and meta[key] != pdf_sha:
+            raise RuntimeError("CAS 409: PDF bytes differ from the intake record")
+    if engine == "docling" and ocr_mode == "always":
+        raise ValueError("use the local PyMuPDF/RapidOCR path for forced OCR")
     identity = [engine, profile, ocr_mode, max_ocr_pages, rel_prefix, {k: meta.get(k) for k in
                 ("slug", "title", "authors_year", "venue", "doi", "serves", "why_read")}]
     profile_hash = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -382,7 +391,7 @@ def convert_one(
     atomic_write(md_path, rendered, expected)
     print(f"[CONV]  {md_path.name} ({page_count} pages, ocr_pages={ocr_pages}, {converter_str})")
     if needs_ocr_check and engine != "docling" and ocr_pages == 0:
-        print(f"[HINT]  {md_path.name}: low text density ({avg_chars:.0f} chars/page) — install `rapidocr_onnxruntime` or pass `--engine docling --overwrite`")
+        print(f"[HINT]  {md_path.name}: low text density ({avg_chars:.0f} chars/page) — install `rapidocr_onnxruntime` and review the original pages")
     return {
         "slug": slug,
         "status": "converted",
@@ -398,10 +407,20 @@ def convert_one(
 
 
 def _convert_task(task, **options):
-    pdf_path, meta, _ = task
+    pdf_path, meta, from_manifest = task
     try:
+        if from_manifest and (meta.get("title") or meta.get("doi")):
+            from verify_pdf import validate
+            found = validate(pdf_path, title=meta.get("title") or "", doi=meta.get("doi") or "",
+                             authors_year=meta.get("authors_year") or "", year=meta.get("year"),
+                             kind=meta.get("kind") or "paper")
+            if found["status"] != "verified":
+                raise ValueError("manifest identity or document role needs review")
+            meta = {"pdf_sha256": found["sha256"], **meta}
+            if meta["pdf_sha256"] != found["sha256"]:
+                raise RuntimeError("CAS 409: manifest PDF digest differs from verified bytes")
         return convert_one(pdf_path, meta, **options)
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError, TypeError, OSError) as exc:
         return {"slug": pdf_path.stem, "status": "failed", "error": str(exc)}
 
 
@@ -409,10 +428,10 @@ def _serial_worker():
     """Limited child used when multiprocessing IPC is unavailable."""
     request = json.load(sys.stdin)
     results = []
-    for name, meta, _ in request["tasks"][:20]:
+    for name, meta, from_manifest in request["tasks"][:20]:
         try:
             with redirect_stdout(sys.stderr):
-                result = _convert_task((Path(name), meta, False), **request["options"])
+                result = _convert_task((Path(name), meta, from_manifest), **request["options"])
         except (Exception, SystemExit) as exc:
             result = {"status": "failed", "error": type(exc).__name__, "slug": Path(name).stem}
         results.append(result)
@@ -451,19 +470,37 @@ def main(argv: list[str] | None = None) -> int:
     results: list[dict[str, Any]] = []
 
     tasks = {}
+    missing = 0
     if args.manifest:
-        raw = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
-        items = raw if isinstance(raw, list) else raw.get("papers", [])
+        try:
+            raw = loads(Path(args.manifest).read_bytes())
+        except (OSError, ValueError):
+            ap.error("unreadable or ambiguous manifest")
+        items = raw.get("papers") if isinstance(raw, dict) else raw
+        if not isinstance(items, list) or not items:
+            ap.error("expected a list of PDF records")
+        slugs = set()
         for item in items:
-            slug = item.get("slug")
-            if slug and Path(slug).name == slug:
-                pdf_path = papers_dir / f"{slug}.pdf"
-                if pdf_path.is_file():
-                    tasks[pdf_path.resolve()] = (pdf_path, item, True)
+            slug = item.get("slug") if isinstance(item, dict) else None
+            if (not isinstance(slug, str) or not slug or slug in {".", ".."} or re.search(r'[/\\:\x00-\x1f]', slug)
+                    or slug != slug.strip() or slug.casefold() in slugs):
+                ap.error("invalid or duplicate manifest slug")
+            slugs.add(slug.casefold())
+            pdf_path = papers_dir / f"{slug}.pdf"
+            if pdf_path.is_symlink() or pdf_path.resolve().parent != papers_dir.resolve():
+                ap.error("manifest path leaves the corpus or is redirected")
+            if pdf_path.is_file():
+                tasks[pdf_path.resolve()] = (pdf_path, item, True)
+            else:
+                missing += 1
     for p in args.pdf:
         pdf_path = Path(p)
+        if pdf_path.suffix.lower() != ".pdf":
+            ap.error("expected a PDF path")
         if pdf_path.is_file():
             tasks.setdefault(pdf_path.resolve(), (pdf_path, {"slug": pdf_path.stem}, False))
+        else:
+            missing += 1
 
     options = dict(overwrite=args.overwrite, engine=args.engine, ocr_mode=args.ocr,
                    max_ocr_pages=args.max_ocr_pages, profile=args.profile)
@@ -475,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
             if log and res["status"] == "converted":
                 append_provenance(ledger, {"event": "pdf_to_md", **res})
 
-    if not tasks:
+    if not tasks and not missing:
         ap.error("no matching local PDF files")
     pending = list(tasks.values())
     if len(pending) <= 1:
@@ -498,11 +535,13 @@ def main(argv: list[str] | None = None) -> int:
             if isolated:
                 record(batch, convert_batch_isolated(batch, **options))
 
-    print(f"\nConverted={sum(1 for r in results if r['status'] == 'converted')}, Skipped={sum(1 for r in results if r['status'] == 'skipped')}")
+    print(f"\nConverted={sum(1 for r in results if r['status'] == 'converted')}, Skipped={sum(1 for r in results if r['status'] == 'skipped')}, Missing={missing}")
     failures = [r for r in results if r["status"] == "failed"]
     for result in failures:
         print(f"[CONV-FAIL] {result['slug']}: {result['error']}", file=sys.stderr)
-    return 49 if any("409" in item["error"] for item in failures) else int(bool(failures))
+    if failures:
+        return 49 if any("409" in item["error"] for item in failures) else 1
+    return 11 if missing else 0
 
 
 if __name__ == "__main__":

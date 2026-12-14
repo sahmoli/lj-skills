@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 for name in ("_shared", "lj-search/scripts"):
     sys.path.insert(0, str(ROOT/name))
 from pdf_facts import scan_stream
-from pdf_to_md import complete_markdown, convert_one
+from pdf_to_md import complete_markdown, convert_one, _convert_task, extract_pages_docling
 
 
 class PdfPipeline(unittest.TestCase):
@@ -46,6 +46,25 @@ class PdfPipeline(unittest.TestCase):
             with patch("pdf_to_md.extract_pages_pymupdf", side_effect=replace_source), self.assertRaises(RuntimeError):
                 convert_one(pdf,{})
             self.assertEqual(original, md.read_bytes())
+
+    def test_manifest_identity_and_acquisition_digest_are_not_optional_when_supplied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "paper.pdf"
+            pdf.write_bytes(b"replacement")
+            metadata = {"slug": "paper", "doi": "10.9999/example"}
+            with patch("pdf_to_md.extract_pages_pymupdf") as extractor:
+                with self.assertRaisesRegex(RuntimeError, "409"):
+                    convert_one(pdf, {**metadata, "sha256": "0" * 64})
+                for status in ("verified-si", "verified-review", "needs-review", "rejected"):
+                    with patch("verify_pdf.validate", return_value={"status": status}):
+                        self.assertEqual(_convert_task((pdf, metadata, True))["status"], "failed")
+                with patch("verify_pdf.validate", return_value={"status": "verified", "sha256": "0" * 64}):
+                    self.assertEqual(_convert_task((pdf, metadata, True))["status"], "failed")
+                with patch.dict("os.environ", {"LJ_DOCLING_ARTIFACTS": ""}):
+                    with self.assertRaisesRegex(RuntimeError, "local"):
+                        extract_pages_docling(pdf)
+                extractor.assert_not_called()
+            self.assertFalse(pdf.with_suffix(".md").exists())
 
     def test_changed_markdown_is_not_a_disposable_extract(self):
         with tempfile.TemporaryDirectory() as tmp:
