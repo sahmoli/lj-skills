@@ -348,6 +348,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
             dossier_txt = reduce_out.read_text(encoding="utf-8")
             self.assertIn("不能丢掉这段人手直觉", dossier_txt)
             self.assertNotIn("OVERWRITTEN_DRAFT", dossier_txt)
+            self.assertEqual(verify_synthesis.managed_privacy(dossier_txt), "lab-internal")
             vres = verify_synthesis.verify_content(dossier_txt, reduce_out, td)
             self.assertTrue(vres["ok"], f"Generated dossier must pass verify_synthesis: {vres['errors']}")
 

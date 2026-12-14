@@ -334,10 +334,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pdfjs-dump", type=Path, default=None, help="Cached PDF.js page dump JSON to verify selection bounds")
     ap.add_argument("--verify-pdfjs", action="store_true", help="Query Obsidian CLI to verify live PDF.js selection bounds")
     ap.add_argument("--claims-dir", type=Path, default=None, help="Optional v4.0 `claims/` directory to validate via validate_claims.py")
+    ap.add_argument("--require-confronted", action="store_true", help="Require contested-claim decisions with --claims-dir")
     ap.add_argument("--strict-claim-status", action="store_true", help="Restrict claim `status` strictly to `supported | contested | underdetermined`")
     ap.add_argument("--allow-missing-changelog", action="store_true", help="Allow legacy dossiers without ## Changelog during read-only audit")
     ap.add_argument("--json", action="store_true", help="Print machine-readable JSON result")
     args = ap.parse_args(argv)
+
+    if args.require_confronted and not args.claims_dir:
+        ap.error("--require-confronted requires --claims-dir")
 
     def run_claims_gate(vroot: Path, res_obj: dict[str, Any]) -> None:
         if not args.claims_dir:
@@ -350,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             args.claims_dir.resolve(),
             vault_root=vroot,
             strict_status=args.strict_claim_status,
+            require_confronted=args.require_confronted,
         )
         res_obj["claims"] = c_report
         if not c_report["ok"]:

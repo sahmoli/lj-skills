@@ -60,6 +60,20 @@ def _bounds(text: str, scope: dict) -> tuple[int, int]:
     return marks[i][2], marks[i+1][1] if i+1 < len(marks) else len(text)
 
 
+def check_token_edges(text: str, start: int, end: int) -> None:
+    """Don't validate a clipped number, comparator, sign or unit exponent as a full token."""
+    quote = text[start:end]
+    left = text[:start]
+    right = text[end:]
+    if quote[0].isdecimal() or re.match(r"\.\d", quote):
+        if (re.search(r"[\d.+−<>=≤≥±≈≠-]$", left) or re.search(r"[+−<>≤≥±≈≠-][ \t]+$", left)
+                or re.search(r"\d,$", left)):
+            raise ValueError("numeric token clipped at start")
+    if ((quote[-1].isdecimal() and re.match(r"\d|[.,]\d|[eE][+\-−]?\d|[%‰]", right))
+            or (quote[-1].isalpha() and re.match(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]", right))):
+        raise ValueError("numeric token clipped at end")
+
+
 def locate(raw: bytes, *, source_id: str, exact: str, claim_id: str | None = None,
            prefix: str = "", suffix: str = "", scope: dict | None = None,
            expected_sha256: str | None = None) -> dict:
@@ -86,6 +100,7 @@ def locate(raw: bytes, *, source_id: str, exact: str, claim_id: str | None = Non
         raise ValueError("ambiguous quote: supply prefix, suffix or narrower scope")
     start = i + len(prefix)
     end = start + len(exact)
+    check_token_edges(text, start, end)
     # Differences in character indices are precisely the CR bytes of CRLFs.
     def byte_index(pos):
         if "\r\n" not in original:

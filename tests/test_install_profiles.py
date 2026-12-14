@@ -2,6 +2,8 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -140,6 +142,39 @@ class InstallProfileTests(unittest.TestCase):
             state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
             self.assertFalse(retired.exists())
+
+    def test_upgrade_removes_old_triggers_keeps_commands_and_relinquishes_private_extension(self):
+        data = installer.inventory()
+        legacy = {"lj-fetch": "fetch_audio", "lj-design": "validate_design_spec",
+                  "lj-journal": "check_guideline_pdf"}
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "skills"
+            managed = {}
+            for name in (*legacy, "lj-workflow", "lj-sync"):
+                directory = dest / name
+                directory.mkdir(parents=True)
+                (directory / "SKILL.md").write_bytes(b"old")
+                managed[name] = {"mode": "copy", "digest": installer.tree_digest(directory)}
+            (dest / installer.STATE_NAME).write_text(json.dumps({"schema_version": 1, "managed": managed}))
+            private = dest / "lj-sync/SKILL.md"
+            private.write_bytes(b"local-only")
+            protected = dest / "lj-journal/SKILL.md"
+            protected.write_bytes(b"manually edited")
+            with self.assertRaises(RuntimeError):
+                installer.install_dest(dest, data["profiles"]["core"], "copy", False, False, data)
+            self.assertEqual(protected.read_bytes(), b"manually edited")
+            self.assertTrue((dest / "lj-workflow/SKILL.md").is_file())
+            self.assertFalse((dest / "_lj").exists())
+            protected.write_bytes(b"old")
+            installer.install_dest(dest, data["profiles"]["core"], "copy", False, False, data)
+            self.assertNotIn("lj-sync", installer.read_state(dest)["managed"])
+            self.assertFalse((dest / "lj-workflow").exists())
+            for name, script in legacy.items():
+                self.assertFalse((dest / name / "SKILL.md").exists())
+                subprocess.run([sys.executable, "-I", "-B", dest / name / "scripts" / (script + ".py"), "--help"],
+                               check=True, cwd=tmp, capture_output=True)
+            installer.install_dest(dest, [], "copy", True, False, data)
+            self.assertEqual(private.read_bytes(), b"local-only")
 
     def test_adopt_existing_accepts_exact_repo_link_and_rejects_foreign_link(self):
         data = installer.inventory()

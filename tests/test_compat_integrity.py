@@ -95,6 +95,10 @@ class DocumentIntegrity(unittest.TestCase):
             self.assertFalse(check(phrase))
         src.write_text("<!-- pdf-p0001 -->\n" + exact + "\n" + exact, encoding="utf-8")
         self.assertFalse(check(exact))
+        src.write_text("<!-- pdf-p0001 -->\nEffect = −0.54 and n > 12. Total 9 m².", encoding="utf-8")
+        self.assertTrue(check("Effect = −0.54 and n > 12."))
+        for clipped in ("0.54", "54", "−0.5", "n < 12", "n 12", "2.", "9 m"):
+            self.assertFalse(check(clipped), clipped)
 
     def test_rendering_and_companion_creation_do_not_reset_an_annotated_file(self):
         self.assertEqual(run(compile_highlights.main, ["--input", self.draft, "--out", self.target,

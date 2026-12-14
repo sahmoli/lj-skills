@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Ai2 ScholarQA-style deduplicated Evidence Matrix builder (`lj-synthesis` v5.0, stdlib only).
-
-Consumes one or more `rcs.jsonl` files produced by `lj-read/scripts/extract_rcs.py`,
-collapses duplicate preprint + published VoR clusters via `work_cluster_id` so syntheses
-never double-count studies, detects cross-study shared-dataset non-independence via
-`dataset_fingerprint` (`dataset_overlap_warnings`), and emits both a structured JSON matrix
-and a Markdown table with exact PDF page (`#page=K`) or JATS section (`jats-sec:...`) anchors.
-"""
+"""Group related versions, retain counterevidence and report potential sample overlap."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +17,7 @@ if str(SHARED_DIR) not in sys.path:
 from corpus_schema import compute_work_cluster_id, utc_now_iso  # noqa: E402
 sys.path.insert(0, str(SCRIPT_DIR.parent.parent))
 from _lj.evidence_contract import checks
-from _lj.store import atomic_write, digest_or_missing, write_revision
+from _lj.store import create_once, digest_or_missing, report_conflicts, write_revision
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
 _REPO_DOI_RX = re.compile(
@@ -122,12 +115,20 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
     failed_replays = 0
 
     for p in rcs_paths:
-        for line in p.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        for line in p.read_text(encoding="utf-8-sig").splitlines():
             if not line.strip():
                 continue
             row = json.loads(line)
             raw_count += 1
-            if int(row.get("relevance_score", 0)) < min_score:
+            if not isinstance(row, dict) or not isinstance(row.get("checks", {}), dict):
+                raise ValueError("expected an RCS object with structured checks")
+            flags = row.get("checks", {}).get("flags", [])
+            if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
+                raise ValueError("invalid flags")
+            role = str(row.get("highlight_role") or "").strip().lower()
+            adverse = (role in {"counterevidence", "caveat"} or
+                       any(flag != "locator_candidate_only" for flag in flags))
+            if int(row.get("relevance_score", 0)) < min_score and not adverse:
                 continue
             cid = row.get("work_cluster_id") or compute_work_cluster_id(row)
             excerpt, matched = _passage(row, source_root)
@@ -181,24 +182,25 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
                 if q not in entry["quantitative_cues"]:
                     entry["quantitative_cues"].append(q)
             entry["evidence_passages"].append({
-                    "locator": loc,
-                    "score": row.get("relevance_score"),
-                    "excerpt": excerpt,
-                    "anchor": row.get("anchor"),
-                    "study_cluster_id": sid,
-                    "role": row.get("role") or "unknown",
-                    "match_basis": row.get("match_basis") if matched else None,
-                    "md_sha256": row.get("md_sha256"),
-                    "pdf_sha256": row.get("pdf_sha256"),
-                    "source_sha256": row.get("pdf_sha256") if row.get("match_basis") == "pdf_page" else row.get("md_sha256"),
-                    "proposed_comparison": row.get("proposed_comparison") or {},
-                    "claim_summary": row.get("claim_summary") or "",
-                    "checks": checks(
-                        quote_matched=matched,
-                        interpretation="needs_review" if (row.get("checks") or {}).get("flags") or matched is False else "pending_review",
-                        flags=(row.get("checks") or {}).get("flags") or [],
-                    ),
-                })
+                "locator": loc,
+                "score": row.get("relevance_score"),
+                "excerpt": excerpt,
+                "anchor": row.get("anchor"),
+                "highlight_role": role,
+                "study_cluster_id": sid,
+                "role": row.get("role") or "unknown",
+                "match_basis": row.get("match_basis") if matched else None,
+                "md_sha256": row.get("md_sha256"),
+                "pdf_sha256": row.get("pdf_sha256"),
+                "source_sha256": row.get("pdf_sha256") if row.get("match_basis") == "pdf_page" else row.get("md_sha256"),
+                "proposed_comparison": row.get("proposed_comparison") or {},
+                "claim_summary": row.get("claim_summary") or "",
+                "checks": checks(
+                    quote_matched=matched,
+                    interpretation="needs_review" if adverse or matched is False else "pending_review",
+                    flags=flags,
+                ),
+            })
 
             r_dois, r_acc, r_dbs = _extract_row_datasets(row)
             efp = entry["dataset_fingerprint"]
@@ -288,7 +290,11 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         top = next((p for p in passages if p["checks"]["quote_matched"] is True), passages[0])
         label = {True: "matched", None: "candidate", False: "stale"}[top["checks"]["quote_matched"]]
         top_ex = ("[" + label + "] " + top["excerpt"]).replace("|", "\\|").replace("\n", " ")
-        loc_col = ", ".join(s["locators"][:4]) or "`unanchored`"
+        concerns = [p for p in passages if p["checks"]["interpretation"] == "needs_review"]
+        if concerns:
+            top_ex = f"**待复核 {len(concerns)} 条** · " + top_ex
+        priority = [p["locator"] for p in concerns if p["locator"]]
+        loc_col = ", ".join(dict.fromkeys(priority + s["locators"][:4])) or "unanchored"
         lines.append(f"| {study_col} | {s['max_score']} | {quant_col} | {top_ex[:260]} | {loc_col} |")
     lines.append("")
 
@@ -312,10 +318,11 @@ def render_markdown(matrix: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Build deduplicated ScholarQA-style Evidence Matrix from rcs.jsonl files.")
     ap.add_argument("rcs", nargs="+", type=Path, help="Input rcs.jsonl file(s) from lj-read/scripts/extract_rcs.py")
-    ap.add_argument("--min-score", type=int, default=3, help="Minimum RCS score (0-10) to include (default: 3)")
+    ap.add_argument("--min-score", type=int, default=3, help="Minimum ordinary candidate score. Keep flagged evidence regardless of score.")
     ap.add_argument("--expect-md-sha256", default="missing", help="Reviewed SHA-256 for a generated matrix replacement")
     ap.add_argument("--source-root", type=Path, help="Replay frozen anchors inside this trusted Markdown corpus")
     ap.add_argument("--json-out", type=Path, help="Optional JSON matrix output path")
@@ -324,15 +331,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hub-root", type=Path, default=None, help="Explicit Hub/Obsidian vault root")
     args = ap.parse_args(argv)
 
-    expected = digest_or_missing(args.json_out) if args.json_out else None
     if args.md_out and digest_or_missing(args.md_out) != args.expect_md_sha256:
         print("409: choose a new output or supply the reviewed matrix digest", file=sys.stderr)
         return 49
     wb = detect_workbench(args.md_out or args.rcs[0], profile=args.workbench, hub_root=args.hub_root)
-    matrix = build_matrix(args.rcs, min_score=args.min_score, workbench_profile=wb["profile"], source_root=args.source_root)
+    try:
+        matrix = build_matrix(args.rcs, min_score=args.min_score, workbench_profile=wb["profile"], source_root=args.source_root)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        print("Invalid evidence input. No matrix written.", file=sys.stderr)
+        return 2
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(args.json_out, json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", expected)
+        create_once(args.json_out, json.dumps(matrix, ensure_ascii=False, indent=2) + "\n")
     md = render_markdown(matrix)
     if args.md_out:
         args.md_out.parent.mkdir(parents=True, exist_ok=True)

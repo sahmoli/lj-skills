@@ -427,8 +427,6 @@ def extract_rcs_from_md(
 
         raw_score = term_coverage * 6.0 + min(2.0, freq * 0.35) + phrase_bonus + quant_bonus
         score_10 = min(10, max(1, int(round(raw_score))))
-        if score_10 < min_score:
-            continue
 
         sentences = re.split(r"(?<=[.!?。！？])\s+", txt.strip())
         picked = [s.strip() for s in sentences if any(t in s.lower() for t in matched)]
@@ -443,6 +441,8 @@ def extract_rcs_from_md(
             role = "caveat"
         else:
             role = "evidence"
+        if role == "evidence" and score_10 < min_score:
+            continue
         role_label = ROLE_LABELS[role]
         color = ROLE_COLORS[role]
         slots = _extract_polymorphic_slots(resolved_genre, txt, verbatim_quote, meta, ch)
@@ -488,6 +488,7 @@ def extract_rcs_from_md(
             "question": question,
             "hypothesis": hypothesis,
             "top_k": top_k,
+            "keep_adverse": True,
             "min_score": min_score,
             "workbench_profile": workbench_profile,
             "relevance_score": score_10,
@@ -515,7 +516,9 @@ def extract_rcs_from_md(
         scored.append((raw_score, card))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [c for _, c in scored[:top_k]]
+    # Ranking is a discovery heuristic. It must never drop a flagged passage.
+    return [card for i, (_, card) in enumerate(scored)
+            if i < top_k or card["highlight_role"] in ("counterevidence", "caveat")]
 
 
 def _load_incremental_cache(
@@ -546,6 +549,7 @@ def _load_incremental_cache(
             or obj.get("verification_mode") != "candidate_locator_prefilter"
             or obj.get("question") != question
             or obj.get("hypothesis", "") != hypothesis
+            or obj.get("keep_adverse") is not True
             or obj.get("top_k") != top_k
             or obj.get("min_score") != min_score
             or obj.get("workbench_profile") != workbench_profile
@@ -567,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--question", default="", help="Target research question driving extraction")
     ap.add_argument("--hypothesis", default="", help="Optional explicit hypothesis to activate `[反证]` tagging")
     ap.add_argument("--genre", choices=VALID_GENRES, default="auto", help="Source genre")
-    ap.add_argument("--top-k", type=int, default=5, help="Max passages per document in batch pre-filter mode")
+    ap.add_argument("--top-k", type=int, default=5, help="Ranked candidates per document, plus flagged counterevidence and caveats")
     ap.add_argument("--min-score", type=int, default=2, help="Minimum relevance score (0-10)")
     ap.add_argument("--incremental", action="store_true", help="Reuse cached rows from --out when parameters match")
     ap.add_argument("--out", help="Output .jsonl path (rcs.jsonl)")

@@ -44,7 +44,14 @@ def inspect_pages(pdf, pages):
 
 def corroborated(versions, exact: str) -> bool:
     # Do not remove spaces, casefold, normalize units or mix text orders.
-    return bool(exact) and any(exact.replace("\r\n", "\n") in v for v in versions)
+    from .anchors import locate
+    for text in versions:
+        try:
+            locate(text.encode("utf-8"), source_id="pdf-page", exact=exact)
+            return True
+        except ValueError:
+            continue
+    return False
 
 
 def page_count(pdf_path: Path) -> int | None:

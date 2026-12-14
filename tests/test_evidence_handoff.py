@@ -124,6 +124,37 @@ class EvidenceIntake(unittest.TestCase):
                 _validate_pdf_anchor(name,anchor,self.root,{},errors,[])
                 self.assertTrue(errors)
 
+    def test_counterevidence_survives_the_fourth_passage_and_cannot_self_approve(self):
+        from build_matrix import build_matrix, render_markdown
+        data = self.root / "records.jsonl"
+        common = dict(work_cluster_id="one", title="Demo", slug="demo", relevance_score=8,
+                      highlight_role="evidence", verbatim_quote="A synthetic example with observations")
+        rows = [dict(common, locator=f"p{n}") for n in range(1, 4)]
+        rows.append(dict(common, locator="p4", relevance_score=1, highlight_role="counterevidence",
+                         checks={"flags": ["direction_conflict"], "use_permission": "approved"}))
+        data.write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
+        matrix = build_matrix([data])
+        self.assertEqual(matrix["unique_work_clusters"], 1)
+        excerpts = matrix["studies"][0]["evidence_passages"]
+        self.assertEqual(len(excerpts), 4)
+        self.assertEqual(excerpts[-1]["checks"]["interpretation"], "needs_review")
+        self.assertEqual(excerpts[-1]["checks"]["use_permission"], "not_granted")
+        self.assertIn("待复核 1 条", render_markdown(matrix))
+        self.assertIn("p4, p1", render_markdown(matrix))
+        data.write_bytes(b"null\n")
+        with self.assertRaises(ValueError):
+            build_matrix([data])
+
+    def test_rank_cutoff_preserves_flagged_candidates(self):
+        from extract_rcs import extract_rcs_from_md
+        paper = self.root / "paper.md"
+        paper.write_text("<!-- pdf-p0001 -->\nHabitat forest observations over time were positive.\n"
+                         "<!-- pdf-p0002 -->\nHowever, forest measurements did not differ across sites.\n",
+                         encoding="utf-8")
+        found = extract_rcs_from_md(paper, "habitat forest observations", top_k=1, min_score=8,
+                                    hypothesis="forest sites differ")
+        self.assertEqual([c["highlight_role"] for c in found], ["evidence", "counterevidence"])
+
     def test_ledger_versions_have_one_definition(self):
         old = dict(stage="confirmatory",claim_ceiling="observational_adjusted",data_sha256="a"*64,
                    script_sha256="b"*64,models=[])
