@@ -36,7 +36,7 @@ ARXIV = "https://export.arxiv.org/api/query"
 DATACITE = "https://api.datacite.org/dois"
 
 from corpus_schema import clean_doi, extract_arxiv_id
-from file_cas import atomic_write, digest_or_missing
+from _lj.store import atomic_write, digest_or_missing, create_once, report_conflicts
 
 
 def _now() -> str:
@@ -692,6 +692,7 @@ def render_bibtex(ledger: list[dict]) -> str:
 
 
 @boundary
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Resolve citations, verify multi-registry lineage & integrity, and export BibTeX."
@@ -711,12 +712,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.from_text:
         text = Path(args.from_text).read_text(encoding="utf-8-sig")
-        if args.online:
-            check_agent_source(text)
+        check_agent_source(text)
         refs = parse_text_refs(text)
     elif args.refs:
         raw = Path(args.refs).read_bytes()
-        refs = public_json(raw) if args.online else json.loads(raw)
+        refs = public_json(raw)  # restricted records must bypass shared registry caches too
         if not isinstance(refs, list):
             raise SystemExit("refs JSON must be an array")
     else:
@@ -728,7 +728,6 @@ def main(argv: list[str] | None = None) -> int:
     if (len({o.resolve() for o in outputs}) != len(outputs)
             or Path(args.from_text or args.refs).resolve() in {o.resolve() for o in outputs}):
         parser.error("input and output files must be distinct")
-    expected = {o: digest_or_missing(o) for o in outputs}
     services = [name.strip() for name in args.services.split(",") if name.strip()]
     cache_dir = Path(args.cache) if args.cache else None
     last_request = [0.0]
@@ -738,11 +737,11 @@ def main(argv: list[str] | None = None) -> int:
     ]
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(out_p, json.dumps(ledger, ensure_ascii=False, indent=2) + "\n", expected[out_p])
+    create_once(out_p, json.dumps(ledger, ensure_ascii=False, indent=2) + "\n")
     if args.bibtex_out:
         bib_p = Path(args.bibtex_out)
         bib_p.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(bib_p, render_bibtex(ledger), expected[bib_p])
+        create_once(bib_p, render_bibtex(ledger))
     retracted = sum(1 for r in ledger if r.get("integrity", {}).get("is_retracted"))
     print(f"wrote {len(ledger)} records to {args.out} (retracted={retracted})")
     return 0

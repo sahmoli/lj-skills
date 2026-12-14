@@ -186,22 +186,26 @@ def search_corpus(
     extra_dirs: list[Path] | None = None,
     recursive: bool = False,
     use_qmd: bool = False,
+    *, isolated: bool = False,
 ) -> list[dict[str, Any]]:
     phrase, terms = tokenize_query(query)
     if not terms:
         return []
     dirs = [corpus_dir] + list(extra_dirs or [])
     hub_root = corpus_dir.parent.parent if (corpus_dir.name in {"papers", "books", "media"} and corpus_dir.parent.name == "10_raw") else None
-    qmd_slugs = _qmd_boost_slugs(query, hub_root) if use_qmd else set()
+    qmd_slugs = _qmd_boost_slugs(query, hub_root) if use_qmd and not isolated else set()
 
     hits: list[dict[str, Any]] = []
-    import sqlite3
-    from corpus_index import search_fts_pages
-    try:
-        candidates = search_fts_pages(dirs, query, limit=max(limit * 3, 30),
-                                      slug_filter=slug_filter, recursive=recursive, refresh=True)
-    except (OSError, sqlite3.Error):
-        candidates = []
+    candidates = []
+    # Confidential lookups must never refresh a shared database with corpus text.
+    if not isolated:
+        import sqlite3
+        from corpus_index import search_fts_pages
+        try:
+            candidates = search_fts_pages(dirs, query, limit=max(limit * 3, 30),
+                                          slug_filter=slug_filter, recursive=recursive, refresh=True)
+        except (OSError, sqlite3.Error):
+            pass
     if not candidates:
         candidates = _iter_md_files(dirs, recursive=recursive)
     for md_path in candidates:

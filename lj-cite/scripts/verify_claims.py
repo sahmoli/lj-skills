@@ -14,7 +14,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from _lj.policy import boundary, public_json
+from _lj.policy import Denied, boundary, check_payload, public_json
+from _lj.jsonio import loads
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -22,13 +23,14 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
-from file_cas import atomic_write, digest_or_missing, write_revision
+from _lj.store import create_once, digest_or_missing, report_conflicts
 from corpus_schema import clean_doi, slugify_paper  # noqa: E402
 from resolve_citation import render_bibtex, resolve_one  # noqa: E402
 from search_local_corpus import default_papers_dir, search_corpus  # noqa: E402
 
 
 @boundary
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Verify citation existence, retractions, local full-text locators, and BibTeX.")
     ap.add_argument("claims_json", type=Path, help="Input JSON from extract_citations.py or citation-refs.json")
@@ -52,12 +54,21 @@ def main(argv: list[str] | None = None) -> int:
     resolved = {o.resolve() for o in outputs}
     if len(outputs) != len(resolved) or args.claims_json.resolve() in resolved:
         ap.error("output paths must be distinct from inputs and each other")
-    expected = {o: digest_or_missing(o) for o in outputs}
-    if args.wanted_out and expected[Path(args.wanted_out)] != "missing":
+    if args.wanted_out and digest_or_missing(Path(args.wanted_out)) != "missing":
         print("CAS 409: choose a new wanted list or review a separate diff", file=sys.stderr)
         return 49
     raw = args.claims_json.read_bytes()
-    refs = public_json(raw) if args.online else json.loads(raw)
+    try:
+        refs = public_json(raw) if args.online else loads(raw)
+    except ValueError:
+        ap.error("invalid or ambiguous reference input")
+    if not args.online:
+        try:
+            check_payload(refs)
+        except Denied:
+            # One restricted reference protects the entire batch, even when
+            # the downstream caller omitted the original classification.
+            args.confidential = True
     if not isinstance(refs, list):
         ap.error("claims_json must be a JSON array")
 
@@ -91,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.corpus_dir.is_dir() and (resolved_doi or r.get("author")):
             slug_hint = str(r.get("author") or "").split()[0].lower() if r.get("author") else ""
             q = claim_text if claim_text else (best.get("title") or r.get("title") or resolved_doi)
-            cand_hits = search_corpus(args.corpus_dir, q, limit=5, slug_filter=slug_hint)
+            cand_hits = search_corpus(args.corpus_dir, q, limit=5, slug_filter=slug_hint,
+                                      isolated=args.confidential)
             if resolved_doi:
                 doi_hits = [h for h in cand_hits if clean_doi(h.get("doi")).lower() == resolved_doi.lower()]
                 local_hits = doi_hits
@@ -125,12 +137,12 @@ def main(argv: list[str] | None = None) -> int:
         res["local_passage_candidates"] = local_hits
         out_rows.append(res)
 
-    atomic_write(args.out, json.dumps(out_rows, ensure_ascii=False, indent=2) + "\n", expected[args.out])
+    create_once(args.out, json.dumps(out_rows, ensure_ascii=False, indent=2) + "\n")
 
     if args.bibtex_out:
         bp = Path(args.bibtex_out)
         bp.parent.mkdir(parents=True, exist_ok=True)
-        write_revision(bp, render_bibtex(out_rows), expected[bp])
+        create_once(bp, render_bibtex(out_rows))
 
     if args.wanted_out and missing_fulltext:
         wp = Path(args.wanted_out)
@@ -153,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
             if w["claim"]:
                 lines.append(f"  - 用途：核验正文引述支撑性 — {w['claim']}")
         lines.append("")
-        write_revision(wp, "\n".join(lines), expected[wp])
+        create_once(wp, "\n".join(lines))
 
     print(
         f"Checked {len(out_rows)} claims -> {args.out} "

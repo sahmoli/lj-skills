@@ -23,6 +23,7 @@ import check_guideline_pdf as guideline
 import corpus_schema
 import resolve_citation as resolver
 import validate_design_spec as design
+import extract_citations
 import verify_claims as cite
 import verify_numerics as stats
 import verify_pdf as pdf
@@ -111,6 +112,37 @@ class HardBoundary(unittest.TestCase):
             self.assertEqual(invoke(cite.main, args), 0)
             self.assertEqual(json.loads(report.read_bytes())[0]["local_passage_candidates"], [])
             net.assert_not_called()
+
+    def test_confidential_references_never_enter_or_refresh_shared_indexes(self):
+        draft, refs, out = self.d / "manuscript.md", self.d / "refs.json", self.d / "audit.json"
+        papers = self.d / "papers"
+        papers.mkdir()
+        (papers / "smith.md").write_text("---\ndoi: 10.9999/a\n---\nWetlands retain water.", encoding="utf8")
+        for head, opt in (("---\nprivacy: private\n---\n\n", []), ("", ["--confidential"])):
+            draft.write_text(head + "Wetlands retain water (Smith 2020).", encoding="utf8")
+            self.assertEqual(invoke(extract_citations.main, [draft, "--out", refs, *opt]), 0)
+            items = json.loads(refs.read_bytes())
+            self.assertTrue(items)
+            self.assertTrue(all(r.get("local_only") is True for r in items))
+            refs.unlink()
+        items[0].update(doi="10.9999/a", author="Smith", claim="Wetlands retain water.")
+        refs.write_text(json.dumps([*items, {"doi": "10.9999/b", "claim": "Other sensitive passage"}]))
+        args = [refs, "--corpus-dir", papers, "--out", out]
+        with (patch("sqlite3.connect", side_effect=AssertionError("shared index")) as db,
+              patch("search_local_corpus._qmd_boost_slugs", side_effect=AssertionError("QMD")),
+              patch.object(cite, "resolve_one", side_effect=AssertionError("registry")),
+              patch.object(resolver, "resolve_one", side_effect=AssertionError("cache"))):
+            self.assertEqual(invoke(cite.main, [*args, "--online"]), 13)
+            self.assertEqual(invoke(resolver.main, [refs, "--out", out, "--from-cache-only"]), 13)
+            self.assertFalse(out.exists())
+            self.assertEqual(invoke(cite.main, args), 0)
+            rows = json.loads(out.read_bytes())
+            self.assertTrue(rows[0]["local_passage_candidates"])
+            self.assertTrue(all(row["verdict"] == "offline-unresolved" and "REDACTED" in row["claim"] for row in rows))
+            db.assert_not_called()
+            out.write_bytes(b"human annotations")
+            self.assertEqual(invoke(cite.main, args), 49)
+            self.assertEqual(out.read_bytes(), b"human annotations")
 
     def test_no_agent_boundary_on_protected_or_ambiguous_inputs(self):
         src = self.d / "source.md"

@@ -102,6 +102,7 @@ def extract_claims(text: str) -> list[dict[str, Any]]:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.store import create_once, report_conflicts
+from _lj.policy import Denied, check_agent_source
 
 
 @report_conflicts
@@ -109,10 +110,19 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Extract in-text citations & attached claims from Markdown/LaTeX.")
     ap.add_argument("manuscript", type=Path, help="Input Markdown or LaTeX draft")
     ap.add_argument("--out", required=True, type=Path, help="Output JSON array for verify_claims.py / resolve_citation.py")
+    ap.add_argument("--confidential", action="store_true", help="Mark every derived reference local-only")
     args = ap.parse_args(argv)
 
-    text = args.manuscript.read_text(encoding="utf-8-sig", errors="replace")
+    text = args.manuscript.read_text(encoding="utf-8-sig")
+    restricted = args.confidential
+    try:
+        check_agent_source(text)
+    except Denied:
+        restricted = True
     recs = extract_claims(text)
+    if restricted:
+        for row in recs:
+            row["local_only"] = True
     args.out.parent.mkdir(parents=True, exist_ok=True)
     create_once(args.out, json.dumps(recs, ensure_ascii=False, indent=2) + "\n")
     print(f"Extracted {len(recs)} citation-claim pairs -> {args.out}")
