@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Query and validate the reference auditable figure-reference corpus."""
+"""Query or validate an optional local collection of reference figures."""
 from __future__ import annotations
 
 import argparse
@@ -10,9 +10,6 @@ from pathlib import Path
 
 from validate_manifest import load_manifest, manifest_project_root, missing, resolve_path
 
-DEFAULT_DATASET = (
-    Path.home() / "wiki-knowledge/raw/datasets/2026-nature-science-ecology-figure-audit"
-)
 TABLES = ("deep_visual_coding.tsv", "craft_visual_coding.tsv", "figure_inventory.tsv")
 
 
@@ -78,7 +75,7 @@ def _inspect_pdf_page_bound(pdf_path: Path, page_no: int) -> str | None:
     return None
 
 
-def check_manifest(manifest_path: Path, dataset: Path) -> tuple[list[str], list[str]]:
+def check_manifest(manifest_path: Path, dataset: Path | None) -> tuple[list[str], list[str]]:
     data = load_manifest(manifest_path)
     proj_root = manifest_project_root(manifest_path, data)
     refs = data.get("reference_board")
@@ -94,7 +91,7 @@ def check_manifest(manifest_path: Path, dataset: Path) -> tuple[list[str], list[
     facts: list[str] = []
 
     if needs_corpus:
-        if not dataset.is_dir():
+        if dataset is None or not dataset.is_dir():
             errors.append(f"corpus dataset directory does not exist for corpus reference: {dataset}")
         else:
             inventory = rows(dataset)
@@ -114,7 +111,7 @@ def check_manifest(manifest_path: Path, dataset: Path) -> tuple[list[str], list[
         if kind == "corpus":
             if not source or not figure:
                 errors.append(f"reference_board[{index}] corpus requires non-empty source_id and figure_id")
-            elif dataset.is_dir():
+            elif dataset is not None and dataset.is_dir():
                 if (source.casefold(), normal_figure(figure)) not in keys:
                     errors.append(f"reference_board[{index}] not found in corpus: {source} {figure}")
                 else:
@@ -147,7 +144,7 @@ def check_manifest(manifest_path: Path, dataset: Path) -> tuple[list[str], list[
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--dataset", type=Path, help="Optional local directory of audited reference TSVs")
     parser.add_argument("--query", default="", help="free text across architecture, role, caption and craft fields")
     parser.add_argument("--limit", type=int, default=12)
     parser.add_argument("--check-manifest", type=Path)
@@ -165,13 +162,12 @@ def main() -> int:
         print(f"RESULT: {'FAIL' if errors else 'PASS'} ({len(errors)} errors)")
         return 1 if errors else 0
 
-    if not args.dataset.is_dir():
-        exemplars = Path(__file__).resolve().parent.parent / "references" / "exemplars.md"
-        print(
-            f"WARN: optional corpus directory not present on this machine ({args.dataset}); "
-            f"fall back to bundled exemplars: {exemplars}"
-        )
-        return 0
+    if args.dataset is None:
+        print("No local reference corpus supplied. See references/ecology-figure-architectures.md for examples.")
+        return 12
+    if not args.dataset.is_dir() or not any((args.dataset / name).is_file() for name in TABLES):
+        print("No supported reference table in --dataset", file=sys.stderr)
+        return 2
 
     terms = [term.casefold() for term in args.query.split() if term]
     matches = [row for row in rows(args.dataset) if all(term in searchable(row) for term in terms)]

@@ -2,9 +2,8 @@
 
 ## Evidence boundary
 
-This reference is grounded in the local audit under
-`wiki-knowledge/raw/datasets/2026-nature-science-ecology-figure-audit/`: a census of 2021–2026 PDFs and a
-stratified visual sample. It describes observable published practice, not a causal recipe for acceptance.
+Use these patterns as design options observed in ecology papers. An annotated corpus is optional.
+Only describe a specific figure as inspected when the source and its locator are available.
 Implementation is `paper-stated`, `PDF-observed`, or `unknown`; never infer software from style.
 
 ## Six recurring architectures

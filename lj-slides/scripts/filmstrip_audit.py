@@ -22,108 +22,24 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import os
+import re
 import sys
 from pathlib import Path
 
 POINTS = (0.0, 0.25, 0.50, 0.75, 1.0)
 
 
-def _launch_chromium(p):
-    env_chrome = os.environ.get("CHROME_PATH", "")
-    if env_chrome and Path(env_chrome).exists():
-        return p.chromium.launch(executable_path=env_chrome, args=(["--no-sandbox"] if sys.platform.startswith("linux") else []))
-    if sys.platform.startswith("linux") and Path("/usr/bin/google-chrome").exists():
-        return p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-    try:
-        return p.chromium.launch()
-    except Exception:
-        for c in (
-            r"chromium",
-            r"chromium",
-        ):
-            if Path(c).exists():
-                return p.chromium.launch(executable_path=c)
-        raise
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.browser import AUDIT_JS, has_defects, launch_chromium, view
+from _lj.store import create_once, report_conflicts
 
 
-FRAME_AUDIT_JS = r"""() => {
-  const sl = document.querySelector('.slide.on');
-  if (!sl) return { ok: false, reason: 'no active slide', micro: [], overlaps: [], offstage: [] };
-  const stage = document.getElementById('stage');
-  const sr = stage ? stage.getBoundingClientRect() : sl.getBoundingClientRect();
-  const k = (window.JL && JL.scale) || 1;
-  const W = 1280, H = 720;
-  const EXCL = '.notes,#notesDrawer,.qa-skip,#rail,#railLab,#railCtl,#jlBadge,nav,script,style,svg defs,title,[aria-hidden="true"]';
+def audit_frame(page):
+    audit = page.evaluate(AUDIT_JS, {"vw": 1280, "checkOverflow": True, "minFloorPx": 17.45,
+                                    "carrier": "deck", "rootSel": ".slide.on"})
+    audit["ok"] = not has_defects(audit)
+    return audit
 
-  const opac = (el) => {
-    let o = 1;
-    for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
-      const s = getComputedStyle(cur);
-      if (s.display === 'none' || s.visibility === 'hidden') return 0;
-      o *= parseFloat(s.opacity || '1');
-      if (o < 0.05) return 0;
-    }
-    return o;
-  };
-
-  const w = document.createTreeWalker(sl, NodeFilter.SHOW_TEXT);
-  let n;
-  const micro = [], offstage = [], boxes = [];
-  while ((n = w.nextNode())) {
-    const t = n.textContent.replace(/\s+/g, ' ').trim();
-    if (!t) continue;
-    const e = n.parentElement;
-    if (!e || e.closest(EXCL)) continue;
-    if (opac(e) < 0.45) continue;
-    const rg = document.createRange();
-    rg.selectNodeContents(n);
-    const rects = Array.from(rg.getClientRects()).filter(r => r.width >= 2 && r.height >= 2);
-    if (!rects.length) continue;
-
-    const cs = getComputedStyle(e);
-    let fs = parseFloat(cs.fontSize || '18');
-    if (typeof e.getScreenCTM === 'function') {
-      const m = e.getScreenCTM();
-      if (m) fs = fs * Math.min(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)) / k;
-    }
-    if (fs < 17.45 && micro.length < 10) {
-      micro.push({ px: Math.round(fs * 10) / 10, sample: t.slice(0, 32) });
-    }
-    for (const r of rects) {
-      // Skip text cleanly clipped outside an overflow:hidden camera viewport (.cam-frame / .map)
-      const clipAnc = e.closest('.cam-frame, .map');
-      if (clipAnc) {
-        const cr = clipAnc.getBoundingClientRect();
-        if (r.right <= cr.left + 1 || r.left >= cr.right - 1 || r.bottom <= cr.top + 1 || r.top >= cr.bottom - 1) {
-          continue;
-        }
-      }
-      const bx = (r.left - sr.left) / k, by = (r.top - sr.top) / k, bw = r.width / k, bh = r.height / k;
-      if ((bx < -2 || by < -2 || bx + bw > W + 2 || by + bh > H + 2) && offstage.length < 10) {
-        offstage.push({ x: Math.round(bx), y: Math.round(by), sample: t.slice(0, 28) });
-      }
-      boxes.push({ el: e, node: n, x: bx, y: by, w: bw, h: bh, sample: t.slice(0, 28) });
-    }
-  }
-
-  const overlaps = [];
-  for (let i = 0; i < boxes.length; i++) {
-    for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i], b = boxes[j];
-      if (a.node === b.node || a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
-      const ba = a.el.closest('p,h1,h2,h3,label,figcaption,td,th');
-      const bb = b.el.closest('p,h1,h2,h3,label,figcaption,td,th');
-      if (ba && ba === bb) continue;
-      const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
-      const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-      if (ox > 3 && oy > 3 && overlaps.length < 12) {
-        overlaps.push({ px: `${Math.round(ox)}x${Math.round(oy)}`, a: a.sample, b: b.sample });
-      }
-    }
-  }
-  return { ok: !micro.length && !overlaps.length && !offstage.length, micro, overlaps, offstage };
-}"""
 
 STATE_SNAPSHOT_JS = r"""() => {
   const sl = document.querySelector('.slide.on');
@@ -186,10 +102,11 @@ def _stitch_filmstrip(browser, frames: list[tuple[str, bytes]], title: str, out_
         }""",
         {"items": data_urls, "title": title},
     )
-    page.locator("#c").screenshot(path=str(out_png))
+    create_once(out_png, page.locator("#c").screenshot())
     page.close()
 
 
+@report_conflicts
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("target", help="Standalone offline deck HTML path")
@@ -204,10 +121,14 @@ def main() -> int:
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    from playwright.sync_api import sync_playwright
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("UNVERIFIED: Playwright is unavailable", file=sys.stderr)
+        return 2
 
     report = {
-        "file": str(html_path),
+        "file": html_path.name,
         "bytes": html_path.stat().st_size,
         "offline_blocked_external": [],
         "page_errors": [],
@@ -222,20 +143,10 @@ def main() -> int:
     }
 
     with sync_playwright() as p:
-        browser = _launch_chromium(p)
-        ctx = browser.new_context(viewport={"width": 1280, "height": 720}, device_scale_factor=1.5)
+        browser = launch_chromium(p)
+        ctx = view(browser, 1280, 720, report["offline_blocked_external"], scale=1.5)
         page = ctx.new_page()
-
-        def block_ext(route):
-            url = route.request.url
-            if url.startswith(("http://", "https://")):
-                report["offline_blocked_external"].append(url)
-                route.abort()
-            else:
-                route.continue_()
-
-        page.route("**/*", block_ext)
-        page.on("pageerror", lambda e: report["page_errors"].append(str(e)))
+        page.on("pageerror", lambda e: report["page_errors"].append("script error"))
         page.goto(html_path.as_uri(), wait_until="domcontentloaded")
         page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
         page.wait_for_timeout(350)
@@ -254,17 +165,17 @@ def main() -> int:
           for (const img of Array.from(document.images)) {
             if (!img.getAttribute('src')) continue;
             try { await img.decode(); } catch (_) {}
-            if (!img.complete || img.naturalWidth === 0) bad.push(img.getAttribute('src').slice(0, 60));
+            if (!img.complete || img.naturalWidth === 0) bad.push('invalid image');
           }
           return bad;
         }""")
         report["broken_images"] = broken_imgs
 
-        has_jl = page.evaluate("!!(window.JL && Array.isArray(JL.counts) && typeof JL.seekStep === 'function')")
+        has_jl = page.evaluate("!!(window.JL && JL.slides && Array.isArray(JL.counts) && typeof JL.go === 'function' && typeof JL.seekStep === 'function')")
         if not has_jl:
-            report["failures"].append("Deck lacks Gen-2.5 window.JL.seekStep() contract")
+            report["failures"].append("Expected a deck with JL.slides, JL.counts, JL.go and JL.seekStep. For plain keyboard scenes use verify_scene.py.")
             browser.close()
-            (out_dir / "filmstrip-audit.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+            create_once(out_dir / "filmstrip-audit.json", json.dumps(report, indent=2))
             print(json.dumps(report, indent=2))
             return 1
 
@@ -273,20 +184,25 @@ def main() -> int:
           sceneIds: JL.sceneIds || []
         })""")
 
+        ids = [sl["id"] for sl in meta["slides"]]
+        if (not ids or len(set(ids)) != len(ids)
+                or any(not re.fullmatch(r"[\w.-]+", sid) for sid in ids)
+                or any(type(sl.get("steps")) is not int or sl["steps"] < 0 for sl in meta["slides"])):
+            ap.error("expected slides with unique local IDs and nonnegative step counts")
         # 2. Audit EVERY slide at EVERY step (0..max) + save final keyframe PNG per slide
         for sl in meta["slides"]:
             idx, sid, max_s = sl["idx"], sl["id"], sl["steps"]
             for st in range(max_s + 1):
                 page.evaluate(f"JL.seekStep({idx}, {st}, 1.0)")
                 page.wait_for_timeout(40)
-                aud = page.evaluate(FRAME_AUDIT_JS)
+                aud = audit_frame(page)
                 key = f"{sid}@step{st}"
                 report["step_audits"][key] = aud
                 if not aud["ok"]:
                     report["failures"].append(f"Step defect at {key}: {aud}")
             # Save final-step full-res keyframe screenshot for multimodal review
             kf_png = out_dir / f"keyframe_{idx+1:02d}_{sid}_final.png"
-            page.screenshot(path=str(kf_png), full_page=False)
+            create_once(kf_png, page.screenshot(full_page=False))
 
         # 3. Deterministic 5-frame filmstrip capture (0/25/50/75/100%)
         targets: list[tuple[int, str, int]] = []
@@ -294,10 +210,10 @@ def main() -> int:
         if args.filmstrip.strip():
             for item in args.filmstrip.split(","):
                 item = item.strip()
-                if ":" in item:
-                    sid, st_s = item.split(":", 1)
-                    if sid in id_to_idx:
-                        targets.append((id_to_idx[sid][0], sid, int(st_s)))
+                sid, _, value = item.strip().partition(":")
+                if not value.isdecimal() or sid not in id_to_idx or not 0 <= int(value) <= id_to_idx[sid][1]:
+                    ap.error("unknown filmstrip slide or step")
+                targets.append((id_to_idx[sid][0], sid, int(value)))
         else:
             for sid in meta["sceneIds"]:
                 if sid in id_to_idx:
@@ -310,9 +226,9 @@ def main() -> int:
             for pt in POINTS:
                 page.evaluate(f"JL.seekStep({idx}, {st}, {pt})")
                 page.wait_for_timeout(30)
-                aud = page.evaluate(FRAME_AUDIT_JS)
-                if aud["overlaps"] or aud["offstage"]:
-                    msg = f"Mid-flight defect {sid}@step{st} p={int(pt*100)}%: overlaps={aud['overlaps']} offstage={aud['offstage']}"
+                aud = audit_frame(page)
+                if not aud["ok"]:
+                    msg = f"Mid-flight defect {sid}@step{st} p={int(pt*100)}%: {aud}"
                     report["midflight_defects"].append(msg)
                     report["failures"].append(msg)
                 raw = page.screenshot(full_page=False)
@@ -381,7 +297,7 @@ def main() -> int:
         browser.close()
 
     json_path = out_dir / "filmstrip-audit.json"
-    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    create_once(json_path, json.dumps(report, ensure_ascii=False, indent=2))
     summary = {
         "bytes": report["bytes"],
         "loaded_fonts": len(report["loaded_fonts"]),

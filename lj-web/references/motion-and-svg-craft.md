@@ -14,7 +14,7 @@ Never use built-in `ease-in` (delays initial movement and feels sluggish) or `tr
   --ease-out:    cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* On-screen spatial morphs, Stage -> Dock, & diagram reveals (Juan's deck/card standard) */
+  /* On-screen spatial morphs, Stage -> Dock, & diagram reveals */
   --ease-stage:  cubic-bezier(0.22, 0.7, 0.2, 1);
   --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
 }
@@ -92,7 +92,7 @@ window.__seek = (tSec) => {
   const t = clampT(Number(tSec));
   // renderPureState(t); // and if using GSAP: tl.pause(); tl.seek(t, true); renderPureState(t);
 };
-// Backward-compatible alias for legacy editorial concept notes tooling (shot_c6.py):
+// Backward-compatible alias for existing preview tools:
 window.__exviz = Object.assign(window.__exviz || {}, { set: (tSec) => window.__seek(tSec) });
 
 // Always honor explicit ?t=<sec> first (including ?qa&t=1.5 intermediate-frame captures):

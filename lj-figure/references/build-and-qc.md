@@ -80,11 +80,11 @@ For quick repair:
 python3 /path/to/lj-figure/scripts/validate_quick_manifest.py quick-manifest.yaml
 ```
 
-Query the audited corpus before locking a full Reference Board, then validate exact hits:
+If an audited collection is available, provide its directory and validate exact matches. Otherwise use local examples with page evidence.
 
 ```bash
-python3 /path/to/lj-figure/scripts/query_reference_board.py --query "gradient uncertainty small multiples"
-python3 /path/to/lj-figure/scripts/query_reference_board.py --check-manifest figure-manifest.yaml
+python3 /path/to/lj-figure/scripts/query_reference_board.py --dataset ./reference-tables --query "gradient uncertainty small multiples"
+python3 /path/to/lj-figure/scripts/query_reference_board.py --dataset ./reference-tables --check-manifest figure-manifest.yaml
 ```
 
 Audit the declared semantic palette before rendering:
