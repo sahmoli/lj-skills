@@ -123,6 +123,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.evidence_contract import canonical_ledger_hash as _canonical_ledger_hash
 from _lj.bindings import check_bindings, labelled_swaps
+from _lj.jsonio import loads
+from _lj.ledger import ratio_error
 from _lj.store import sha256_file
 
 
@@ -167,16 +169,9 @@ def _audit_ledger_provenance(ledger: dict, ledger_path: Path | None = None) -> l
             errs.append(f"{path_key}: cannot read input")
     for m in ledger.get("models") or []:
         for est in m.get("estimates") or []:
-            num = est.get("numerator")
-            den = est.get("denominator")
-            val = est.get("estimate")
-            if isinstance(num, (int, float)) and isinstance(den, (int, float)) and den > 0 and isinstance(val, (int, float)):
-                ratio = num / den
-                pct = ratio * 100.0
-                if abs(val - ratio) > 0.015 and abs(val - pct) > 0.15:
-                    errs.append(
-                        f"ratio mismatch in {est.get('term', 'estimate')}: {num}/{den}={pct:.2f}% ({ratio:.4f}) != recorded {val}"
-                    )
+            problem = ratio_error(est, legacy=ledger.get("schema_version") != "lj-results-ledger/v4")
+            if problem:
+                errs.append(f"{problem} in {est.get('term', 'estimate')}")
     return errs
 
 
@@ -396,7 +391,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.ledger is not None and not args.ledger.is_file():
         print(f"FAIL: --ledger file not found: {args.ledger}", file=sys.stderr)
         return 1
-    ledger = json.loads(args.ledger.read_text(encoding="utf-8-sig")) if args.ledger else None
+    try:
+        ledger = loads(args.ledger.read_bytes()) if args.ledger else None
+    except (OSError, ValueError):
+        ap.error("unreadable or ambiguous ledger")
+    if args.ledger and not isinstance(ledger, dict):
+        ap.error("ledger must be an object")
     original, revised = args.before.read_bytes(), args.after.read_bytes()
     res = compare_texts(
         original.decode("utf-8"),
@@ -407,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.bindings:
         try:
-            res["checked_bindings"] = check_bindings(revised, ledger, json.loads(args.bindings.read_bytes()))
+            res["checked_bindings"] = check_bindings(revised, ledger, loads(args.bindings.read_bytes()))
         except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, AttributeError):
             res["binding_error"] = {"dropped": [], "added": ["Invalid or mismatched labelled results"]}
             res["ok"] = False

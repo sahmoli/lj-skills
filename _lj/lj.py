@@ -12,24 +12,14 @@ if __package__ in (None, ""):
 
 from _lj.anchors import locate, replay
 from _lj.bindings import check_bindings
+from _lj.jsonio import loads
 from _lj.layout import LAYOUTS, layout_spec
 from _lj.planner import CATALOG, CODES, plan, status
 from _lj.store import sha256_file
 
 
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate field")
-        result[key] = value
-    return result
-
-
 def load(path):
-    raw = sys.stdin.buffer.read() if str(path) == "-" else path.read_bytes()
-    return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique,
-                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite number")))
+    return loads(sys.stdin.buffer.read() if str(path) == "-" else path.read_bytes())
 
 
 def route(name):

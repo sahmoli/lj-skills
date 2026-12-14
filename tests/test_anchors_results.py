@@ -126,6 +126,33 @@ class KeyedResults(unittest.TestCase):
                                       digits=2, n=10, unit="kg", exact=f"{k} {v} kg")
                                  for k, v in [("North", "0.23"), ("South", "0.72")]])
 
+    def test_strict_parsing_seal_and_explicit_ratio_precision(self):
+        from _lj.jsonio import loads
+        from _lj.ledger import validate_ledger, ratio_error
+        for encoded in (b'{"outer":{"estimate":1,"estimate":2}}', b'NaN', b'-Infinity', b'1e999'):
+            with self.assertRaises(ValueError):
+                loads(encoded)
+        self.assertTrue(validate_ledger(self.ledger, {"cluster_unit": "site"})[0])
+        design = dict(schema_version="lj-design-spec/v3", stage="confirmatory", cluster_unit="site",
+                      estimand="contrast", hypothesis_primary="increase", hypothesis_rival="decline",
+                      decisive_contrast="paired", forbidden_circular_covariates=[])
+        self.assertEqual(validate_ledger(self.ledger, design)[0], [])
+        frac = dict(numerator=137, denominator=250, unit="proportion", estimate=0.548)
+        self.assertIsNone(ratio_error(frac, legacy=False))
+        self.assertIsNone(ratio_error(dict(frac, estimate=0.55, digits=2), legacy=False))
+        self.assertIsNone(ratio_error(dict(frac, estimate=54.8, unit="%"), legacy=False))
+        for edit in (dict(estimate=54.8), dict(estimate=0.549), dict(denominator=0), dict(estimate=True),
+                     dict(numerator=251, estimate=1.004), dict(estimate=0.54, digits=2)):
+            self.assertIsNotNone(ratio_error({**frac, **edit}, legacy=False))
+
+    def test_rerun_unit_or_label_swap_does_not_pass_with_unchanged_numbers(self):
+        from _lj.audit_handoff import compare_outputs
+        import copy
+        for field in ("unit", "label", "interval_level"):
+            other = copy.deepcopy(self.model)
+            other["estimates"][0][field] = "changed"
+            self.assertTrue(compare_outputs(self.model, other, 0))
+
     def test_permutation_is_not_an_edit_or_rounding(self):
         for ledger in (self.ledger, None):
             self.assertTrue(compare_texts(self.original, "South 0.72 kg. North 0.23 kg.", ledger)["ok"])

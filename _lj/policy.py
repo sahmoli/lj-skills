@@ -1,10 +1,11 @@
 """Outbound admission for optional adapters. A source can veto, never grant."""
 from __future__ import annotations
 
-import json
 import re
 import sys
 from functools import wraps
+
+from .jsonio import loads
 
 
 PUBLIC = frozenset({"published", "public-candidate"})
@@ -69,16 +70,9 @@ def check_payload(payload):
             check_payload(value)
 
 
-def _unique(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise Denied()
-    return obj
-
-
 def public_json(raw):
     try:
-        data = json.loads(raw, object_pairs_hook=_unique)
+        data = loads(raw)
         check_payload(data)
         return data
     except (ValueError, RecursionError) as exc:

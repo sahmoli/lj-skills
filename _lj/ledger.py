@@ -34,11 +34,76 @@ VALID_CEILINGS = {
 
 
 from .evidence_contract import canonical_ledger_hash as compute_canonical_ledger_hash, checks, input_digests
+from .jsonio import loads
 from .store import write_revision
 
 
+DESIGN_KEYS = (
+    "schema_version",
+    "stage",
+    "estimand",
+    "cluster_unit",
+    "hypothesis_primary",
+    "hypothesis_rival",
+    "decisive_contrast",
+    "forbidden_circular_covariates",
+)
+
+
+def validate_spec(data: dict) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["design must be a JSON object"]
+    if data.get("schema_version") != "lj-design-spec/v3":
+        errors.append("unsupported schema_version (expected lj-design-spec/v3)")
+    for k in DESIGN_KEYS:
+        if k not in data:
+            errors.append(f"missing required key `{k}`")
+    if data.get("stage") not in ("exploratory", "confirmatory"):
+        errors.append("`stage` must be 'exploratory' or 'confirmatory'")
+    for sk in ("estimand", "cluster_unit", "hypothesis_primary", "hypothesis_rival", "decisive_contrast"):
+        if not isinstance(data.get(sk), str) or not data[sk].strip():
+            errors.append(f"`{sk}` must be non-empty")
+    forbidden = data.get("forbidden_circular_covariates")
+    if not isinstance(forbidden, list) or any(not isinstance(v, str) or not v.strip() for v in forbidden):
+        errors.append("`forbidden_circular_covariates` must be a list of strings (empty list allowed if none)")
+    return errors
+
+
 def _is_finite_num(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+    try:
+        return type(v) in (int, float) and math.isfinite(v)
+    except OverflowError:
+        return False
+
+
+def ratio_error(est: dict, *, legacy: bool) -> str | None:
+    """Use explicit units and printed precision. A count tolerance is never an effect tolerance."""
+    if not ("numerator" in est or "denominator" in est):
+        return None
+    num, den, val = (est.get(k) for k in ("numerator", "denominator", "estimate"))
+    if not all(_is_finite_num(x) for x in (num, den, val)) or den <= 0:
+        return "invalid numerator or denominator"
+    if legacy:
+        # Historical ledgers did not declare the scale or number of printed places.
+        return None if abs(val - num / den) <= .015 or abs(val - num / den * 100) <= .15 else "ratio mismatch"
+    from decimal import Decimal, ROUND_HALF_EVEN, localcontext
+    unit = est.get("unit")
+    factor = 100 if unit in ("%", "percent") else 1
+    if unit in ("proportion", "percent", "%") and not 0 <= num <= den:
+        return "count outside proportion denominator"
+    digits = est.get("digits")
+    if digits is not None and (type(digits) is not int or not 0 <= digits <= 15):
+        return "invalid printed precision"
+    with localcontext() as ctx:
+        ctx.prec = 48
+        expected = Decimal(str(num)) * factor / Decimal(str(den))
+        if digits is None:
+            return None if math.isclose(float(expected), val, rel_tol=1e-12, abs_tol=0) else "ratio mismatch"
+        quantum = Decimal(1).scaleb(-digits)
+        if expected.adjusted() + digits >= ctx.prec:
+            return "invalid ratio precision"
+        return None if Decimal(str(val)) == expected.quantize(quantum, rounding=ROUND_HALF_EVEN) else "ratio mismatch"
 
 
 def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
@@ -50,14 +115,23 @@ def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = N
     if data.get("schema_version", "lj-results-ledger/v3") not in ("lj-results-ledger/v3", "lj-results-ledger/v4"):
         errors.append("Unsupported ledger version")
     stage = data.get("stage")
+    if design_spec is not None:
+        if not isinstance(design_spec, dict):
+            return ["design must be a JSON object"], warnings
+        if data.get("schema_version") == "lj-results-ledger/v4" or "schema_version" in design_spec:
+            errors.extend(validate_spec(design_spec))
+        elif not str(design_spec.get("cluster_unit") or "").strip():
+            errors.append("legacy design requires a cluster unit")
+        else:
+            warnings.append("legacy design checked for cluster and covariate compatibility only")
     if design_spec and design_spec.get("stage") not in (None, stage):
         errors.append("Design and ledger stages differ")
-    if stage not in VALID_STAGES:
+    if not isinstance(stage, str) or stage not in VALID_STAGES:
         errors.append(f"`stage` must be one of {sorted(VALID_STAGES)}, got {stage!r}")
         stage = "confirmatory"
 
     ceiling = data.get("claim_ceiling")
-    if ceiling not in VALID_CEILINGS:
+    if not isinstance(ceiling, str) or ceiling not in VALID_CEILINGS:
         errors.append(f"`claim_ceiling` must be one of {sorted(VALID_CEILINGS)}, got {ceiling!r}")
     if stage == "exploratory" and ceiling not in ("associational/exploratory", "qualitative_descriptive"):
         errors.append("`stage: exploratory` must cap `claim_ceiling` at 'associational/exploratory' or 'qualitative_descriptive'")
@@ -73,7 +147,11 @@ def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = N
         return errors, warnings
 
     spec_cluster = str((design_spec or {}).get("cluster_unit") or "").strip().lower()
-    forbidden_covs = {str(c).strip().lower() for c in ((design_spec or {}).get("forbidden_circular_covariates") or []) if str(c).strip()}
+    forbidden = (design_spec or {}).get("forbidden_circular_covariates", [])
+    if not isinstance(forbidden, list):
+        errors.append("invalid forbidden covariate list")
+        forbidden = []
+    forbidden_covs = {str(c).strip().lower() for c in forbidden if str(c).strip()}
 
     seen_models = set()
     for idx, m in enumerate(models, start=1):
@@ -86,7 +164,7 @@ def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = N
             continue
         seen_models.add(mid)
         paradigm = m.get("paradigm")
-        if paradigm not in VALID_PARADIGMS:
+        if not isinstance(paradigm, str) or paradigm not in VALID_PARADIGMS:
             errors.append(f"[{mid}] invalid `paradigm`: {paradigm!r}")
             continue
 
@@ -188,10 +266,9 @@ def validate_ledger(data: dict[str, Any], design_spec: dict[str, Any] | None = N
             terms.add(term)
             if "se" in est and (not _is_finite_num(est["se"]) or est["se"] < 0):
                 errors.append(f"[{mid}:{term}] invalid standard error")
-            if "numerator" in est or "denominator" in est:
-                num, den = est.get("numerator"), est.get("denominator")
-                if not _is_finite_num(num) or not _is_finite_num(den) or den <= 0:
-                    errors.append(f"[{mid}:{term}] invalid numerator or denominator")
+            error = ratio_error(est, legacy=data.get("schema_version") != "lj-results-ledger/v4")
+            if error:
+                errors.append(f"[{mid}:{term}] {error}")
             if not _is_finite_num(est.get("estimate")):
                 errors.append(f"[{mid}:{term}] `estimate` must be a finite number")
             if paradigm in ("frequentist", "bayesian"):
@@ -242,11 +319,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.design_spec is not None and not args.design_spec.is_file():
         print(f"FAIL: --design-spec file not found: {args.design_spec}", file=sys.stderr)
         return 1
-    prior = args.ledger.read_bytes()
-    data = json.loads(prior.decode("utf-8-sig"))
-    spec = json.loads(args.design_spec.read_text(encoding="utf-8-sig")) if args.design_spec else None
+    try:
+        prior = args.ledger.read_bytes()
+        data = loads(prior)
+        spec_bytes = args.design_spec.read_bytes() if args.design_spec else None
+        spec = loads(spec_bytes) if spec_bytes is not None else None
+    except (ValueError, OSError):
+        ap.error("unreadable, ambiguous or nonfinite input")
 
-    if not isinstance(data, dict) or (spec is not None and not isinstance(spec, dict)):
+    if not isinstance(data, dict) or (args.design_spec and not isinstance(spec, dict)):
         ap.error("ledger and design must be JSON objects")
     errors, warnings = validate_ledger(data, spec)
     inputs = {"data": args.data_file, "script": args.script_file,
@@ -254,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
               "environment": args.environment_file}
     observed, issues = input_digests(data, inputs)
     errors.extend(issues)
+    if "design_spec" in observed and observed["design_spec"] != hashlib.sha256(spec_bytes).hexdigest():
+        errors.append("design changed while checking")
     absent = sorted(set(inputs) - observed.keys())
     if absent:
         (errors if args.require_inputs else warnings).append("Unverified input bytes: " + ", ".join(absent))

@@ -9,6 +9,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from .jsonio import loads
 from .ledger import compute_canonical_ledger_hash, validate_ledger
 from .evidence_contract import checks, input_digests, sha256_file
 
@@ -46,7 +47,7 @@ def inventory(path: Path, unit: str, visit: str | None, *, identities=None) -> d
 
 
 def _read_json(path: Path) -> dict:
-    value = json.loads(path.read_bytes().decode("utf-8-sig"))
+    value = loads(path.read_bytes())
     if not isinstance(value, dict):
         raise ValueError("Expected an object")
     return value
@@ -57,8 +58,8 @@ def compare_outputs(model: dict, observed: dict, tolerance: float) -> list[str]:
     def values(m):
         result = {}
         for e in m.get("estimates", []):
-            term = str(e.get("term") or "").strip()
-            if not term or term in result:
+            term = e.get("term")
+            if not isinstance(term, str) or not term or term != term.strip() or term in result:
                 raise ValueError("Missing or ambiguous term")
             result[term] = {k: e[k] for k in (
                 "estimate", "se", "p_value", "interval", "delta_ic", "weight", "numerator", "denominator"
@@ -81,6 +82,11 @@ def compare_outputs(model: dict, observed: dict, tolerance: float) -> list[str]:
            for k in ("model_id", "n_analysis", "n_clusters", "cluster_unit")):
         return ["rerun model or population changed"]
     reported, actual = values(model), values(observed)
+    for field in ("label", "unit", "interval_type", "interval_level"):
+        signed = {e["term"]: e[field] for e in model["estimates"] if field in e}
+        supplied = {e["term"]: e[field] for e in observed["estimates"] if field in e}
+        if signed != supplied:
+            return ["rerun term labels, measurement units or interval definitions changed"]
     if not same(reported, actual):
         return ["rerun terms or numbers changed"]
 

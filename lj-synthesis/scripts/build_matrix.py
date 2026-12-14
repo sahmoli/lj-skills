@@ -16,6 +16,7 @@ if str(SHARED_DIR) not in sys.path:
 
 from corpus_schema import compute_work_cluster_id, utc_now_iso  # noqa: E402
 sys.path.insert(0, str(SCRIPT_DIR.parent.parent))
+from _lj.jsonio import loads
 from _lj.evidence_contract import checks
 from _lj.store import create_once, digest_or_missing, report_conflicts, write_revision
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
@@ -118,7 +119,7 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
         for line in p.read_text(encoding="utf-8-sig").splitlines():
             if not line.strip():
                 continue
-            row = json.loads(line)
+            row = loads(line)
             raw_count += 1
             if not isinstance(row, dict) or not isinstance(row.get("checks", {}), dict):
                 raise ValueError("expected an RCS object with structured checks")

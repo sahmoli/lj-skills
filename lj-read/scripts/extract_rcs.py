@@ -34,6 +34,7 @@ from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # no
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.evidence_contract import checks, read_checks
+from _lj.jsonio import loads
 from _lj.anchors import locate
 from _lj.store import atomic_write, digest_or_missing, sha256_file
 from _lj.pages import companion, corroborated, inspect_pages
@@ -597,7 +598,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify_claims is not None:
         if len(paths) != 1 or not paths[0].is_file():
             ap.error("--verify-claims requires exactly one valid --md primary file.")
-        payload = json.loads(args.verify_claims.read_text(encoding="utf-8"))
+        try:
+            payload = loads(args.verify_claims.read_bytes())
+        except (OSError, ValueError):
+            ap.error("unreadable or ambiguous claims")
+        if not isinstance(payload, (dict, list)):
+            ap.error("expected a claim or list of claims")
         claims_list = payload if isinstance(payload, list) else payload.get("claims", [payload])
         if not isinstance(claims_list, list) or not claims_list:
             ap.error("an explicit nonempty list of claims is required")

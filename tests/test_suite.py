@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import fitz
+import pymupdf as fitz
 import matplotlib.pyplot as plt
 import numpy as np
 import yaml
