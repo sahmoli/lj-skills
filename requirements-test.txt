@@ -1,4 +1,4 @@
-# Reproducible local test environment used for the 2026-09 Astra migration.
+# Full Python regression environment (3.12). Browser, ASR and R checks are optional.
 PyYAML==6.0.3
 numpy==2.5.3
 matplotlib==3.11.1

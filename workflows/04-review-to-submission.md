@@ -1,14 +1,9 @@
-# Workflow 04 — Pre-Submission Review, Venue Fit & Referee Revision (`lj-skills v4.0`)
+# WF04 · Review, venue fit and response
 
-Stress-test a complete draft or respond systematically to peer-review comments without losing provenance, violating confidentiality, or over-promising edits.
+`python _lj/lj.py plan WF04` begins with the permission decision. The host must establish permitted use, who can read the material and local isolation **before opening any referee file**. A permission challenge can be generated from a host-held reference and policy digest alone. With unclear permission, stop. Do not upload content, filenames, titles, identifiers, search strings or derived notes.
 
-## Stage Sequence
-1. **Fact-First Citation & Manuscript Audit (`lj-cite` → `lj-review`):**
-   - Run `lj-cite` (`--confidential` when refereeing third-party manuscripts) to catch unresolved, retracted, or unsupported citations first.
-   - Run `lj-review` (`validate_report.py --mode review` or `--mode response`) to separate fatal defects from style preferences. For the author's own non-confidential manuscript only, optionally run an orthogonal multi-model cross-check (`lj-review/references/multi-model-panel.md`) applying the Dual-Track Anti-Reviewer-Ratchet Gate.
-2. **[Human Gate ② — Lock Disposition & Claim Ceiling]:**
-   - Researcher locks the exact disposition for each `C1..Cn` comment (accept repair, run bounded re-analysis/figure update in `lj-analyze` / `lj-figure`, or respectfully rebut with evidence).
-3. **Official Venue & Stage-Rule Check (`lj-journal`):**
-   - Verify target article-type caps, stage enforcement (`initial_submission` vs `revision_only`), and official author-guideline PDFs (`check_guideline_pdf.py`).
-4. **Drift-Checked Revision & Point-by-Point Reply (`lj-write`):**
-   - Render revised manuscript passages and point-by-point response letters (`lj-write` + `check_drift.py`), verifying `C1..Cn` parity before submission.
+For permitted local audits, use [citation verification](../lj-cite/SKILL.md) with `--confidential`. Missing evidence remains unresolved. Review the strongest threat to the inference, what would fix it and which criticisms are matters of taste. Separate a rejection of a claim from a rejection of the study.
+
+For author-side revision, check [venue requirements](../lj-review/SKILL.md) for this article type and submission stage. The researcher chooses a disposition for each consequential objection. Connect each response to a verified edit, a bounded new analysis or a reasoned disagreement. Recheck factual drift and citations. A referee report can stop at `classify`.
+
+[Recipe](../_lj/recipes.json) · [Host decisions](../_lj/README.md). No step submits, shares or publishes a document.

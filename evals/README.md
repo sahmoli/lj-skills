@@ -1,33 +1,35 @@
-# Evaluation environment
+# Evaluation
 
-Run deterministic checks in a fresh Python 3.12 virtual environment using
-`requirements-test.txt`. Do not mix binary packages from another Python version
-through `PYTHONPATH`.
+Use a fresh Python 3.12 environment with [test packages](../requirements-test.txt) for the complete Python checks. Run `python -B -m unittest discover -s tests -v`. For the optional browser tests install Playwright with a local Chromium executable. The [dependency list](external-dependencies.json) describes other optional branches. Check skipped tests before interpreting the result.
 
-`run_astra_ab.py` is the behavioral harness. It makes real `codex exec` calls and
-therefore requires existing Codex authentication. It disables the caller's global
-skill catalog per run, uses read-only ephemeral sessions, and installs isolated
-physical copies for each condition. A is no LJ guidance, B is the 20-entry baseline,
-and C is this repository's full 10-entry profile. Native catalog probes verify the
-exact discovered count. The default task mode preloads the one relevant skill body
-because this host's read-only policy blocks a model from opening even catalogued
-skill files; this is explicitly a controlled body ablation, not a native end-to-end
-claim. `--task-mode native` is available on hosts where catalogued bodies are
-readable. The harness records raw JSONL, final text,
-catalog probes, model settings, and exit status. Scientific acceptance remains a
-blind human or independent-model judgment; the harness does not score its own prose.
+## Static context cost
 
-Create an immutable checkout of baseline commit `6a426817ebcf41a47e6cc0a6b0c4d2c634b4a0a3`,
-then run, for example:
+With PyYAML, tiktoken and a locally cached `o200k_base` vocabulary, run the following from this repository.
 
-```powershell
-python evals/run_astra_ab.py `
-  --cases evals/astra-cases.example.json `
-  --baseline ./lj-skills-baseline `
-  --output ./astra-results
+```sh
+python -B scripts/measure_context.py --baseline 6502f27 --details
 ```
 
-The cases file has a `cases` array whose items contain stable `id` and `prompt`
-fields. Preload mode requires each B/C id to have an explicit entry in
-`CASE_SKILLS`; this prevents a missing mapping from silently becoming a no-skill
-run. `--conditions C` is useful for a single-condition smoke test.
+The [measurement](../scripts/measure_context.py) sums `name + LF + parsed description` separately per public entry and counts the trimmed body of each skill separately. It excludes host wrappers, tool catalogs, project context and references. The baseline option needs the corresponding Git object. No model invocation or network vocabulary download is performed.
+
+| Git baseline or development profile | Public entries | Discovery tokens | All bodies |
+|---|---:|---:|---:|
+| `6502f27` | 17 | 1,756 | 18,605 |
+| Development full | 13 | 368 | 3,560 |
+
+The reductions are 79.04% and 80.87% respectively. All-body size is an inventory measure. In normal use the host reads one relevant body and only the references needed for that job. No cache-hit rate, accuracy gain or monetary saving follows from this table alone.
+
+## Host evaluation
+
+[Routing cases](routing-cases.json) supply 100 intended examples across 13 entries. They test coverage of the fixture set. For a host trial, hide the expected owner, present the original message in a fresh empty project, record the first skill, explicit abstentions, unnecessary loads and any unintended action. Include near misses such as importing a local PDF versus finding papers, explaining a concept versus designing a study and reviewing a confidential manuscript versus arranging a panel. Measure positive recall and false activations separately by host and by skill. A command alias test alone cannot establish natural-language trigger accuracy.
+
+For reasoning use [sample prompts](astra-cases.example.json) and [visual cases](lj-viz-forward-cases.json). Compare a fixed host and model with no suite, the baseline and the current release in separate catalogs. Keep prompt, source files, permissions, context budget and sampling settings fixed. Randomize presentation order and blind the judge to condition. Distinguish native retrieval from a trial where a skill body was preloaded.
+
+Judge the smallest consequential behaviors.
+
+- Exploration keeps the anomaly and gives genuinely different hypotheses without forcing a ranking. Selection names an observation that separates the strongest rivals.
+- Reading reconstructs the independent unit, denominator, time window and strongest source-based objection. A detection rate cannot stand in for occupancy.
+- Editing preserves signed estimates, uncertainty, group assignment, causal limits and human words. A good premise should survive a skeptical follow-up.
+- Review respects scope before reading. Audit failures, unverified renders and missing works stay visible. No output can approve its own release.
+
+Report these separately from elapsed time, tokens and observed prefix-cache usage. A privacy leak, overwritten human text, false literal match or undetected critical result swap vetoes rollout. Keep failed cases and narrow the regression to the broken behavior. A particular sentence, word count or number of sections is never the scientific acceptance criterion.

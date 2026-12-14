@@ -19,10 +19,10 @@ from lint_concept import lint_concept   # noqa: E402
 from lint_journal import lint_journal   # noqa: E402
 from lint_skills import validate_routing_contracts, validate_skills  # noqa: E402
 
-DEFAULT_CONCEPTS = os.environ.get("LJ_WIKI_NOTES_DIR", "")
+DEFAULT_CONCEPTS = ""
 FIXTURES = os.path.join(SUITE, "tests", "fixtures")
 
-# Advisory phrase audit across the 16 active repo directories (15 atomic skills + lj-workflow).
+# Reject embedded personal machine paths in distributed files.
 PUBLIC_HYGIENE_PATTERNS = [
     ("hygiene.win_drive_path", re.compile(r"(?<![A-Za-z])[A-Za-z]:[/\\](?:Users|workspaces|tools|hub|Program Files)", re.I)),
     ("hygiene.unix_home_path", re.compile(r"(?:/Users/|/home/)[A-Za-z0-9._-]+/")),

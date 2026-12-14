@@ -1,3 +1,4 @@
+.gitattributes text eol=lf
 *.svg text eol=lf
 *.sh text eol=lf
 *.py text eol=lf
@@ -12,3 +13,5 @@
 *.html text eol=lf
 *.txt text eol=lf
 *.R text eol=lf
+hooks/pre-commit text eol=lf
+Makefile text eol=lf

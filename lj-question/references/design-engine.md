@@ -33,7 +33,7 @@ Flag real animal-welfare, permit, threatened-taxon location sensitivity, Indigen
 ## Machine handoff
 
 Save a design only when needed. Use a JSON object with schema_version set to
-"lj-question-spec/v3", stage set to "exploratory" or "confirmatory", and nonempty
+"lj-design-spec/v3", stage set to "exploratory" or "confirmatory", and nonempty
 estimand, cluster_unit, hypothesis_primary, hypothesis_rival and decisive_contrast
 strings. List forbidden_circular_covariates as strings or an empty array. If a
 purely descriptive question has no rival, keep the question in prose until a

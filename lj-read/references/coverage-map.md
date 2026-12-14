@@ -4,7 +4,7 @@ Use this contract when reconstructing a complete monograph or substantial book (
 
 ## 1. Whole-Book Companion Schema (`x → f → f(x)`)
 
-Pair the saved book companion (always outside durable human-only `20_wiki/notes/`) with a matching coverage-map file, and validate both mechanically via `scripts/validate_companion.py <book-companion.md> --coverage <book-coverage.md>` (or `scripts/validate_note.py`).
+Pair the saved book companion (always outside durable human-only `20_wiki/notes/`) with a matching coverage-map file, and validate both mechanically via `scripts/validate_companion.py <book-companion.md> --coverage <book-coverage.md>`.
 
 ```markdown
 ---

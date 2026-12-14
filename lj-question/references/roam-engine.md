@@ -28,5 +28,5 @@ Highest-impact science pairs a **conventional, well-grounded core** (85th–95th
 - **Outcome Back-Derivation:** State a concrete management/scientific decision that currently lacks decisive evidence and back-derive the minimum discriminating observation.
 
 ## 5. Honesty Floor & Handoff to Day Mode
-- Every priority or novelty lead starts `⚠待核` until verified via `lj-search` + `lj-search` + `lj-read`.
+- Every priority or novelty lead starts `⚠待核` until verified via `lj-search` and `lj-read`.
 - Distinguish `grounded` (supported by cited primary work or known dataset) from `speculative` / `hypothesis-level` leads.

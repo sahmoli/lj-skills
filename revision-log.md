@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased · Research core (development line, 2026-12-14)
+
+This is an upgrade path from the working v4.1 tree. Published releases and their citation metadata remain unchanged.
+
+### Entry points and profiles
+
+- Ten research skills form the core. The full profile adds `lj-figure`, `lj-web` and `lj-slides`. Explicitly include `--optional lj-figure` when upgrading a core installation that needs figures.
+- `lj-question` owns design and workflow planning, `lj-search` owns discovery, acquisition and local import, and `lj-review` owns journal targeting. Keep `lj-concept` and `lj-panel` separate for their distinct decisions. See [aliases and migration](README.md#migration-from-v41).
+- Eight old design, fetch and journal CLI paths forward to their new owners. Host-specific slash names require host mapping. The five workflow pages and the earlier shared handoff and note links remain available. Shared scripts, core and workflows must be installed together.
+- Checking out this branch leaves projects, private skills and client installations untouched. Preview changes against a separate destination. Retain the previous working checkout for rollback. If managed files have been edited, use a clean destination and review local changes separately.
+
+### Evidence and boundaries
+
+- Collect the reading, analysis and handoff changes under [the local protocol](_lj/README.md). Keep literal anchors, version digests and recomputed byte ranges. Human interpretation and permission are separate decisions. Recheck PDF pages, preserve counterevidence during ranking and distinguish reports from underlying studies.
+- Retain `lj-design-spec/v3`. Prefer `lj-results-ledger/v4` for new records. V3 digests retain legacy semantics. Check unit/visit identities, analysis membership, signed comparisons, directional tails and label-to-result bindings. A rerun report compares supplied outputs without executing the recorded command.
+- [Recipes](_lj/recipes.json) and the stateless planner replace a workflow prompt. A trusted host supplies verified receipts, approval references and isolation. It may map the reading and synthesis roles onto existing project folders and views.
+- Public network and external processor adapters require explicit scope. Registry lookups default offline. Referee material requires prior permission and isolation. Local audio/video works without a discovery step when local ASR assets exist. Panel transport belongs to the host.
+- Existing managed text updates require a read-time digest and respect protected author sections. A changed artifact normally needs a new destination. Use a review diff when editors cannot participate in the write protocol.
+
+### Maintenance and evaluation
+
+- Replace generic phase reports, keyword policing, vendor-bound panel scripts and redundant validator aliases with [behavioral evaluation](evals/README.md). Retired question worksheets, standalone design-output, dossier, weave, outline, citation-report and blind-spot format checks have no automatic replacement. Keep useful methods in the relevant skill, use references for exceptions, and test concrete failure modes.
+- Inspect actual exported figures, browser text and SVG geometry, low contrast on supported backgrounds, offline interaction and backward navigation. Presentation preferences and teaching heuristics no longer decide whether pixels collide. Unrendered states remain unverified.
+- Test upgrades with the previous installer before deployment. Legacy script forwarding covers CLI invocation only. Personal brand resources and host-specific operations stay outside this repository.
+
 ---
 
 ## v4.0.0 (2026-12-03) — Orthogonal Consolidation (`15` Atomic Skills + `5` Workflows), Night/Day Gates, Anti-Laundering Claims & Public Portability

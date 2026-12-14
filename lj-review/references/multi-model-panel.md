@@ -1,21 +1,21 @@
-# Optional Orthogonal Multi-Model Cross-Check Protocol
+# Independent checks of shareable material
 
-Use this protocol only when stress-testing **your own** high-stakes research design, statistical derivation, codebase, or manuscript draft — **never** on confidential third-party peer-review manuscripts, grant-review files, credentials, or private notes.
+Never use a referee manuscript, restricted research, identifiers from a confidential project or private reviewer comments. A panel can be simulated in local reasoning only if described as hypothetical. A real cross-check needs independent returns.
 
-## 1. Independent Baseline First (Anti-Anchoring)
-Before soliciting critiques from external models or CLIs, commit your lead agent's independent critique (top 3 flaws, strongest counterexample, and open uncertainties) to disk or chat. Never let external outputs anchor the initial diagnosis.
+Commit the baseline and freeze the authorized evidence. The [panel tool](../../lj-panel/scripts/panel.py) takes a public metadata spec as its positional argument. Replace both sample digests with actual hashes.
 
-## 2. Neutral, Anti-Sycophancy Brief
-Send each participating model lineage (e.g., two or more distinct model families configured via your local CLI environment such as `codex`, `claude`, `gemini`, or `opencode`) the exact same neutral brief:
-- Ask explicitly for **methodological flaws, counterexamples, hidden assumptions, and failure boundaries** without hinting at a preferred conclusion.
-- Attach only minimal, load-bearing non-confidential context (`<= 140 KB` total) and enforce read-only sandboxing (*"Verification only; do not edit files, post messages, or call external services"*).
+```json
+{
+  "privacy": "published",
+  "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseline_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "question": "Does the contrast rule out differential sampling?",
+  "roles": {"r1":"propose the strongest rival","r2":"check the denominator"}
+}
+```
 
-## 3. Evidence-Based Adjudication (Never Majority Vote)
-Synthesize disagreements by checking code, algebra, or primary texts rather than counting votes:
-- **Status bar:** list participating vs skipped lineages transparently.
-- **Verdict (1–3 sentences):** direct decision and next actionable move.
-- **Key Points (3–5 bullets):** tag `[Consensus]` vs `[Model X]` findings.
-- **Real Disagreements (1–3 lines, omit if unanimous):** state which critique survived evidence verification and why.
+Run `python lj-panel/scripts/panel.py spec.json` to prepare briefs. It dispatches nothing. A trusted host handles permission, transport and verification. Withhold baseline conclusions and other reviewers' answers until independent replies arrive.
 
-## 4. Dual-Track Manuscript Gate (Anti-Reviewer-Ratchet)
-Evaluate **Track A (Senior-Editor Story & Field Lexicon)** alongside **Track B (Statistical & Edge-Case Rigor)**. Route technical edge-case safeguards cleanly into Methods or Supplementary Information rather than allowing defensive clauses to bloat the Title, Abstract, or main Hypothesis table.
+Run the same command with `--returns receipts.json`. The array contains `panel`, `slot`, `evidence_sha256`, `review_sha256` and `lineage` for every response. Duplicate slots or stale panels conflict. Missing slots, repeated output hashes or a single declared lineage leave a partial result. Different lineages alone cannot prove independence.
+
+Adjudicate disagreements with primary evidence. Preserve a surviving minority objection. Correct the source of an error before adding caveats to the manuscript. Record the consequence for the claim and ask the researcher to resolve value judgments.

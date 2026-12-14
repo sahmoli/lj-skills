@@ -11,6 +11,7 @@ Python 3.11 or later runs the planner, text anchors, bindings and numerical chec
 ```sh
 python -B _lj/lj.py plan WF02 --stop-after reconcile
 python -B _lj/lj.py route lj-fetch
+python -B _lj/lj.py layout deep-read
 python -B _lj/lj.py hash README.md
 python -B scripts/install_skills.py --list --profile full
 ```
@@ -46,7 +47,7 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 | [lj-web](lj-web/SKILL.md) | 可选 · 图解、网页、概念卡和海报 |
 | [lj-slides](lj-slides/SKILL.md) | 可选 · 互动 HTML 课件与原生 PPTX |
 
-For local import, supply a local extraction engine and keep the originals. A PDF text extraction alone makes no identity claim. Transcription needs a local faster-whisper installation and a complete model directory. Remote media acquisition requires `--online`. The examples below refer to files in the researcher's project.
+For local import, supply a local extraction engine and keep the originals. A PDF text extraction alone makes no identity claim. Transcription needs a local faster-whisper installation and a complete model directory. Remote discovery, OA, web and media requests require `--online` and either `--privacy published` or an authorized `--privacy public-candidate`. Optional external processors also require `--allow-agent` and a configured service. The citation tool has its own `--online` opt-in. Never grant it for private or referee material. The examples below refer to files in the researcher's project.
 
 ```sh
 python lj-search/scripts/pdf_to_md.py --pdf paper.pdf --ocr off
@@ -76,7 +77,7 @@ Use `core` for WF01, WF02, WF04 and text-only WF03. Add `lj-figure` for the figu
 | `lj-journal` | `lj-review` | `venue` |
 | `lj-workflow` | `lj-question` | `plan WF01` through `WF05` |
 
-The four names are [route aliases](_lj/recipes.json), not additional discoverable skills. Host-specific slash aliases require a host mapping. Old extraction, design and guideline command paths forward to the current owners. Journal cards now live in [lj-review/journals](lj-review/journals/). The [workflow pages](workflows/) keep their previous filenames. Use [migration notes](revision-log.md) for compatibility and limits.
+Resolve the four historical names through [route aliases](_lj/recipes.json). Only current names have discoverable SKILL.md files. Host-specific slash aliases require a host mapping. Old extraction, design and guideline command paths forward to the current owners. Journal cards now live in [lj-review/journals](lj-review/journals/). The [workflow pages](workflows/) keep their previous filenames. Use [migration notes](revision-log.md) for compatibility and limits.
 
 Test in a separate directory before switching clients. Copy installs refuse to overwrite edited managed trees and foreign directories. `--adopt-existing` accepts exact links to this checkout. `--only NAME` refreshes an already managed directory without pruning, so use the complete profile when migrating. Profile changes can remove clean managed components. Keep `lj-figure` explicitly if your old core installation used it. Preview `--uninstall --dest DIR --dry-run` before uninstalling managed entries. No command here migrates a project or authorizes publishing.
 
@@ -88,4 +89,4 @@ Test in a separate directory before switching clients. Copy installs refuse to o
 
 ## License and citation
 
-Python and other code are [MIT licensed](LICENSES/MIT.txt). Prompts, references, workflows, recipes and metadata use [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Third-party materials retain their [notices](THIRD_PARTY.md). See [CITATION.cff](CITATION.cff) and the [bilingual project page](https://juanli.me/resources/skills/).
+Python and other code are [MIT licensed](LICENSES/MIT.txt). Prompts, references, workflows, recipes and metadata use [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Third-party materials retain their [notices](THIRD_PARTY.md). See [CITATION.cff](CITATION.cff) for the last published citation. This branch is a development snapshot.

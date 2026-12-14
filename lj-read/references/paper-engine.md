@@ -5,7 +5,7 @@ Bind every check to the reader's concrete `why_read` / `serves` question. Never 
 ## 1. Anti-IMRaD Reading Order & 2D Epistemic Matrix
 
 Scientific articles are ex-post argumentative reconstructions (`Medawar 1964`), not chronological laboratory logs. When author framing risks spin (`Boutron 2014`), read **outside-in**:
-1. **Stage 0 Preflight & Vault Radar** (`preflight_work.py --audit-code --vault-root ...`) → completeness, `#figure/#table/#formula` PDF rects, `.xlsx` sheets, code files, familiar local references, and dataset collisions.
+1. **Stage 0 Preflight & Vault Radar** (`preflight_work.py --md paper.md --audit-code --corpus-dir corpus`) → completeness, `#figure/#table/#formula` PDF rects, `.xlsx` sheets, code files, familiar local references, and dataset collisions.
 2. **Figures & Tables (`150-DPI` full page + `300-DPI` panel crop)** → inspect raw patterns, axes, denominators, and error-bar definitions *before* reading narrative spin.
 3. **Methods, Supplements & Static Code** → lock down sampling frames, repeating units, exclusions, equations, and parameter grids.
 4. **Results & Deterministic Numeric Verification (`verify_numerics.py`)** → audit reported numbers against figures/tables/df.
@@ -53,7 +53,7 @@ Activate only the checklist matching the paper's actual design (never force irre
   1. *Strip-Numbers (`剥数字验机制`):* Remove p-values and percentages; state the mechanism through **observable intermediate addresses** (`where/on what unit can each causal link be observed?`). If only renamed abstract nouns remain, mark `named, not explained`.
   2. *Strip-Rhetoric (`剥修辞验裸账`):* Strip Abstract/Title booster adjectives (`"dramatic"`, `"universal"`, `"transforms"`) and compare directly against the naked table median/IQR, denominator, and variance explained.
 - **Three-Tier Constraint Separation (`硬约束 / 软惯例 / 自设粉笔线`):** Separate physical/mathematical/sample-size ceilings (`hard`) from disciplinary habits (`soft`) and unforced author modeling conveniences (`chalk-line`, e.g., arbitrary dichotomization or dropping zero counts) — chalk-lines immediately yield new research openings for `serves`.
-- **Mandatory `Search-Before-Accuse` (`Author-Defense Gate`):** Before writing any critique, run lexical searches across main text, SI, and code for key defense terms (`"robust"`, `"sensitivity"`, `"supplement"`, `"spatial"`, `"exclude"`, `"limitation"`). Every major critique MUST specify: (1) exact locator, (2) concrete mechanism of distortion + direction of bias (`attenuates` vs `inflates`), and (3) what unread SI or domain condition would overturn the critique.
+- **Test the strongest defense.** Before making a consequential accusation, inspect the paper, available supplements and code for sensitivity tests, spatial or temporal controls, exclusions and limitations. Cite the exact evidence and the mechanism of distortion. State the direction only when justified. Name any unread evidence that could reverse the conclusion.
 
 ## 5. Conversation-First Output, Obsidian Formatting & Opt-In Companion Schema
 

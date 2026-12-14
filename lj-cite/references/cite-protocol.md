@@ -1,21 +1,21 @@
-# Four-Axis Citation & Claim Verification Protocol (`lj-cite`)
+# Citation and claim audit
 
-## 1. The Four Orthogonal Verification Axes
-1. **Axis 1 — Bibliographic Existence & Multi-Registry Lineage (`resolve_citation.py`):**
-   - Does the cited work exist with matching title, authors, year, and venue?
-   - Track `independent_registries`: `crossref` + (`pubmed` / `arxiv` / `datacite`) achieves `multi-registry-verified`. Never hallucinate missing DOIs, volume numbers, or page spans.
-2. **Axis 1.5 — Post-Publication Integrity:**
-   - Screen `is_retracted`, `update-to` / `has-correction` / `has-expression-of-concern`, and `preprint-published` (`published_doi`). Never cite a retracted paper positively; upgrade preprints to their peer-reviewed VoR after checking whether key numbers changed during peer review.
-3. **Axis 2 — Passage-Level Support (`存在 ≠ 支撑`):**
-   - Locate the exact supporting passage (`<!-- pdf-pNNNN -->` or `<!-- jats-sec:... -->`) in `$LJ_PAPERS_DIR`.
-   - Classify strictly as:
-     - `supports` (`Supported`): primary data/proof in cited source directly establishes the claim (must record exact page/section/table/figure locator).
-     - `overclaimed` (`Overclaimed`): source shows a correlation, model simulation, or local subset, while manuscript states a universal causal law.
-     - `mismatched-denominator` (`Mismatched_Denominator`): sample size, taxonomic scope, spatial grain, or sign/unit differs from the manuscript's prose.
-     - `contradicts-or-unrelated` (`Unsupported`): decorative citation, secondary Telephone-Game citation (paper A merely cites paper B in its Introduction without testing it), or opposite finding.
-     - `unverified-no-fulltext` (`⚠待核`): metadata exists, but full text has not been inspected.
-4. **Axis 3 — Method & Domain Attribution:**
-   - Verify that method/package citations match the actual estimator run (see [`../../_shared/domain-ecology.md`](../../_shared/domain-ecology.md) for ecological models).
+## Processing permission
 
-## 2. Confidentiality Mode (`--confidential`)
-When auditing a confidential manuscript under peer review (`lj-review` handoff), pass `--confidential` to `verify_claims.py`: external queries strip `claim` prose completely and look up bare DOIs or `(author, year)` tokens only (or use `--from-cache-only`).
+For a referee assignment, first establish permitted use and local isolation without opening the manuscript. For an authorized local review, use `--confidential`. This bypasses registry queries and registry caches, redacts claim text and cited-as labels from the report, and leaves identity unresolved. Local results may still contain sensitive metadata or file references. Keep them private. Do not send a derived title, DOI or search phrase elsewhere.
+
+```sh
+python lj-cite/scripts/extract_citations.py manuscript.md --out refs.json
+python lj-cite/scripts/verify_claims.py refs.json --corpus-dir corpus --confidential --out audit.json
+```
+
+Use `--online` only for public identifiers and queries explicitly cleared for registry lookup. Offline cache misses, unavailable services and ambiguous matches are different outcomes. A bibliographic export still needs review.
+
+## What is being checked
+
+- **Identity.** Match the cited work, version and document role. A title search is a lead. PubMed search candidates require fetched records. Crossref and a downstream index drawing from it may share one source. Preserve disagreements.
+- **Integrity.** Look for corrections, withdrawals, retractions and related notices. Missing status means unknown. A retracted source may document the history of an error.
+- **Passage.** Inspect the primary text in context. A [frozen selector](../../_lj/README.md) records literal evidence in a named snapshot. Recheck OCR and page identity against the actual document. A local keyword hit supplies candidates only.
+- **Warrant.** Compare direction, unit, denominator, comparator, population, time and design. Ask whether the author reported a measurement, reviewed someone else's finding or proposed an explanation. Split a sentence that joins independently supported claims.
+
+Keep the strongest supported wording, the specific unsupported part and the next decisive check. A registry hit or quote match cannot grant release permission.

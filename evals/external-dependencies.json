@@ -1,38 +1,125 @@
 [
   {
-    "name": "codex",
-    "kind": "cli",
+    "name": "PyMuPDF",
+    "kind": "python-package",
+    "used_by": [
+      "lj-search",
+      "lj-read",
+      "lj-figure",
+      "lj-synthesis"
+    ],
+    "availability": "optional",
+    "fallback": "Inspect known local extracts only. A PDF-page match or final PDF inspection requires the actual PDF and a working parser."
+  },
+  {
+    "name": "OCR or Docling",
+    "kind": "converter",
     "used_by": [
       "lj-search"
     ],
     "availability": "optional",
-    "fallback": "Omit codex from --lineages in lj-search/scripts/multi_frame.py so remaining lineages and deterministic APIs proceed cleanly."
+    "fallback": "Use text-layer extraction for eligible files. Leave scans and questionable tables pending visual inspection."
   },
   {
-    "name": "grok",
-    "kind": "cli",
-    "used_by": [
-      "lj-search"
-    ],
-    "availability": "optional",
-    "fallback": "Pass --skip-grok in run_local_seeds.py or omit grok from --lineages in multi_frame.py; all deterministic academic APIs still run."
-  },
-  {
-    "name": "opencode",
-    "kind": "cli",
-    "used_by": [
-      "lj-search"
-    ],
-    "availability": "optional",
-    "fallback": "In lj-search/scripts/multi_frame.py optional lineages skip gracefully without blocking."
-  },
-  {
-    "name": "faster-whisper",
+    "name": "faster-whisper and local model files",
     "kind": "python-package",
     "used_by": [
       "lj-search"
     ],
     "availability": "optional",
-    "fallback": "In lj-fetch Track B, public YouTube captions still short-circuit without local ASR; skip audio transcription when faster-whisper is absent."
+    "fallback": "Keep the original recording. Supply an authorized transcript or mark transcription unavailable."
+  },
+  {
+    "name": "PyYAML",
+    "kind": "python-package",
+    "used_by": [
+      "lj-review",
+      "lj-figure"
+    ],
+    "availability": "optional",
+    "fallback": "Use JSON where supported. Do not treat partial YAML parsing as a verified rule or manifest."
+  },
+  {
+    "name": "Matplotlib, NumPy and Pillow",
+    "kind": "python-package",
+    "used_by": [
+      "lj-figure"
+    ],
+    "availability": "optional",
+    "fallback": "Use a supported drawing environment and inspect exports. Leave missing image checks unverified."
+  },
+  {
+    "name": "Rscript",
+    "kind": "cli",
+    "used_by": [
+      "lj-figure"
+    ],
+    "availability": "optional",
+    "fallback": "Skip R-specific examples or use a maintained Python source. An R build needs an R environment."
+  },
+  {
+    "name": "Playwright and Chromium",
+    "kind": "browser",
+    "used_by": [
+      "lj-web",
+      "lj-slides"
+    ],
+    "availability": "optional",
+    "fallback": "Set CHROME_PATH to the selected executable if needed. Without a real render report geometry as unverified."
+  },
+  {
+    "name": "python-pptx",
+    "kind": "python-package",
+    "used_by": [
+      "lj-slides"
+    ],
+    "availability": "optional",
+    "fallback": "A plan can be reviewed. Editable PowerPoint delivery requires the native build dependencies."
+  },
+  {
+    "name": "PowerPoint or LibreOffice",
+    "kind": "renderer",
+    "used_by": [
+      "lj-slides"
+    ],
+    "availability": "optional",
+    "fallback": "Use a supported local renderer and retain the receipt. An unrendered deck is incomplete."
+  },
+  {
+    "name": "Online literature registries and authorized OA services",
+    "kind": "service",
+    "used_by": [
+      "lj-search",
+      "lj-cite"
+    ],
+    "availability": "optional",
+    "fallback": "Use local holdings or caches as appropriate. Mark unsuccessful lookups unresolved."
+  },
+  {
+    "name": "Optional CLI and API processors",
+    "kind": "adapter",
+    "used_by": [
+      "lj-search",
+      "lj-synthesis"
+    ],
+    "availability": "optional",
+    "fallback": "Use direct local reasoning, primary frames or manual reading. Never reroute without authorization."
+  },
+  {
+    "name": "LJ_AGENT_BIN",
+    "kind": "adapter",
+    "used_by": [
+      "lj-search",
+      "lj-synthesis"
+    ],
+    "availability": "optional",
+    "fallback": "Batch model calls require the configured processor, authorized scope and explicit model selection."
+  },
+  {
+    "name": "tiktoken with cached o200k_base and PyYAML",
+    "kind": "measurement",
+    "used_by": [],
+    "availability": "optional",
+    "fallback": "Only the optional static context measurement depends on these packages."
   }
 ]
