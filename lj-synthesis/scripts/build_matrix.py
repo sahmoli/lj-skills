@@ -76,6 +76,24 @@ def _extract_row_datasets(row: dict[str, Any]) -> tuple[set[str], set[str], set[
     return repo_dois, accessions, named_dbs
 
 
+def _source_path(root: Path, name: str) -> Path:
+    """Accept corpus-relative and project-relative names. Never guess by basename."""
+    root = root.resolve(strict=True)
+    label = name.replace("\\", "/")
+    rel = Path(label)
+    if (label.startswith("//") or ".." in rel.parts or rel.suffix.lower() != ".md"
+            or ":" in label[len(rel.drive):] or (rel.drive and not rel.is_absolute())):
+        raise ValueError("invalid source path")
+    variants = [root / rel]
+    if not rel.is_absolute() and rel.parts[0] == root.name:
+        variants.append(root.parent / rel)
+    paths = {p.resolve() for p in variants if p.is_relative_to(root)}
+    matches = [p for p in paths if p.is_relative_to(root) and p.is_file()]
+    if len(matches) != 1:
+        raise ValueError("missing or ambiguous source")
+    return matches[0]
+
+
 def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
     """Only operator-authorized sources can upgrade a candidate to an exact match."""
     anchor = row.get("anchor")
@@ -84,17 +102,19 @@ def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
         return quote, None
     from _lj.anchors import replay
     try:
-        path = (root / row["md_file"]).resolve()
-        if not path.is_relative_to(root.resolve()) or path.suffix.lower() != ".md":
-            return "", False
+        path = _source_path(root, row["md_file"])
         proof = replay(path.read_bytes(), anchor)["anchor"]
         if (row.get("md_sha256") != proof["snapshot"]["sha256"]
                 or proof["source_id"] != row.get("work_cluster_id")
                 or row.get("claim_id") != proof["claim_id"]
                 or quote.replace("\\r\\n", "\\n") != proof["selector"]["exact"]):
             return "", False
-        if row.get("page") != proof.get("scope", {}).get("page"):
+        scope = proof.get("scope", {})
+        if row.get("page") != scope.get("page") or type(row.get("page")) is not type(scope.get("page")):
             return "", False
+        for field, kind in (("audio_timecode", "time"), ("jats_section", "jats"), ("section_heading", "section")):
+            if field in row and row[field] != scope.get(kind):
+                return "", False
         if row.get("match_basis") == "pdf_page":
             from _lj.pages import companion, corroborated, inspect_pages
             pdf = companion(path, row.get("pdf_file"))
@@ -338,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     wb = detect_workbench(args.md_out or args.rcs[0], profile=args.workbench, hub_root=args.hub_root)
     try:
         matrix = build_matrix(args.rcs, min_score=args.min_score, workbench_profile=wb["profile"], source_root=args.source_root)
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         print("Invalid evidence input. No matrix written.", file=sys.stderr)
         return 2
     if args.json_out:

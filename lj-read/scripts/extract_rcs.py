@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""Deterministic Verbatim Anchor Compiler & Batch Evidence Packer (`lj-read` v5.0, stdlib only).
+"""Compile exact claims against frozen text or prefilter candidate passages.
 
-Serves two orthogonal roles without pretending regex keyword scoring is comprehension:
-  1. **Primary Mode (`--verify-claims <claims.json>`) — LLM-Extract + Code-Verify Anchor Compiler:**
-     Verifies that every LLM-extracted `verbatim_quote` genuinely exists on the cited
-     page/section of `<slug.md>`, enforces the 2D Epistemic Matrix (`material_state` x `support_verdict`)
-     plus 3-Way Discourse Ownership (`prior_work` | `author_measured` | `author_inference`), attaches
-     `dataset_fingerprint`, and compiles exact `PDF++` / Markdown jump locators into `rcs.jsonl`.
-  2. **Batch Pre-Filter Mode (`--md` / `--dir` + `--question`) — `WF02` 0-Token Candidate Locator:**
-     Maintains 100% backwards compatibility with `lj-synthesis/scripts/build_matrix.py` (`work_cluster_id`,
-     question-bound SHA-256 incremental cache, genre-polymorphic 3-slot schema), while annotating
-     `discourse_owner`, `material_state`, `support_verdict`, and `dataset_fingerprint`.
+PDF corroboration is optional and separately reported. A located quote carries
+no automatic verdict on interpretation, independence or reproduction.
 """
 from __future__ import annotations
 
@@ -23,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
 SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
@@ -36,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.evidence_contract import checks, read_checks
 from _lj.jsonio import loads
 from _lj.anchors import locate
-from _lj.store import atomic_write, digest_or_missing, sha256_file
+from _lj.store import atomic_write, create_once, digest_or_missing, report_conflicts, sha256_file
 from _lj.pages import companion, corroborated, inspect_pages
 
 EXTRACTOR_VERSION = "lj-rcs/v6"
@@ -181,9 +174,10 @@ def verify_and_pack_llm_claims(
         page = cl.get("page")
         if isinstance(page, str) and re.fullmatch(r"[1-9]\d{0,6}", page):
             page = int(page)
-        scope = {k: v for k, v in [("page", page), ("time", cl.get("audio_timecode")),
-                                    ("section", cl.get("section") if page is None and not cl.get("audio_timecode") else None)]
-                 if v is not None and v != ""}
+        scope = {k: v for k, v in (("page", page), ("time", cl.get("audio_timecode")),
+                                    ("jats", cl.get("jats_section"))) if v is not None and v != ""}
+        if not scope and cl.get("section"):
+            scope = {"section": cl["section"]}
         if page is not None and type(page) is not int:
             errors.append(f"claim #{idx}: invalid page number")
             continue
@@ -225,7 +219,7 @@ def verify_and_pack_llm_claims(
         role_label = ROLE_LABELS[role]
         color = ROLE_COLORS[role]
 
-        loc_type = "pdf-page" if page is not None else "audio-time" if "time" in scope else "section"
+        loc_type = {"page": "pdf-page", "time": "audio-time", "jats": "jats-sec"}.get(next(iter(scope), ""), "section")
         locator = ""
         if page is not None:
             pno = int(page)
@@ -242,7 +236,7 @@ def verify_and_pack_llm_claims(
                 else f"{md_path.name}#page={pno}"
             )
         else:
-            locator = f"{md_path.name}#{scope.get('time') or scope.get('section') or 'body'}"
+            locator = f"{md_path.name}#{next(iter(scope.values()), 'body')}"
 
         denom = str(cl.get("denominator_and_unit") or "unreported_in_source")
         qual = str(cl.get("scope_qualifier") or "unreported_in_chunk")
@@ -309,7 +303,10 @@ def verify_and_pack_llm_claims(
             "question": question or str(cl.get("question") or ""),
             "relevance_score": int(cl.get("relevance_score", 9)),
             "locator_type": loc_type,
-            "page": int(page) if page is not None else None,
+            "page": page,
+            "jats_section": scope.get("jats"),
+            "audio_timecode": scope.get("time"),
+            "section_heading": scope.get("section"),
             "locator": locator,
             "discourse_owner": disc_owner,
             "epistemic_2d": {
@@ -535,19 +532,23 @@ def _load_incremental_cache(
     by_hash: dict[tuple[str, str], list[dict[str, Any]]] = {}
     if not out_path.is_file():
         return by_hash
-    for raw_line in out_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    rows = out_path.read_bytes()
+    owned = False
+    for raw_line in rows.splitlines():
         line = raw_line.strip()
         if not line:
             continue
         try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
+            obj = loads(line)
+        except ValueError:
             continue
         if not isinstance(obj, dict):
             continue  # disposable cache row, never an evidence promotion
+        if obj.get("verification_mode") != "candidate_locator_prefilter":
+            raise RuntimeError("CAS 409: incremental output contains records other than generated candidates")
+        owned = True
         if (
             obj.get("schema_version") != EXTRACTOR_VERSION
-            or obj.get("verification_mode") != "candidate_locator_prefilter"
             or obj.get("question") != question
             or obj.get("hypothesis", "") != hypothesis
             or obj.get("keep_adverse") is not True
@@ -561,11 +562,14 @@ def _load_incremental_cache(
         h = obj.get("md_sha256")
         if isinstance(h, str) and len(h) == 64:
             by_hash.setdefault((h, str(obj.get("md_file") or "")), []).append(obj)
+    if rows.strip() and not owned:
+        raise RuntimeError("CAS 409: unrecognized incremental output")
     return by_hash
 
 
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Deterministic verbatim anchor compiler & batch evidence packer (`lj-read` v5.0).")
+    ap = argparse.ArgumentParser(description="Compile exact quotes or locate candidate passages.")
     ap.add_argument("--md", action="append", default=[], help="Target .md file(s) (repeatable)")
     ap.add_argument("--dir", help="Directory of .md files to scan")
     ap.add_argument("--verify-claims", type=Path, default=None, help="JSON file of LLM-extracted claims to verify substring-by-substring against --md")
@@ -583,12 +587,21 @@ def main(argv: list[str] | None = None) -> int:
     paths: list[Path] = [Path(p) for p in args.md]
     if args.dir:
         d = Path(args.dir)
-        if d.is_dir():
-            paths.extend(sorted(p for p in d.glob("*.md") if not p.name.startswith("_") and "wanted" not in p.name))
+        if not d.is_dir():
+            ap.error("--dir is not a readable directory")
+        paths.extend(sorted(p for p in d.glob("*.md") if not p.name.startswith("_") and "wanted" not in p.name))
 
     if not paths:
         ap.error("Provide at least one --md file or --dir directory.")
 
+    if any(not p.is_file() for p in paths):
+        ap.error("a requested Markdown source is missing")
+    if len({p.resolve() for p in paths}) != len(paths):
+        ap.error("a source was supplied more than once")
+    if args.out and Path(args.out).suffix.lower() not in {".jsonl", ".ndjson"}:
+        ap.error("card output must use .jsonl or .ndjson")
+    if args.incremental and args.verify_claims:
+        ap.error("--incremental is for generated candidates only")
     expected = digest_or_missing(Path(args.out)) if args.out else "missing"
     if args.out and Path(args.out).resolve() in {p.resolve() for p in paths + ([args.verify_claims] if args.verify_claims else [])}:
         ap.error("a source cannot be used as the card output")
@@ -636,8 +649,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         all_cards = []
         for p in paths:
-            if not p.is_file():
-                continue
             buf = p.read_bytes()
             digest = sha256_bytes(buf)
             if (digest, str(p)) in cached_by_hash:
@@ -660,7 +671,10 @@ def main(argv: list[str] | None = None) -> int:
     payload_str = ("\n".join(lines) + "\n") if lines else ""
     if args.out:
         out_p = Path(args.out)
-        atomic_write(out_p, payload_str, expected)
+        if args.incremental:
+            atomic_write(out_p, payload_str, expected)
+        else:
+            create_once(out_p, payload_str)
         kind = "quote-matched" if args.verify_claims else "candidate"
         print(f"Wrote {len(all_cards)} {kind} card(s) (profile={profile}) -> {out_p}")
     else:
