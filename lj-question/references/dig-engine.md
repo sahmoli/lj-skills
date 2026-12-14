@@ -19,9 +19,7 @@ Proximate *how* (**mechanism**, **ontogeny**) and distal *why* (**current functi
   Do not dig further into tautological physical necessities. Check contestedness via `lj-evidence` rather than memory (`literature status`: grounded citation vs `⚠待核`).
 
 ## 4. Scientific Accessibility Triage
-Classify how the crux can be tested and hand off cleanly to `lj-design` when ready:
+Classify how the crux can be tested and hand off cleanly to `lj-question` when ready:
 - `accessible now` — testable immediately with existing authorized data or published syntheses;
 - `accessible with named dependency` — feasible once a specific dataset, permit, or field protocol is secured;
 - `not yet accessible` — blocked by current observation limits or multi-decade horizons (record honestly as a long-horizon seed or `status: halted` with the exact missing evidence).
-
-Use `scripts/validate_dig.py` only when validating saved structured diagnosis artifacts.

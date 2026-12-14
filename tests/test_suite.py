@@ -43,10 +43,6 @@ class GuardrailRegression(unittest.TestCase):
         self.assertEqual(fails(run_checks.validate_routing_contracts(SUITE)), [],
                          "routing contracts must cover every real skill with positive/negative/ambiguous cases")
 
-    def test_soul_phrases_present(self):
-        self.assertEqual(fails(run_checks.guardrail_regression()), [],
-                         "legacy phrase audit must never become a blocking prose gate")
-
 
 class TestYourTest(unittest.TestCase):
     def test_bad_concept_fails(self):
@@ -150,22 +146,10 @@ class OutputValidatorContracts(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_constraint_report(self):
-        self.assert_validator_passes(
-            "lj-question/scripts/validate_constraint.py", "good_constraint_report.md")
-        self.assert_validator_rejects(
-            "lj-question/scripts/validate_constraint.py", "bad_constraint_report.md")
-
-    def test_blindspot_query(self):
-        self.assert_validator_passes(
-            "templates/scripts/validate_blindspot.py", "good_blindspot_query.md")
-        self.assert_validator_rejects(
-            "templates/scripts/validate_blindspot.py", "bad_blindspot_query.md")
-
     def test_book_note_and_coverage(self):
         command = [
             sys.executable,
-            os.path.join(SUITE, "lj-read/scripts/validate_note.py"),
+            os.path.join(SUITE, "lj-read/scripts/validate_companion.py"),
             os.path.join(FIX, "good_book_note.md"),
             "--coverage",
             os.path.join(FIX, "good_book_coverage.md"),
@@ -174,7 +158,7 @@ class OutputValidatorContracts(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         bad_command = [
             sys.executable,
-            os.path.join(SUITE, "lj-read/scripts/validate_note.py"),
+            os.path.join(SUITE, "lj-read/scripts/validate_companion.py"),
             os.path.join(FIX, "bad_book_note.md"),
             "--coverage",
             os.path.join(FIX, "bad_book_coverage.md"),
@@ -187,44 +171,6 @@ class OutputValidatorContracts(unittest.TestCase):
             "lj-read/scripts/validate_companion.py", "good_paper_companion.md")
         self.assert_validator_rejects(
             "lj-read/scripts/validate_companion.py", "bad_paper_companion.md")
-
-    def test_talk_outline(self):
-        self.assert_validator_passes(
-            "lj-slides/scripts/validate_outline.py", "good_talk_outline.md")
-        self.assert_validator_rejects(
-            "lj-slides/scripts/validate_outline.py", "bad_talk_outline.md")
-
-    def test_weave_report(self):
-        self.assert_validator_passes(
-            "lj-synthesis/scripts/validate_weave.py", "good_weave_report.md")
-        self.assert_validator_rejects(
-            "lj-synthesis/scripts/validate_weave.py", "bad_weave_report.md")
-
-    def test_dig_report_branches(self):
-        self.assert_validator_passes(
-            "lj-question/scripts/validate_dig.py", "good_dig_report.md")
-        self.assert_validator_passes(
-            "lj-question/scripts/validate_dig.py", "good_dig_halt.md")
-        self.assert_validator_rejects(
-            "lj-question/scripts/validate_dig.py", "bad_dig_report.md")
-
-    def test_design_report(self):
-        self.assert_validator_passes(
-            "lj-design/scripts/validate_output.py", "good_design_report.md")
-        self.assert_validator_rejects(
-            "lj-design/scripts/validate_output.py", "bad_design_report.md")
-
-    def test_sourcework_dossier(self):
-        self.assert_validator_passes(
-            "lj-search/scripts/validate_dossier.py", "good_sourcework_dossier.md", "--mode", "build")
-        self.assert_validator_rejects(
-            "lj-search/scripts/validate_dossier.py", "bad_sourcework_dossier.md", "--mode", "build")
-
-    def test_roam_pool(self):
-        self.assert_validator_passes(
-            "lj-question/scripts/validate_pool.py", "good_roam_pool.md")
-        self.assert_validator_rejects(
-            "lj-question/scripts/validate_pool.py", "bad_roam_pool.md")
 
     def test_review_report(self):
         self.assert_validator_passes(
@@ -243,18 +189,6 @@ class OutputValidatorContracts(unittest.TestCase):
             "lj-review/scripts/validate_report.py", "good_response_report.md", "--mode", "response")
         self.assert_validator_rejects(
             "lj-review/scripts/validate_report.py", "bad_response_report.md", "--mode", "response")
-
-    def test_citecheck_reports(self):
-        self.assert_validator_passes(
-            "lj-cite/scripts/validate_report.py", "good_citecheck_report.md", "--mode", "citation")
-        self.assert_validator_passes(
-            "lj-cite/scripts/validate_report.py", "good_precedent_report.md", "--mode", "precedent")
-        self.assert_validator_rejects(
-            "lj-cite/scripts/validate_report.py", "bad_citecheck_report.md", "--mode", "citation")
-        self.assert_validator_passes(
-            "lj-cite/scripts/validate_report.py", "good_fabricated_citecheck_report.md", "--mode", "citation")
-        self.assert_validator_rejects(
-            "lj-cite/scripts/validate_report.py", "bad_fabricated_citecheck_report.md", "--mode", "citation")
 
     def test_resolve_citation_from_cache_only(self):
         import hashlib
@@ -321,7 +255,7 @@ class OutputValidatorContracts(unittest.TestCase):
         resolve_script = os.path.join(SUITE, "_shared/resolve_citation.py")
         discover_script = os.path.join(SUITE, "lj-search/scripts/discover_sources.py")
         local_script = os.path.join(SUITE, "_shared/search_local_corpus.py")
-        pdf_script = os.path.join(SUITE, "lj-fetch/scripts/pdf_to_md.py")
+        pdf_script = os.path.join(SUITE, "lj-search/scripts/pdf_to_md.py")
 
         for sc in (discover_script, local_script, pdf_script):
             hr = subprocess.run([sys.executable, sc, "--help"], capture_output=True, text=True, check=False)
@@ -422,9 +356,9 @@ class OutputValidatorContracts(unittest.TestCase):
     def test_evidence_v21_verify_pdf_and_ingest_local(self):
         from pathlib import Path
 
-        verify_script = os.path.join(SUITE, "lj-fetch/scripts/verify_pdf.py")
-        fetch_script = os.path.join(SUITE, "lj-fetch/scripts/fetch_oa.py")
-        ingest_script = os.path.join(SUITE, "lj-fetch/scripts/ingest_local.py")
+        verify_script = os.path.join(SUITE, "lj-search/scripts/verify_pdf.py")
+        fetch_script = os.path.join(SUITE, "lj-search/scripts/fetch_oa.py")
+        ingest_script = os.path.join(SUITE, "lj-search/scripts/ingest_local.py")
 
         for sc in (verify_script, fetch_script, ingest_script):
             hr = subprocess.run([sys.executable, sc, "--help"], capture_output=True, text=True, check=False)
@@ -540,7 +474,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_v3_dual_axis_pdf_and_fetch_state(self):
         from pathlib import Path
-        verify_script = os.path.join(SUITE, "lj-fetch/scripts/verify_pdf.py")
+        verify_script = os.path.join(SUITE, "lj-search/scripts/verify_pdf.py")
         spec = importlib.util.spec_from_file_location("verify_pdf_v3", verify_script)
         vmod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(vmod)
@@ -604,7 +538,7 @@ class OutputValidatorContracts(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
-            # 1) lj-design + lj-analyze: good frequentist & Bayesian pass; pseudoreplicated fails
+            # 1) lj-question + lj-analyze: good frequentist & Bayesian pass; pseudoreplicated fails
             dspec = td / "design-spec.json"
             dspec.write_text(json.dumps({
                 "schema_version": "lj-design-spec/v3",
@@ -616,7 +550,7 @@ class OutputValidatorContracts(unittest.TestCase):
                 "decisive_contrast": "Matched canopy gradient across high vs low disturbance",
                 "forbidden_circular_covariates": ["composite_disturbance_from_activity"],
             }), encoding="utf-8")
-            r_ds = subprocess.run([sys.executable, os.path.join(SUITE, "lj-design/scripts/validate_design_spec.py"), str(dspec)], capture_output=True, text=True)
+            r_ds = subprocess.run([sys.executable, os.path.join(SUITE, "lj-question/scripts/validate_design_spec.py"), str(dspec)], capture_output=True, text=True)
             self.assertEqual(r_ds.returncode, 0, r_ds.stdout + r_ds.stderr)
 
             good_ledger = td / "results-ledger.json"

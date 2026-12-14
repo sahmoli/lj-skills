@@ -11,6 +11,10 @@ import shutil
 import subprocess
 import tempfile
 import time
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _lj.store import atomic_write, digest_or_missing, writer_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY_PATH = ROOT / "config" / "skill-inventory.json"
@@ -75,6 +79,8 @@ def tree_digest(path: Path) -> str:
             if Path(name).suffix in IGNORED_FILE_SUFFIXES:
                 continue
             child = base / name
+            if is_reparse(child):
+                raise RuntimeError(f"redirected file in managed directory: {child.name}")
             digest.update(f"F\0{child.relative_to(path).as_posix()}\0".encode())
             with child.open("rb") as handle:
                 for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -103,6 +109,8 @@ def safe_target(dest: Path, name: str) -> Path:
 
 def read_state(dest: Path) -> dict:
     path = dest / STATE_NAME
+    if is_reparse(path):
+        raise RuntimeError("refusing redirected install state")
     if not path.is_file():
         return {"schema_version": 1, "managed": {}}
     state = json.loads(path.read_text(encoding="utf-8"))
@@ -193,7 +201,12 @@ def install_resource_shadow(root_name: str, paths: list[str], target: Path, dry_
 def selected_names(data: dict, profile: str, optional: list[str]) -> list[str]:
     if profile not in data["profiles"]:
         raise ValueError(f"unknown profile: {profile}")
-    unknown = sorted(set(optional) - set(data["optional"]))
+    # Former option names can select an existing canonical entry, never an
+    # additional SKILL.md. Fresh inventories publish one trigger per skill.
+    aliases = {Path(p).parts[0]: owner for owner, paths in data.get("resource_closure", {}).items()
+               for p in paths}
+    optional = [aliases.get(n, n) for n in optional]
+    unknown = sorted(set(optional) - set(data["profiles"]["full"]))
     if unknown:
         raise ValueError("unknown optional skill(s): " + ", ".join(unknown))
     return list(dict.fromkeys(data["profiles"][profile] + optional))
@@ -201,8 +214,21 @@ def selected_names(data: dict, profile: str, optional: list[str]) -> list[str]:
 
 def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_run: bool,
                  data: dict, adopt_existing: bool = False, only: list[str] | None = None) -> None:
+    if dest.resolve() == ROOT.resolve() or dest.resolve().is_relative_to(ROOT.resolve()):
+        raise RuntimeError("installation destination must be outside the source checkout")
+    if dry_run:
+        return _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only)
+    with writer_lock(dest / STATE_NAME):
+        _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only)
+
+
+def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
+    state_digest = digest_or_missing(dest / STATE_NAME)
     state = read_state(dest) if dest.exists() else {"schema_version": 1, "managed": {}}
     managed = state["managed"]
+    # Old public inventories listed a now-private extension as retired.
+    # Relinquish ownership without touching that extension's files.
+    managed.pop("lj-sync", None)
     shadows: dict[str, list[str]] = {}
     if not uninstall:
         for skill in names:
@@ -229,8 +255,19 @@ def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_r
         *map(set, data["profiles"].values()),
         data.get("shared", []),
         data.get("retired_names", []),
+        (Path(path).parts[0] for group in data.get("resource_closure", {}).values() for path in group),
+        (Path(path).parts[0] for path in data.get("template_closure", [])),
         (Path(path).parts[0] for path in data.get("templates", [])),
     )
+    for name in desired:
+        safe_target(dest, name)
+        if name in shadows:
+            for rel in shadows[name]:
+                source = ROOT / rel
+                if not source.exists() or not source.resolve().is_relative_to((ROOT / name).resolve()):
+                    raise RuntimeError(f"invalid resource: {rel}")
+        elif not (ROOT / name).is_dir() or (name.startswith("lj-") and declared_name(ROOT / name) != name):
+            raise RuntimeError(f"invalid inventoried source: {name}")
     if adopt_existing:
         for name in sorted(known - {"_compat", "templates"}):
             target = safe_target(dest, name)
@@ -321,9 +358,7 @@ def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_r
         managed[name] = install_one(source, target, mode, dry_run)
     if not dry_run:
         path = dest / STATE_NAME
-        temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(temp, path)
+        atomic_write(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n", state_digest)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -360,12 +395,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.with_agents:
         dests.append(Path.home() / ".agents" / "skills")
     env_dests = os.environ.get("LJ_DESTS")
-    if env_dests:
+    if env_dests and not dests:
         dests.extend(Path(item) for item in env_dests.split(os.pathsep) if item)
     if not dests:
         auto = [
             Path(os.environ.get("CLAUDE_SKILLS_DIR", Path.home() / ".claude" / "skills")),
             Path(os.environ.get("CODEX_SKILLS_DIR", Path.home() / ".codex" / "skills")),
+            Path(os.environ.get("OPENCODE_SKILLS_DIR", Path.home() / ".config" / "opencode" / "skills")),
             Path(os.environ.get("ANTIGRAVITY_SKILLS_DIR", Path.home() / ".gemini" / "config" / "skills")),
         ]
         dests.extend(path for path in auto if path.parent.is_dir())

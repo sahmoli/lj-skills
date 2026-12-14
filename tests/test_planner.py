@@ -43,6 +43,14 @@ class Execution(unittest.TestCase):
                 decisions[gate["challenge"]] = "decision-1"
         self.fail("planner never reached a terminal state")
 
+    def test_receipt_cannot_smuggle_approval_or_hide_a_failed_check(self):
+        request = state("WF01")
+        task = planner.status(request)["ready"][0]
+        for extra in ({"approved": True}, {"checks": {"other": False}}, {"checks": {"other": 1}}):
+            request["receipts"] = [{**receipt(task), **extra}]
+            with self.assertRaises(ValueError):
+                planner.status(request)
+
     def test_all_workflows_complete_in_any_receipt_order(self):
         for wf in ("WF01", "WF02", "WF03", "WF04", "WF05"):
             s = state(wf)

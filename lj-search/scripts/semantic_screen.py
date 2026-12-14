@@ -21,10 +21,12 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import Denied, boundary, check_payload, external_args, public_json, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -217,6 +219,9 @@ def screen_records(
     allow_rest: bool = True,
 ) -> dict[str, Any]:
     """Run parallel LLM-as-Judge batches over candidate records and update them in place."""
+    check_payload(records)
+    if any(r.get("in_local_corpus") or r.get("local_path") for r in records):
+        raise Denied()
     rest = None
     rest_model = {}
     if allow_rest and (_run_llm_batch, run_opencode_prompt, run_isolated_cli) == _CLI_RUNNERS:
@@ -384,6 +389,7 @@ def screen_records(
     }
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     t0 = time.monotonic()
     ap = argparse.ArgumentParser(description="LLM-as-Judge batch semantic screener (`lj-search` v6.0).")
@@ -399,9 +405,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=int, default=60)
     ap.add_argument("--manifest-out", default="", help="Optional: re-export noise-free lj-fetch manifest.json after screening")
     ap.add_argument("--media-manifest-out", default="", help="Optional: re-export noise-free lj-fetch (Track B) media-manifest.json after screening")
+    external_args(ap, agents=True)
     args = ap.parse_args(argv)
 
-    payload = json.loads(args.ledger.read_text(encoding="utf-8-sig"))
+    require_external(args, agent=True)
+    original = args.ledger.read_bytes()
+    payload = public_json(original)
     topic = args.topic or payload.get("query") or ""
     if not topic:
         ap.error("No topic found in ledger; pass --topic.")
@@ -416,7 +425,6 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers,
         mode=args.mode or ("systematic" if payload.get("mode") == "systematic" else "exploratory"),
         checkpoint=args.checkpoint,
-        allow_rest=payload.get("privacy") != "private",
     )
     if summary["fatal_error"]:
         print(f"Screening stopped ({summary['fatal_error']}); completed scores retained in checkpoint if configured.",
@@ -424,10 +432,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     payload["semantic_screening"] = summary
     out_p = Path(args.out) if args.out else args.ledger
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=out_p.parent, prefix=".ledger-", suffix=".tmp", delete=False) as tf:
-        tf.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-        tmp_ledger = tf.name
-    os.replace(tmp_ledger, out_p)
+    from _lj.store import atomic_write
+    expected = hashlib.sha256(original).hexdigest() if out_p.resolve() == args.ledger.resolve() else "missing"
+    try:
+        atomic_write(out_p, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", expected)
+    except RuntimeError:
+        print("CAS 409: changed ledger or destination exists", file=sys.stderr)
+        return 49
 
     if args.manifest_out or args.media_manifest_out:
         sys.path.insert(0, str(Path(__file__).resolve().parent))

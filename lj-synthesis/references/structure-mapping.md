@@ -12,4 +12,4 @@ Every cross-work or cross-domain edge must name its operating mechanism and brea
 
 ## 2. Structural-Hole Detection & Epistemic Labels
 - Rank missing bridge concepts by **incoming mechanistic demand** across existing notes rather than intuition, and propose candidates without auto-generating stub notes.
-- Label edge support strictly: `grounded` (backed by primary full text checked via `lj-cite`), `inferred` (explicit structural hypothesis), or `pending` (`⚠待核`). Validate saved edge reports with [../scripts/validate_weave.py](../scripts/validate_weave.py).
+- Label edge support strictly: `grounded` (backed by primary full text checked via `lj-cite`), `inferred` (explicit structural hypothesis), or `pending` (`⚠待核`).

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for folder in ("_shared", "lj-fetch/scripts", "lj-synthesis/scripts"):
+for folder in ("_shared", "lj-search/scripts", "lj-synthesis/scripts"):
     sys.path.insert(0, str(ROOT / folder))
 import fetch_oa as fetch
 import batch_deep_read as batch
@@ -20,7 +20,7 @@ class Correctness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(fetch, "http_get_json", return_value=(503, None, "busy")):
             root = Path(temp)
             for attempt in range(2):
-                fetch.main(["--doi", "10.1000/test", "--out-dir", temp, "--max-retries", "1"])
+                fetch.main(["--online", "--privacy", "published", "--doi", "10.1000/test", "--out-dir", temp, "--max-retries", "1"])
             summary = json.loads(next(root.rglob("acquisition-report.json")).read_bytes())
             self.assertEqual(len(summary["retry_pending"]), 1)
             self.assertFalse(summary["wanted"])

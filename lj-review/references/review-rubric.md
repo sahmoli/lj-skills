@@ -1,9 +1,9 @@
 # lj-review — the review rubric (expanded)
 
 The SKILL.md is the orchestration + contract; this file is the detail. It carries forward the bones of
-Juan's `review-proposal` skill and adds the suite integration + honesty backbone. Read the sections that
+the researcher's `review-proposal` skill and adds the suite integration + honesty backbone. Read the sections that
 change the requested review; this reference is not a mandatory sequence for a local comment.
-Output to Juan is Chinese; keep manuscript quotes, journal names, author-year citations as-is.
+Use the researcher's preferred language; keep manuscript quotes, journal names, author-year citations as-is.
 
 ## Saved-report compatibility
 
@@ -29,7 +29,7 @@ Fill this table FIRST. The class is not decoration — it tells you which risks 
 | 成熟度 | **A** 接近可投 · **B** 需大改 | A → polish + desk-safety; B → claim and design repair |
 | 最大单点风险 | one line — the thing most likely to kill it | everything else is secondary until this is addressed |
 
-Idea/proposal-stage work without a substantial draft routes to `lj-design`; this rubric does not redesign it.
+Idea/proposal-stage work without a substantial draft routes to `lj-question`; this rubric does not redesign it.
 
 ---
 
@@ -58,10 +58,10 @@ results, and disclose the checked scope:
 
 ---
 
-## Venue hand-off (Phase 0.5 — call lj-journal, don't re-derive)
+## Venue hand-off (Phase 0.5 — call lj-review, don't re-derive)
 
 Do not hand-derive word/figure caps, desk-reject triggers, AI-disclosure placement, review model, or
-SCB sibling routing. Call **lj-journal** with (journal, article type) and fold its contract in:
+SCB sibling routing. Call **lj-review** with (journal, article type) and fold its contract in:
 fit verdict · caps for THIS article type (met?) · top desk-reject risks · whether a sibling journal owns
 the contribution more strongly (re-route BEFORE critiquing format). That keeps one source of truth for
 venue facts and lets this skill spend its effort on the science.
@@ -85,7 +85,7 @@ result is a provenance violation, the review-side of never-fabricate. Also flag 
 
 ## Phase 2 — 编辑视角 (will it survive the desk + excite an editor?)
 
-Before referees: would the handling editor send it out at all? In scope (per lj-journal)? Is there a
+Before referees: would the handling editor send it out at all? In scope (per lj-review)? Is there a
 single, crisp, exciting take-home, or is it buried? Desk-reject risk (caps, anonymization, scope, DAS)?
 An editor reads the abstract + figures + last paragraph of intro — does THAT package land?
 
@@ -112,7 +112,7 @@ issue in its checked scope. Do not fill empty referee slots with generic caveats
     peripheral knob while the load-bearing assumption goes unchecked (decorative robustness)? Flag any check
     sold as "robust to X" that in fact varies Y. Do not request another check unless it targets a distinct
     live threat and a plausible result could change the claim or recommendation. In self-review, if a frozen
-    `lj-design` SPEC exists, compare the manuscript analysis to it and report **declared deviations vs
+    `lj-question` SPEC exists, compare the manuscript analysis to it and report **declared deviations vs
     undeclared deviations**; an undeclared deviation is 🟠 by default.
   - **(e) Recompute — don't just ask** (CONDITIONAL: only with legally accessible, runnable code and data
     supplied or explicitly authorized for this review, including authorized local materials). Reproduce only
@@ -131,11 +131,10 @@ issue in its checked scope. Do not fill empty referee slots with generic caveats
   | Space-for-time | chronosequence 当时间序列(隐含立地同质) | 把"空间替时间"当假设而非事实 | 立地混杂因子检验 |
   | GEE / 遥感时序 | 像元/时点伪重复 + 空间自相关 | 显式空间/时间结构模型 | 残差 variogram / ACF |
 
-  设计不在表内 → 回退基线 (a)。完整的**深度域门**(PGLS 假设全套 / GEE-RS provenance / 物种名 harmonization)
-  属于 Juan 的独立 **ljg-gate** 项目——此处只做轻量设计感知,不重复造它的轮子。
+  设计不在表内时，标记专业判断的边界并使用适用的领域标准。
 - **R3 "Reviewer #2".** The harshest *fair* skeptic. Sort what R3 raises into **fatal** (claim cannot
   stand) / **major** (needs substantial work) / **addressable** (fixable in revision). The job here is to
-  surface the worst defensible objection so Juan meets it first — NOT to manufacture nitpicks. Tag any
+  surface the worst defensible objection so the researcher meets it first — NOT to manufacture nitpicks. Tag any
   point that is taste, not defect, with `[口味]`.
 
 ## Phase 4 — 最短可投路径 + 顶刊上限
@@ -162,7 +161,7 @@ Severity ladder — every finding gets exactly one, tied to a specific line/figu
 
 For referee mode, end with a one-paragraph recommendation (accept / minor / major / reject) consistent
 with the ladder. For self-review mode, default to the three most consequential non-duplicate actions, then
-the Phase-4 optional upgrade. Aggregate minor copy edits unless Juan requests line editing.
+the Phase-4 optional upgrade. Aggregate minor copy edits unless the researcher requests line editing.
 
 ---
 
@@ -214,7 +213,7 @@ Each generator states in its own honesty backbone how this contract applies. Thi
 maintain a roster.
 
 When the stakes are high (a real submission, a contested claim), escalate from the self-gate to the full
-referee review above only when Juan requests it or the evidenced risk warrants it. The contract is the fast
+referee review above only when the researcher requests it or the evidenced risk warrants it. The contract is the fast
 filter, not a ritual that forces a heavy review.
 
 ---

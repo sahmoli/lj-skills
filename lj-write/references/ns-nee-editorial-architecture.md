@@ -1,6 +1,6 @@
 # Nature / Science / NEE Structural Routing & Calibration Patterns (Corpus-Grounded)
 
-> **Evidence basis:** Observed structural patterns across 38 published pilot Research Articles (local datasets `top-ecology-corpus-2020-2026/pilot_anatomy.jsonl` + `2026-nature-science-ecology-figure-audit/`). **Scope:** Governs **information routing (Main Text vs. Extended Data/SI) and 4-surface claim calibration** based on concrete corpus failures — not decorative style formulas or rigid word-count rules (verify official venue limits via `lj-journal`).
+> **Evidence basis:** Observed structural patterns across 38 published pilot Research Articles (local datasets `top-ecology-corpus-2020-2026/pilot_anatomy.jsonl` + `2026-nature-science-ecology-figure-audit/`). **Scope:** Governs **information routing (Main Text vs. Extended Data/SI) and 4-surface claim calibration** based on concrete corpus failures — not decorative style formulas or rigid word-count rules (verify official venue limits via `lj-review`).
 
 ## 1. Observed Structural Routing Across Tiers (Descriptive Pilot Patterns, Not Hard Contracts)
 

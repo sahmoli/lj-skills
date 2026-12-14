@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -24,6 +25,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _lj.policy import boundary, check_agent_source, public_json
 
 CROSSREF = "https://api.crossref.org"
 OPENALEX = "https://api.openalex.org"
@@ -687,6 +691,7 @@ def render_bibtex(ledger: list[dict]) -> str:
     return "\n\n".join(entries) + ("\n" if entries else "")
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Resolve citations, verify multi-registry lineage & integrity, and export BibTeX."
@@ -705,9 +710,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.from_text:
-        refs = parse_text_refs(Path(args.from_text).read_text(encoding="utf-8-sig"))
+        text = Path(args.from_text).read_text(encoding="utf-8-sig")
+        if args.online:
+            check_agent_source(text)
+        refs = parse_text_refs(text)
     elif args.refs:
-        refs = json.loads(Path(args.refs).read_text(encoding="utf-8-sig"))
+        raw = Path(args.refs).read_bytes()
+        refs = public_json(raw) if args.online else json.loads(raw)
         if not isinstance(refs, list):
             raise SystemExit("refs JSON must be an array")
     else:
@@ -715,9 +724,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if any(not isinstance(r, dict) for r in refs):
         parser.error("each reference must be an object")
-    if args.online and any(r.get("privacy", "published") not in ("published", "public-candidate")
-                           or r.get("confidential") for r in refs):
-        return 13
     outputs = [Path(args.out)] + ([Path(args.bibtex_out)] if args.bibtex_out else [])
     if (len({o.resolve() for o in outputs}) != len(outputs)
             or Path(args.from_text or args.refs).resolve() in {o.resolve() for o in outputs}):

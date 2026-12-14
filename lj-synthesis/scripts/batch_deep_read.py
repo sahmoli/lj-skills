@@ -179,20 +179,12 @@ def collect_source_files(
             _add(cand, dir_path)
 
     if manifest_path and manifest_path.is_file():
-        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        from _lj.policy import public_json
+        raw = manifest_path.read_bytes()
+        data = public_json(raw) if for_agent else json.loads(raw)
         items = data.get("items", data) if isinstance(data, dict) else data
-        if for_agent:
-            from _lj.policy import check_agent_source
-            if not isinstance(items, list):
-                raise PermissionError("invalid manifest")
-            for row in ([data] if isinstance(data, dict) else []) + items:
-                if not isinstance(row, dict):
-                    raise PermissionError("invalid source")
-                fields = ("privacy", "processor", "permitted_processor", "allowed_processor", "processing",
-                          "local_only", "confidential", "allow_external", "tdm_scope")
-                header = [f"{k}: {v}" for k, v in row.items() if k.lower().replace("-", "_") in fields]
-                if header:
-                    check_agent_source("---\n" + "\n".join(header) + "\n---")
+        if for_agent and (not isinstance(items, list) or not all(isinstance(item, dict) for item in items)):
+            raise PermissionError("invalid manifest")
         search_roots: list[Path] = []
         base_root = raw_root.resolve() if raw_root else manifest_path.resolve().parent
         for cand_root in (base_root, base_root / "papers", base_root / "books", base_root / "media", base_root / "transcripts"):

@@ -31,15 +31,15 @@ class InstallProfileTests(unittest.TestCase):
 
     def test_inventory_profiles_are_exact_and_self_contained(self):
         data = installer.inventory()
-        self.assertEqual(len(data["profiles"]["core"]), 13)
-        self.assertEqual(len(data["profiles"]["full"]), 17)
+        self.assertEqual(len(data["profiles"]["core"]), 10)
+        self.assertEqual(len(data["profiles"]["full"]), 13)
         self.assertEqual(set(data["profiles"]["full"]),
                          set(data["profiles"]["core"]) | set(data["optional"]))
         self.assertNotIn("legacy", data["profiles"])
         with self.assertRaises(ValueError):
             installer.selected_names(data, "legacy", [])
 
-    def test_core_copy_has_eleven_self_contained_entrypoints_and_templates(self):
+    def test_core_copy_has_ten_self_contained_entrypoints_and_templates(self):
         data = installer.inventory()
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
@@ -50,6 +50,9 @@ class InstallProfileTests(unittest.TestCase):
             self.assertTrue((dest / "lj-question/references/roam-engine.md").is_file())
             self.assertTrue((dest / "lj-search/scripts/discover_sources.py").is_file())
             self.assertTrue((dest / "lj-fetch/scripts/fetch_oa.py").is_file())
+            self.assertTrue((dest / "lj-search/scripts/fetch_oa.py").is_file())
+            self.assertFalse((dest / "lj-fetch/SKILL.md").exists())
+            self.assertTrue((dest / "_lj/lj.py").is_file())
             self.assertTrue((dest / "lj-fetch/scripts/pdf_to_md.py").is_file())
             self.assertTrue((dest / "lj-analyze/scripts/validate_analysis.py").is_file())
             self.assertTrue((dest / "lj-read/references/paper-engine.md").is_file())
@@ -58,7 +61,7 @@ class InstallProfileTests(unittest.TestCase):
             self.assertFalse((dest / "lj-annotate").exists())
             self.assertTrue((dest / "templates/delegation.md").is_file())
             self.assertTrue((dest / "templates/references/delegation-brief.md").is_file())
-            self.assertTrue((dest / "templates/scripts/validate_blindspot.py").is_file())
+            self.assertTrue((dest / "_lj/recipes.json").is_file())
 
     def test_profile_switch_and_uninstall_preserve_unknown_files(self):
         data = installer.inventory()
@@ -68,7 +71,7 @@ class InstallProfileTests(unittest.TestCase):
             unknown = dest / "unrelated.txt"
             unknown.write_text("keep", encoding="utf-8")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 17)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 13)
             self.assertTrue((dest / "lj-concept/scripts/validate_foundations.py").is_file())
             installer.install_dest(dest, [], "copy", True, False, data)
             self.assertEqual(unknown.read_text(encoding="utf-8"), "keep")
@@ -79,19 +82,19 @@ class InstallProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
             installer.install_dest(dest, data["profiles"]["core"], "copy", False, False, data)
-            cache_dir = dest / "lj-figure" / "scripts" / "__pycache__"
+            cache_dir = dest / "lj-analyze" / "scripts" / "__pycache__"
             cache_dir.mkdir(parents=True, exist_ok=True)
             (cache_dir / "validate_manifest.cpython-312.pyc").write_bytes(b"bytecode")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 17)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 13)
 
     def test_modified_managed_copy_is_not_overwritten(self):
         data = installer.inventory()
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
             installer.install_dest(dest, data["profiles"]["core"], "copy", False, False, data)
-            (dest / "lj-design/user-note.txt").write_text("mine", encoding="utf-8")
-            fetch_marker = dest / "lj-fetch/SKILL.md"
+            (dest / "lj-question/user-note.txt").write_text("mine", encoding="utf-8")
+            fetch_marker = dest / "lj-search/SKILL.md"
             with self.assertRaisesRegex(RuntimeError, "modified managed directory"):
                 installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
             self.assertTrue(fetch_marker.is_file(), "preflight must fail before any mutation")
@@ -101,7 +104,7 @@ class InstallProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            local_edit = dest / "lj-design/user-note.txt"
+            local_edit = dest / "lj-question/user-note.txt"
             local_edit.write_text("keep my edit", encoding="utf-8")
             workflow = dest / "workflows/02-wide-search-to-synthesis.md"
             workflow.write_text("previous managed version", encoding="utf-8")
@@ -113,11 +116,11 @@ class InstallProfileTests(unittest.TestCase):
                                    data, only=["workflows"])
             self.assertEqual(workflow.read_bytes(), (SUITE / "workflows" / workflow.name).read_bytes())
             self.assertEqual(local_edit.read_text(encoding="utf-8"), "keep my edit")
-            self.assertTrue((dest / "lj-fetch/SKILL.md").is_file())
-            self.assertEqual(installer.read_state(dest)["managed"]["lj-design"], state["lj-design"])
+            self.assertTrue((dest / "lj-search/SKILL.md").is_file())
+            self.assertEqual(installer.read_state(dest)["managed"]["lj-question"], state["lj-question"])
             with self.assertRaisesRegex(RuntimeError, "modified managed directory"):
                 installer.install_dest(dest, data["profiles"]["core"], "copy", False, False,
-                                       data, only=["lj-design"])
+                                       data, only=["lj-question"])
 
     def test_retired_managed_directories_are_pruned_cleanly(self):
         data = installer.inventory()
@@ -143,17 +146,17 @@ class InstallProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
             dest.mkdir()
-            installer.create_link(SUITE / "lj-design", dest / "lj-design")
+            installer.create_link(SUITE / "lj-question", dest / "lj-question")
             installer.install_dest(dest, data["profiles"]["core"], "link", False, False,
                                    data, adopt_existing=True)
             state = json.loads((dest / installer.STATE_NAME).read_text(encoding="utf-8"))
-            self.assertIn("lj-design", state["managed"])
+            self.assertIn("lj-question", state["managed"])
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
             foreign = Path(temp) / "foreign"
             dest.mkdir()
             foreign.mkdir()
-            installer.create_link(foreign, dest / "lj-design")
+            installer.create_link(foreign, dest / "lj-question")
             with self.assertRaisesRegex(RuntimeError, "unknown target"):
                 installer.install_dest(dest, data["profiles"]["core"], "link", False, False,
                                        data, adopt_existing=True)
@@ -190,6 +193,7 @@ class InstallProfileTests(unittest.TestCase):
             env = {
                 "CLAUDE_SKILLS_DIR": str(missing_claude),
                 "CODEX_SKILLS_DIR": str(missing_codex),
+                "OPENCODE_SKILLS_DIR": str(root / "missing-other" / "skills"),
                 "ANTIGRAVITY_SKILLS_DIR": str(agy_skills),
             }
             with mock.patch.dict(os.environ, env, clear=False), \

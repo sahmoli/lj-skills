@@ -1,48 +1,14 @@
 ---
 name: lj-panel
-description: >-
-  Run an orthogonal multi-model adversarial verification panel (Lead Agent baseline + parallel
-  external model lineages via Codex, Grok, OpenCode, and optional Antigravity CLI) for high-stakes
-  architecture, code, statistics, or research plans. Trigger on "综合检查", "多模型 check",
-  "multi-check", "/multi-check", "lj-panel", "/lj-panel", "轻量 check". Not for: trivial lookups,
-  low-risk edits, or confidential unpublished peer-review manuscripts.
+description: "Independent adversarial checks on shareable work. 多模型交叉核查、反方评议、/multi-check。"
 ---
 
-# `lj-panel` (`v4.1` · Orthogonal Multi-Model Adversarial Verification Panel)
+# Which independent objection would overturn the answer?
 
-Coordinate an **orthogonally diversified, cost-disciplined** verification panel across independent model lineages — adjudicating disagreements by **code, math, and primary evidence rather than majority vote**:
+Use this for an explicit cross-check of shareable material. Never dispatch a referee manuscript, personal data or restricted work. Without permission for external processing, reason locally and identify any hypothetical objections as such.
 
-1. **Lead Synthesizer (Current Agent):** Forms an explicit independent baseline *before* inspecting external outputs, then adjudicates conflicts with evidence into a crisp verdict.
-2. **OpenAI Codex (`codex` CLI):** Runs lean (`--ignore-user-config --ephemeral --sandbox read-only`) with local repo access (`-C`), concise output budget (`<=200 words`), and tiered effort (`gpt-6.2-sol · medium` routine; `gpt-6.2-sol · high` code/bug review; `gpt-6.2-astra · high` disclosed escalation for major architecture, concurrency/security, or critical statistical checks; never auto-enable `xhigh`).
-3. **Grok (`grok` headless CLI — `grok-4.7` direct):** Runs directly via `$GROK_BIN` or `grok` on `PATH` (`-p --model grok-4.7 --no-memory --no-subagents`), with tiered effort (`-GrokEffort`: `medium` routine / auto-`high` on Astra escalation) and optional isolated `-WebSearch` (`-SkipGrok` to omit).
-4. **OpenCode Go (`opencode` CLI — Cheap Orthogonal Pair ONLY):** Runs strictly the two inexpensive orthogonal models (`muse-spark-1.3-contributor` and `deepseek-v4.1-flash`) isolated with empty [opencode-empty.json](scripts/opencode-empty.json) in a temp directory, streaming prompts via `stdin` (`-SkipOpenCodeGo` to omit). Never invoke expensive OpenCode tiers by default.
-5. **Claude Opus (Antigravity `agy` CLI — OFF by Default):** Disabled by default (`skipOpus = true`) to protect limited quota. Pass `-IncludeOpus` only when user confirms quota >50%; includes a 24h automatic cooldown circuit breaker.
+Commit the lead's baseline and the disputed decision before reading reviews. Give independent reviewers the same frozen evidence and neutral question. Withhold the lead's conclusion and other reviews. Diversify by method, model lineage or failure mode. Ask one reviewer for the strongest rival explanation and another for a discriminating calculation, counterexample or implementation test.
 
-## Confidentiality & Anti-Sycophancy Rules
-- **Confidentiality Gate:** Never transmit unpublished third-party peer-review manuscripts, grant proposals, `privacy: private` life notes, `.env` files, or credentials to external cloud CLIs.
-- **Anti-Sycophancy Neutral Brief:** Ask independently for flaws, counterexamples, and failure boundaries without hinting at a preferred conclusion; include *"Research/verification only; do not post, send messages, edit files, or modify connected apps."*
-- **Dual-Track Manuscript & Proposal Gate (Anti-Reviewer-Ratchet):** When auditing research proposals or manuscripts (`lj-write` outputs), evaluate **Track A (Senior-Editor Story & Domain Lexicon)** alongside **Track B (Statistical & Methodological Rigor)**. Route edge-case statistical patches strictly downstairs into `## Statistical & Technical Protocol` / SI — never bloat Title, Abstract, or main narrative.
-- **Cross-Platform Graceful Fallback:** Any missing or unauthenticated CLI can be omitted (`--skip-codex`, `--skip-grok`, `--skip-opencode-go`, `--skip-opus`), and exact active vs skipped lineages must be disclosed in the status bar.
+[Prepare and reconcile review slots](scripts/panel.py). The host chooses permitted processors and transports. Report omissions and correlated reviewers. A repeated model with different names does not establish independence.
 
-## Execution & Mandatory Succinct Output Format
-```bash
-# Cross-platform (macOS / Linux / Windows):
-node <skills-root>/lj-panel/scripts/run-multi-check.mjs --prompt-file "<utf8-prompt.md>" --cwd "<project-dir>"
-```
-```powershell
-# Windows PowerShell convenience wrapper (accepts -IncludeOpus, -SkipCodex, -SkipGrok, -SkipOpenCodeGo, -CodexModel, -CodexEffort, -GrokEffort, -AttachFiles, -WebSearch):
-powershell -NoProfile -ExecutionPolicy Bypass -File "<skills-root>/lj-panel/scripts/run-panel.ps1" -PromptFile "<utf8-prompt.md>" -Cwd "<project-dir>"
-```
-
-```markdown
-> 核查：Gemini ✓ | Opus 5.5 (`med` / `high` / `skipped`) ✓ | Codex (`6.2-sol·med` / `6.2-astra·high[升档: 原因]` / `skipped`) ✓ | Grok 4.7 (`med` / `high` / `skipped`) ✓ | Muse-1.3 ✓ | DeepSeek-V4.1 ✓
-
-**结论**：1–3 句直接给出最终判断与可执行动作。
-
-**要点**：
-- 3–5 条精炼单句结论，如实标注来源标签 `[共识]` / `[Gemini]` / `[Opus 5.5]` / `[Codex]` / `[Grok 4.7]` / `[Muse-1.3]` / `[DeepSeek]`
-
-**分歧**：仅在存在实质分歧时保留 1–3 行说明采纳依据；无冲突时直接省略本节。
-```
-
-Follow [../_shared/honesty-constitution.md](../_shared/honesty-constitution.md), [../_shared/handoff-protocol.md](../_shared/handoff-protocol.md), and [../_shared/note-output.md](../_shared/note-output.md).
+Resolve disagreements against primary material, calculations and reproducible tests. Preserve any minority finding that survives them. State what changed, why and which result would reverse the choice. Leave value trade-offs and consequential approvals with the researcher. Return one reasoned judgment with unresolved objections.

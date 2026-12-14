@@ -1,7 +1,7 @@
 # Visualization engine
 
 Use this reference for scientific choices after the Figure Contract is known. Venue production numbers
-belong to `lj-journal`; execution details belong to `build-and-qc.md`.
+belong to `lj-review`; execution details belong to `build-and-qc.md`.
 
 ## 1. First ask whether this should be a figure
 
@@ -128,7 +128,7 @@ coordinates merely because the plotting code can, and never use casual degree ji
 
 ## 9. Caption and provenance contract
 
-A caption begins with the whole-figure claim/title, then explains panels in reading order. `lj-viz` owns
+A caption begins with the whole-figure claim/title, then explains panels in reading order. `lj-figure` owns
 the scientific caption contract; `lj-write` may render final legend prose against it without changing fields. Include only
 applicable fields:
 

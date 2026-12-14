@@ -1,4 +1,4 @@
-"""Offline CI replay regression tests for `lj-fetch` v4 and `lj-transcribe` v1.
+"""Offline CI replay regression tests for `lj-search` v4 and `lj-transcribe` v1.
 
 Covers every SURF 2026 failure class (Khorozyan peer-review isolation, Baird DOI-vs-Title
 mismatch safety, Persson/Banerjee 'block URL not work' twin fallback, HAL Anubis PoW +
@@ -21,8 +21,8 @@ import fitz
 
 SUITE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUITE / "_shared"))
-sys.path.insert(0, str(SUITE / "lj-fetch" / "scripts"))
-sys.path.insert(0, str(SUITE / "lj-fetch" / "scripts"))
+sys.path.insert(0, str(SUITE / "lj-search" / "scripts"))
+sys.path.insert(0, str(SUITE / "lj-search" / "scripts"))
 
 import corpus_schema  # noqa: E402
 import fetch_audio  # noqa: E402
@@ -262,7 +262,7 @@ class FetchV4RegressionTests(unittest.TestCase):
                  mock.patch.object(fetch_oa, "resolve_suggested_doi_by_metadata", side_effect=fake_suggest), \
                  mock.patch.object(fetch_oa, "discover_title_twin_candidates", side_effect=fake_twins), \
                  mock.patch.object(fetch_oa, "try_download_pdf", side_effect=fake_download):
-                rc = fetch_oa.main([
+                rc = fetch_oa.main(["--online", "--privacy", "published", "--allow-agent",
                     "--manifest", str(manifest),
                     "--out-dir", str(papers_dir),
                     "--wanted-out", str(wanted_out),
@@ -410,7 +410,7 @@ class FetchV4RegressionTests(unittest.TestCase):
             with mock.patch.object(fetch_oa, "discover_oa_candidates", side_effect=AssertionError("must skip Stage 1 in --hunter-only")), \
                  mock.patch.object(fetch_oa, "hunt_single_item_deepseek", side_effect=fake_hunt), \
                  mock.patch.object(fetch_oa, "try_download_pdf", side_effect=fake_dl):
-                rc = fetch_oa.main([
+                rc = fetch_oa.main(["--online", "--privacy", "published", "--allow-agent",
                     "--manifest", str(manifest),
                     "--out-dir", str(papers_dir),
                     "--hunter", "deepseek",

@@ -2,47 +2,40 @@
   "schema_version": 1,
   "profiles": {
     "core": [
-      "lj-workflow",
       "lj-question",
+      "lj-concept",
       "lj-search",
-      "lj-fetch",
       "lj-read",
       "lj-synthesis",
-      "lj-design",
       "lj-analyze",
-      "lj-figure",
       "lj-write",
       "lj-cite",
       "lj-review",
       "lj-panel"
     ],
     "full": [
-      "lj-workflow",
       "lj-question",
+      "lj-concept",
       "lj-search",
-      "lj-fetch",
       "lj-read",
       "lj-synthesis",
-      "lj-design",
       "lj-analyze",
-      "lj-figure",
       "lj-write",
       "lj-cite",
       "lj-review",
       "lj-panel",
-      "lj-journal",
-      "lj-concept",
-      "lj-slides",
-      "lj-web"
+      "lj-figure",
+      "lj-web",
+      "lj-slides"
     ]
   },
   "optional": [
-    "lj-journal",
-    "lj-concept",
-    "lj-slides",
-    "lj-web"
+    "lj-figure",
+    "lj-web",
+    "lj-slides"
   ],
   "retired_names": [
+    "_compat",
     "lj-annotate",
     "lj-ask",
     "lj-backbone",
@@ -59,15 +52,15 @@
     "lj-reframe",
     "lj-roam",
     "lj-sourcework",
-    "lj-sync",
     "lj-talk",
     "lj-transcribe",
     "lj-viz",
     "lj-weave",
     "lj-wiki",
-    "_compat"
+    "lj-workflow"
   ],
   "shared": [
+    "_lj",
     "_shared",
     "workflows"
   ],
@@ -76,7 +69,17 @@
     "templates/delegation.md",
     "templates/blindspot-audit.md",
     "templates/lecture-design-zh.md",
-    "templates/references",
-    "templates/scripts"
-  ]
+    "templates/references"
+  ],
+  "resource_closure": {
+    "lj-search": [
+      "lj-fetch/scripts"
+    ],
+    "lj-review": [
+      "lj-journal/scripts"
+    ],
+    "lj-question": [
+      "lj-design/scripts"
+    ]
+  }
 }

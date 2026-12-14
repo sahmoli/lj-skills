@@ -27,7 +27,7 @@ NEUTRALS = {
     "missing": "#8B9098",
 }
 
-# Ecology defaults distilled from the audited corpus and Juan's two papers,
+# Ecology defaults distilled from the audited corpus and the two reference papers,
 # not publisher branding. Select one namespace and keep its meanings fixed
 # across the manuscript. Do not cycle through profiles panel by panel.
 PALETTE_PROFILES: dict[str, dict[str, str]] = {
@@ -38,7 +38,7 @@ PALETTE_PROFILES: dict[str, dict[str, str]] = {
     "surrogacy": {
         "umbrella": "#D86B63", "keystone": "#4D79B9", "flagship": "#E0A63A",
     },
-    # Juan's mint/salmon language, shifted toward blue-teal and separated in
+    # the reference mint/salmon language, shifted toward blue-teal and separated in
     # luminance so it remains legible under red-green colour-vision variants.
     "portfolio": {"pair": "#2C7F8E", "singleton": "#D98570"},
     "period": {"before": "#D64D52", "after": "#57A9D8"},

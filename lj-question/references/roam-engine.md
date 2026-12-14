@@ -28,6 +28,5 @@ Highest-impact science pairs a **conventional, well-grounded core** (85th–95th
 - **Outcome Back-Derivation:** State a concrete management/scientific decision that currently lacks decisive evidence and back-derive the minimum discriminating observation.
 
 ## 5. Honesty Floor & Handoff to Day Mode
-- Every priority or novelty lead starts `⚠待核` until verified via `lj-search` + `lj-fetch` + `lj-read`.
+- Every priority or novelty lead starts `⚠待核` until verified via `lj-search` + `lj-search` + `lj-read`.
 - Distinguish `grounded` (supported by cited primary work or known dataset) from `speculative` / `hypothesis-level` leads.
-- Validate saved Night-Mode pools with `scripts/validate_pool.py` (`validate_question.py --mode pool`). Promote selected leads into Day Mode (`references/question-engine.md`) only when ready to commit, operationalize, or prune.

@@ -1,4 +1,4 @@
-"""Unit tests for official DeepSeek Search/Fetch/Web-Tools integration across lj-search & lj-fetch."""
+"""Unit tests for official DeepSeek Search/Fetch/Web-Tools integration across lj-search & lj-search."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 SUITE = Path(__file__).resolve().parents[1]
-for _rel in ("_shared", "lj-search/scripts", "lj-fetch/scripts"):
+for _rel in ("_shared", "lj-search/scripts", "lj-search/scripts"):
     _p = str(SUITE / _rel)
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -176,7 +176,7 @@ class DeepSeekToolsIntegrationTests(unittest.TestCase):
             td = Path(tmp)
             with mock.patch.object(run_local_seeds, "has_deepseek_api_key", return_value=True), \
                  mock.patch.object(run_local_seeds, "deepseek_web_chat", return_value=fake_chat):
-                r = run_local_seeds.run_deepseek_seed("雪豹保护", "", td, "snow-leopard", "lab-internal", "opencode-go/deepseek-v4.1-flash", 60, backend="api")
+                r = run_local_seeds.run_deepseek_seed("雪豹保护", "", td, "snow-leopard", "published", "opencode-go/deepseek-v4.1-flash", 60, backend="api")
             self.assertEqual(r["status"], "ok")
             self.assertEqual(r["backend"], "deepseek-api-web-search")
             self.assertTrue((td / "dr-deepseek-seed.md").is_file())

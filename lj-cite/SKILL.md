@@ -1,22 +1,14 @@
 ---
 name: lj-cite
-description: "Audit manuscript/note citations and empirical claims across dual registries (Crossref/PubMed/arXiv/DataCite/OpenAlex) and local full texts to enforce existence != support, flag retractions/drift, and export verified.bib. Not for: topic search (lj-search), PDF fetching (lj-fetch), or prose rewriting (lj-write)."
+description: "Verify references and claim support. 核引、撤稿、原文支撑与分母。"
 ---
 
-# lj-cite
+# Which part of this sentence does the source support?
 
-Verify every cited source and attached empirical claim along four independent axes (**Existence · Registry Integrity · Passage Support · Denominator/Scope Fidelity**) without rewriting the author's prose.
+Separate compound claims. Resolve each cited work and version before assessing the passage. Check withdrawals, corrections and the relationship between a preprint and its published version. Two services can inherit one registry record. A title hit is a lead.
 
-## Non-Negotiable Epistemic Rules ([references/cite-protocol.md](references/cite-protocol.md))
-- **`存在 ≠ 支撑` (Existence ≠ Support):** Resolving a real DOI proves only that a paper exists — never that it supports the manuscript's sentence. Claim support (`Supported` | `Overclaimed` | `Mismatched_Denominator` | `Unsupported`) requires checking the actual page/section in local full text (`<!-- pdf-pNNNN -->` or `<!-- jats-sec:... -->`); without full text, cap the verdict at `Unverified_No_Fulltext (⚠待核)` and emit `unverified-wanted.md` for `lj-fetch`.
-- **Independent Registry Lineage:** OpenAlex ingests Crossref metadata; [`../_shared/resolve_citation.py`](../_shared/resolve_citation.py) tracks `independent_registries` (`crossref`, `pubmed`, `arxiv`, `datacite`, `openalex`) so single-source echoes are distinguished from true multi-registry corroboration (`multi-registry-verified`), while flagging retractions, corrections, and preprints superseded by a published `published_doi`.
-- **Confidentiality Gate (`--confidential`):** For unpublished third-party peer-review manuscripts, verify against local corpus/offline caches or DOI-only lookups without ever sending unpublished manuscript sentences to external search APIs.
+Use [citation extraction](scripts/extract_citations.py) and [verification](scripts/verify_claims.py). The default is offline. For confidential material use `--confidential` and keep claims, titles and identifiers local. Permit `--online` only for authorized public metadata. Retain failed and ambiguous lookups as such. Absence from a search cannot prove fabrication.
 
-## Deterministic Verification (Plugin-First, Portable CLI Fallback)
-- **Host IDE Plugin Fast-Path:** When an official scientific citation plugin (`citation-checker` + `citation-check-viewer`) is installed in your IDE, delegate bibliography metadata verification and interactive PDF claim-evidence auditing to it first (respecting `--confidential` on unpublished manuscripts).
-- **Portable Offline/CLI Scripts:**
-  1. **Extract In-Text Claims & Citations:** [scripts/extract_citations.py](scripts/extract_citations.py) parses Markdown/LaTeX drafts into structured `{id, claim, cited_as, doi?, author?, year?}` JSON records.
-  2. **Verify Registry + Local Full-Text Support:** [scripts/verify_claims.py](scripts/verify_claims.py) runs [`../_shared/resolve_citation.py`](../_shared/resolve_citation.py), cross-checks local anchored Markdown, exports clean `--bibtex-out verified.bib` (excluding retracted/unresolved entries), and writes `--wanted-out unverified-wanted.md`.
-  3. **Validate Citation Audit Report:** [scripts/validate_report.py](scripts/validate_report.py) (`--mode citation`) enforces non-empty 5-field `C1..Cn` audit cards and locator evidence on every `supports` verdict.
+Locate the exact passage, table or figure and its caveats. For text use [frozen anchors](../_lj/lj.py) with `anchor`. Compare who measured what, against which comparator, for how long, with which denominator and uncertainty. Watch for reversed direction, a subgroup standing in for the population, causal inflation or an author citing someone else's result. Trace second-hand claims upstream.
 
-Follow the [suite honesty and authorization rules](../_shared/honesty-constitution.md), [shared inference exclusions](../_shared/exclusions.md), [disk handoff protocol](../_shared/handoff-protocol.md), and [unified Markdown note contract](../_shared/note-output.md).
+Report identity, integrity, passage and support separately. Suggest the strongest defensible wording when support is partial. Record unavailable material and the next check. Only a person can approve reliance on a consequential interpretation. See [citation guidance](references/cite-protocol.md) for exceptions.

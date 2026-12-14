@@ -57,7 +57,7 @@ class InstallMigrationAcceptanceTests(unittest.TestCase):
                     f"broken maintained resource in {document}: {raw}",
                 )
 
-    def test_adopt_untracked_baseline_twenty_then_switch_to_core(self):
+    def test_adopt_untracked_full_profile_then_switch_to_core(self):
         """The pre-state installer layout can be adopted without leaving old entrypoints."""
         data = installer.inventory()
         with tempfile.TemporaryDirectory() as temp:
@@ -113,12 +113,12 @@ class InstallMigrationAcceptanceTests(unittest.TestCase):
             installer.install_dest(
                 dest, data["profiles"]["full"], "link", False, False, data
             )
-            retargeted = dest / "lj-concept"
+            retargeted = dest / "lj-web"
             remove_directory_link(retargeted)
             foreign = base / "foreign-concept"
             foreign.mkdir()
             installer.create_link(foreign, retargeted)
-            other_removed = dest / "lj-journal"
+            other_removed = dest / "lj-figure"
             self.assertTrue(other_removed.exists())
 
             with self.assertRaisesRegex(RuntimeError, "retargeted link or junction"):

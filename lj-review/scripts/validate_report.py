@@ -89,7 +89,7 @@ def validate_review(text: str) -> list[str]:
     ):
         errors.append("action list needs a located severity/evidence/remedy finding or an honest no-finding state")
     if re.search(r"成熟度[^\n]*\bC\b", text):
-        errors.append("idea-stage maturity C belongs to lj-design")
+        errors.append("idea-stage maturity C belongs to lj-question")
     return errors
 
 

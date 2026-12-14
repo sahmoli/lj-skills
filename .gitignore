@@ -18,3 +18,7 @@ lj-*-workspace/
 
 # matplotlib cache used by the local test gate
 .mplconfig/
+
+# Local advisory lock files
+.*.writer-lock
+.*.commit-lock

@@ -42,7 +42,7 @@ optical treatment. A silhouette's displayed area must not imply abundance, body 
 unless that quantitative encoding is explicit. Keep a text label whenever a non-specialist could confuse
 the outline.
 
-The dominant craft grammar in the audited figures and Juan's two papers is **small and repeated**, not a
+The dominant craft grammar in the audited figures and the two reference papers is **small and repeated**, not a
 single large animal mascot. Place silhouettes above aligned categories, beside rows, at direct labels, or in
 a compact process diagram. Start at 5–9 mm optical height at final size, then adjust only for recognisability.
 Align feet/baselines for terrestrial mammals and visual centrelines for birds/fish; normalize visible ink,

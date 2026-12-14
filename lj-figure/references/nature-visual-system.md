@@ -1,21 +1,21 @@
 # Nature visual system — scientific craft, not decoration
 
-This reference owns the aesthetic defaults for `lj-viz`. It is deliberately narrower than a multi-journal
+This reference owns the aesthetic defaults for `lj-figure`. It is deliberately narrower than a multi-journal
 theme library: the target is a quiet, information-dense, publication-width figure that would not look out of
-place in flagship *Nature*. Exact upload rules remain dated facts in `lj-journal`; this file defines visual
+place in flagship *Nature*. Exact upload rules remain dated facts in `lj-review`; this file defines visual
 craft.
 
 ## Evidence boundary
 
 Three evidence layers must not be blurred:
 
-1. **Nature official requirements**: live, dated technical facts are owned only by `lj-journal`, currently in
-   `lj-journal/journals/nature.yaml`. `lj-viz` consumes a verified venue contract when one is supplied; it
+1. **Nature official requirements**: live, dated technical facts are owned only by `lj-review`, currently in
+   `lj-review/journals/nature.yaml`. `lj-figure` consumes a verified venue contract when one is supplied; it
    does not duplicate widths, height limits, DPI, colour mode or delivery-format numbers here. The stable
    visual principles retained here are editable type, restrained linework, readable axes/units, accessible
    colour and avoidance of grids, coloured text, patterns, shadows, overlaps and superfluous icons.
 2. **Local published-figure corpus**: 139 main figures visually coded from 34 original Nature/Science ecology
-   papers, then 18 representative corpus figures plus all 12 main figures from Juan's two supplied papers
+   papers, then 18 representative corpus figures plus all 12 main figures from the two supplied reference papers
    re-coded for colour, typography, density, spacing, legends, annotations and icon grammar. This second set
    is purposive craft evidence, not a frequency sample.
 3. **Implementation references**: public, pinned GitHub sources were inspected for reusable engineering
@@ -25,7 +25,7 @@ Three evidence layers must not be blurred:
    not an aesthetic certificate. Third-party “Nature palettes” and universal composition checklists are not
    treated as publisher guidance.
 
-Do not refresh publisher facts from this reference. Invoke `lj-journal` and update its Nature card from the
+Do not refresh publisher facts from this reference. Invoke `lj-review` and update its Nature card from the
 official pages; the resulting export contract may constrain the canvas without changing this visual system.
 
 ## Beauty Contract — required with the Figure Contract
@@ -69,8 +69,8 @@ Stable neutral scaffold:
 
 Then choose one semantic namespace. Shipped ecology defaults are deliberately limited:
 
-- `surrogacy`: umbrella coral, keystone blue, flagship warm ochre, matching Juan's established U/K/F language;
-- `portfolio`: pair blue-teal, singleton salmon, preserving Juan's pair-versus-singleton language while
+- `surrogacy`: umbrella coral, keystone blue, flagship warm ochre, matching the reference established U/K/F language;
+- `portfolio`: pair blue-teal, singleton salmon, preserving the reference pair-versus-singleton language while
   remaining separable under red-green colour-vision simulations;
 - `period`: before red, after blue, useful for policy/intervention timing;
 - `evidence`: focal blue, comparison ochre, positive green, negative red;
@@ -201,7 +201,7 @@ real-world system or experimental process faster to understand.
 - dense panels feel controlled when axes, baselines, glyph heights and gutters repeat exactly;
 - direct labels and shared strips preserve attention better than a legend repeated in every small multiple;
 - vivid multi-hue systems occur when many taxa/categories are the subject (Cámara, Pigot), while two-condition
-  questions use two stable families (Smith, Xiong, Juan's portfolio paper);
+  questions use two stable families (Smith, Xiong, the reference portfolio paper);
 - illustrations can be large in conceptual figures (Bialic, Chen), but they replace ambiguity rather than
   decorate empty space;
 - typography is generally subordinate to marks: short labels, narrow line lengths, no promotional headline.

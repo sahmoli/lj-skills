@@ -32,4 +32,4 @@ what changed, evidence, remaining risk, and the next decision.
 The task-book and anti-gaming ideas were adapted and substantially rewritten from
 [`KKKKhazix/khazix-skills/leader`](https://github.com/KKKKhazix/khazix-skills/tree/7e95e25917f9/leader)
 (MIT). The delegation gates, research evidence boundary, human ownership rule, and lj-suite routing are
-Juan-specific.
+specific to this suite.

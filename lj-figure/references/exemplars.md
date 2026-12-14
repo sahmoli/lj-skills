@@ -3,7 +3,7 @@
 Reuse the evidence architecture and guardrails, never the published data or decorative styling. All snippets
 assume the Figure Contract has already defined columns, repeating units, estimand, and uncertainty.
 
-Before running a snippet, copy the corresponding theme asset from `lj-viz/assets/` beside the plotting script,
+Before running a snippet, copy the corresponding theme asset from `lj-figure/assets/` beside the plotting script,
 set the working directory to the project root, and create the manifest/output directory declared by the build
 contract. The bare `import`/`source()` below is intentionally local and must not depend on an installed skill path.
 Select the Reference Board first. These snippets implement marks; they do not choose composition or taste.

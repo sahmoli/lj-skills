@@ -297,9 +297,12 @@ class FetchStateStore:
     save = flush
 
 
-def parse_wanted_note(note_path: Path) -> list[dict[str, Any]]:
+def parse_wanted_note(note_path: Path, *, for_remote: bool = False) -> list[dict[str, Any]]:
     """Parse unchecked `- [ ]` entries from house-format `*wanted*.md` notes."""
-    text = note_path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    text = note_path.read_text(encoding="utf-8-sig")
+    if for_remote:
+        from _lj.policy import check_agent_source
+        check_agent_source(text)
     lines = text.splitlines()
     items: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None

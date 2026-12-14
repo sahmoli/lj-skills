@@ -1,0 +1,2925 @@
+#!/usr/bin/env python3
+"""Legal Open-Access & repository full-text fetcher, dual-axis verifier & provenance ledger (`lj-fetch` v3.0).
+
+Legal cascade: local receipts, batched registry hints, public cloud objects,
+primary publishers and authorized TDM, then residual repository discovery.
+An optional privacy-gated DeepSeek hunter supplies candidates only.
+Public PDFs stream to disk. Explicit denials and challenges are never retried
+with a different transport.
+
+Dual-axis `verify_pdf.py`:
+  - `verified` (`main` | `main_with_bound_si`) -> saved as `{slug}.pdf` + logged to `_provenance.jsonl`.
+  - `verified-si` (`supplement`) -> saved separately as `{slug}-si-1.pdf` (NEVER overwrites main paper!).
+  - `needs-review` -> `_needs_review/` (or auto-OCR if low-text scan).
+  - `rejected` -> `_rejected/`.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict, deque
+from contextlib import ExitStack, nullcontext
+from html.parser import HTMLParser
+import concurrent.futures
+import datetime as dt
+import hashlib
+import html as htmlmod
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import Denied, boundary, external_args, public_json, require_external
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
+for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from corpus_schema import sha256_file
+from pdf_facts import PdfFacts, scan_stream
+from transport import PublisherCircuitBreaker, retry_after, transport
+from local_cache import ENTITY_TTL, SEARCH_TTL, metadata_get
+from corpus_schema import (  # noqa: E402
+    FetchStateStore,
+    append_provenance,
+    atomic_check_off_wanted,
+    clean_doi,
+    extract_arxiv_id,
+    parse_wanted_note,
+    sha256_bytes,
+    slugify_paper,
+)
+from cpu_guard import apply_cpu_guard, pdf_pool_options, recommended_io_workers, recommended_pdf_workers  # noqa: E402
+from deepseek_tools import (  # noqa: E402
+    DEEPSEEK_DEFAULT_MODEL,
+    build_paper_search_query,
+    deepseek_fetch,
+    deepseek_search,
+    deepseek_web_chat,
+    extract_pdf_links_from_markdown,
+    has_deepseek_api_key,
+    is_candidate_repo_landing,
+)
+from verify_pdf import (  # noqa: E402
+    extract_author_surname,
+    extract_year,
+    normalize_text,
+    title_tokens,
+    validate as validate_pdf,
+)
+
+TIMEOUT = 25
+MAX_PDF_BYTES = 80 * 1024 * 1024
+FORBIDDEN_DOMAINS = (
+    "sci-hub",
+    "libgen",
+    "annas-archive",
+    "z-lib",
+    "zlibrary",
+    "scribd.com",
+    "researchgate.net",
+    "chndoi.org",
+    "cnki.net",
+    "cnki.com.cn",
+)
+VERSION_RANK = {
+    "publishedversion": 0,
+    "published": 0,
+    "acceptedversion": 1,
+    "accepted": 1,
+    "submittedversion": 2,
+    "submitted": 2,
+    "": 3,
+}
+
+
+def default_papers_dir() -> str:
+    env_dir = os.environ.get("LJ_PAPERS_DIR", "").strip()
+    if env_dir:
+        return env_dir
+    hub_root = os.environ.get("LJ_HUB_ROOT", "").strip()
+    if hub_root:
+        cand = Path(hub_root).expanduser() / "10_raw" / "papers"
+        if cand.is_dir():
+            return str(cand)
+    return str(Path.cwd() / "papers")
+
+
+def default_inbox_dir() -> str:
+    env_dir = os.environ.get("LJ_INBOX_DIR", "").strip()
+    if env_dir:
+        return env_dir
+    papers = Path(default_papers_dir())
+    if papers.name in ("papers", "books") and papers.parent.name == "10_raw":
+        cand = papers.parent.parent / "00_inbox"
+        if cand.is_dir():
+            return str(cand)
+    return str(Path.cwd())
+
+
+def build_api_ua(email: str = "") -> str:
+    return f"lj-fetch-oa/3.0 (mailto:{email})" if email else "lj-fetch-oa/3.0"
+
+
+_TUN_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
+def _is_tun_fake_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+        return isinstance(ip, ipaddress.IPv4Address) and ip in _TUN_FAKE_IP_NET
+    except ValueError:
+        return False
+
+
+def _is_non_public_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+        return bool(not ip.is_global or ip.is_multicast or ip.is_reserved)
+    except ValueError:
+        return True
+
+
+def is_unsafe_or_forbidden_url(url: str, resolve_dns: bool = False) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme.lower() not in ("http", "https"):
+            return True
+        host = (parsed.hostname or "").lower()
+        if not host or parsed.username is not None:
+            return True
+        low = url.lower()
+        if any(bad in host or bad in low for bad in FORBIDDEN_DOMAINS):
+            return True
+        if re.search(r"/(?:cdn-cgi/challenge-platform|anubis-challenge|captcha)(?:/|$)", parsed.path, re.I):
+            return True
+        if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local") or host.endswith(".internal"):
+            return True
+        try:
+            ipaddress.ip_address(host)
+            if _is_non_public_ip(host):
+                return True
+        except ValueError:
+            if resolve_dns:
+                try:
+                    infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme.lower() == "https" else 80), type=socket.SOCK_STREAM)
+                    if not infos:
+                        return True
+                    addrs = [str(info[4][0]) for info in infos if info[4]]
+                    if not addrs:
+                        return True
+                    # Allow multi-label public domains routed through local TUN fake-IP (198.18.0.0/15)
+                    if "." in host and all(_is_tun_fake_ip(a) for a in addrs):
+                        return False
+                    for addr in addrs:
+                        if _is_non_public_ip(addr):
+                            return True
+                except OSError:
+                    proxies = urllib.request.getproxies()
+                    if "." in host and parsed.scheme.lower() in proxies and not urllib.request.proxy_bypass(host):
+                        return False
+                    return True
+        return False
+    except Exception:
+        return True
+
+
+def _resolve_curl_bin() -> str | None:
+    if os.name == "nt":
+        sys_curl = (Path(os.environ["SystemRoot"]) / "System32" / "curl.exe" if "SystemRoot" in os.environ else Path("/usr/bin/curl"))
+        if sys_curl.is_file():
+            return str(sys_curl)
+    return shutil.which("curl.exe") or shutil.which("curl")
+
+
+CURL_BIN = _resolve_curl_bin()
+
+
+_dns_cache = {}
+_dns_lock = threading.Lock()
+_pdf_validation_lock = threading.Lock()
+
+
+def public_url_validator(url):
+    if is_unsafe_or_forbidden_url(url):
+        return False
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    try:
+        key = host, parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False
+    now = time.monotonic()
+    with _dns_lock:
+        hit = _dns_cache.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    try:
+        ipaddress.ip_address(host)
+        is_ip_literal = True
+    except ValueError:
+        is_ip_literal = False
+    try:
+        infos = socket.getaddrinfo(*key, type=socket.SOCK_STREAM)
+        addresses = tuple(dict.fromkeys(str(info[4][0]) for info in infos if info[4]))
+    except (OSError, UnicodeError):
+        addresses = ()
+    if addresses and not any(_is_non_public_ip(a) for a in addresses):
+        allowed: tuple[str, ...] | bool = addresses
+    elif (not is_ip_literal and "." in host and addresses
+          and all(_is_tun_fake_ip(a) for a in addresses)):
+        # Local VPN/Clash TUN fake-IP pool (RFC 2544): keep IP pinning for TUN-only
+        # (prevents DNS rebinding to loopback/metadata); transport skips pin when proxied.
+        allowed = addresses
+    elif (not is_ip_literal and "." in host and not addresses
+          and parsed.scheme in urllib.request.getproxies()
+          and not urllib.request.proxy_bypass(host)):
+        allowed = True
+    else:
+        allowed = ()
+    with _dns_lock:
+        if len(_dns_cache) >= 512:
+            _dns_cache.pop(next(iter(_dns_cache)))
+        _dns_cache[key] = (now + (60 if allowed else 5), allowed)
+    return allowed
+
+
+def _validate_local_pdf(*args, **kwargs):
+    # PyMuPDF validation is serialized in the parent. Conversion fans out
+    # safely across separate processes instead of calling PyMuPDF in threads.
+    with _pdf_validation_lock:
+        return validate_pdf(*args, **kwargs)
+
+
+_openalex_quota = {"remaining": None}
+_QUOTA_LOCK = threading.Lock()
+
+
+def openalex_quota_available():
+    with _QUOTA_LOCK:
+        return _openalex_quota["remaining"] != 0 or time.monotonic() >= _openalex_quota.get("retry_at", 0)
+
+
+def _update_openalex_quota(status, headers):
+    remaining = str(headers.get("x-ratelimit-remaining", "")).strip()
+    if remaining.isdecimal() or status == 429:
+        with _QUOTA_LOCK:
+            _openalex_quota["remaining"] = int(remaining) if remaining.isdecimal() else 0
+            if not _openalex_quota["remaining"]:
+                _openalex_quota["retry_at"] = time.monotonic() + (retry_after(headers.get("retry-after")) or 3600)
+
+
+def _append_query(url, **values):
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    names = {k for k, _ in query}
+    query.extend((k, v) for k, v in values.items() if v and k not in names)
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def redact_source_url(url):
+    parts = urllib.parse.urlsplit(url)
+    query = [part for part in parts.query.split("&")
+             if not re.search(r"key|token|signature|credential|session|password|^(?:sig|email|mailto)$|^x-amz-|^x-goog-",
+                              urllib.parse.unquote_plus(part.partition("=")[0]), re.I)]
+    return urllib.parse.urlunsplit(parts._replace(query="&".join(query), fragment=""))
+
+
+def http_get_json(url: str, timeout: int = TIMEOUT, email: str = "", *, data=None, headers=None,
+                  ttl=None) -> tuple[int, Any | None, str | None]:
+    host = urllib.parse.urlsplit(url).hostname
+    if host == "api.openalex.org":
+        url = _append_query(url, api_key=os.environ.get("OPENALEX_API_KEY", ""))
+    hdrs = {"User-Agent": build_api_ua(email), "Accept": "application/json", **(headers or {})}
+    body_key = hashlib.sha256(data).hexdigest() if data is not None else "get"
+    if ttl is None:
+        path = urllib.parse.urlsplit(url).path
+        ttl = (SEARCH_TTL if path.rstrip("/").endswith(("/works", "/search", "/research-products", "/releases"))
+               and "filter=doi%3A" not in url else ENTITY_TTL)
+
+    def retrieve():
+        response_headers = {}
+        status, raw, error = transport().get(
+            url, timeout=timeout, headers=hdrs, data=data, response_headers=response_headers,
+            retries=0 if host == "api.openalex.org" else 2)
+        if host == "api.openalex.org":
+            _update_openalex_quota(status, response_headers)
+        return status, raw, error
+
+    status, raw, error = metadata_get("oa-fetch:" + body_key, url, hdrs, retrieve, ttl=ttl)
+    if raw is None:
+        return status, None, error
+    try:
+        return status, json.loads(raw), None
+    except (ValueError, UnicodeError):
+        return status, None, "invalid_response"
+
+
+_probe_pool = concurrent.futures.ThreadPoolExecutor(recommended_io_workers(), thread_name_prefix="oa-probe")
+
+
+def start_probe(url, **kwargs):
+    return url, _probe_pool.submit(http_get_json, url, **kwargs)
+
+
+def finish_probe(pending):
+    url, future = pending
+    return classify_probe(url, future.result())
+
+
+_probe_state = threading.local()
+
+
+def valid_registry_shape(host, payload):
+    """Check only paths consumed by this adapter. Other registry fields are opaque."""
+    paths = {
+        "api.openaire.eu": ("results[].instances[]", "results[].authors[]", "results[].instances[].accessRight"),
+        "api.crossref.org": ("message", "message.author[]", "message.link[]", "message.resource", "message.issued"),
+        "api.openalex.org": ("locations[]", "best_oa_location", "authorships[]", "open_access",
+                             "results[].authorships[]", "results[].locations[]"),
+        "api.semanticscholar.org": ("data[]", "data[].authors[]", "openAccessPdf", "externalIds"),
+        "api.unpaywall.org": ("oa_locations[]", "best_oa_location"),
+        "api.fatcat.wiki": ("files[]", "files[].urls[]"),
+    }
+    def matches(node, segments):
+        if not segments or node is None:
+            return True
+        if not isinstance(node, dict):
+            return False
+        key, *tail = segments
+        child = node.get(key.removesuffix("[]"))
+        if child is None:
+            return True
+        if key.endswith("[]"):
+            return isinstance(child, list) and all(isinstance(x, dict) and matches(x, tail) for x in child)
+        return isinstance(child, dict) and matches(child, tail)
+
+    return all(matches(payload, path.split(".")) for path in paths.get(host, ()))
+
+
+def probe_json(url: str, timeout: int = TIMEOUT, email: str = ""):
+    return classify_probe(url, http_get_json(url, timeout=timeout, email=email))
+
+
+def classify_probe(url, response):
+    status, payload, error = response
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    if status in {401, 403, 451}:
+        outcome = "blocked"
+    elif status == 0 or status in {408, 425, 429} or status >= 500:
+        outcome = "deferred"
+    elif status in {404, 410}:
+        endpoint_lookup = (host in {"api.crossref.org", "api.unpaywall.org", "api.fatcat.wiki"}
+                           or (host == "api.openalex.org" and parts.path.startswith("/works/"))
+                           or (host == "api.semanticscholar.org" and not parts.path.endswith("/search")))
+        outcome = "valid_empty" if endpoint_lookup else "invalid_response"
+    elif status != 200:
+        outcome = "invalid_response"
+    else:
+        schema = {
+            "www.ebi.ac.uk": ("resultList", "result"),
+            "api.openaire.eu": ("results",),
+            "api.archives-ouvertes.fr": ("response", "docs"),
+            "api.semanticscholar.org": ("data",) if parts.path.endswith("/search") else ("paperId",),
+            "api.openalex.org": ("results",) if parts.path == "/works" else ("id",),
+            "api.crossref.org": ("message",),
+            "api.unpaywall.org": ("doi",),
+            "api.fatcat.wiki": ("files",),
+            "archive.org": ("response", "docs") if "advancedsearch" in parts.path else ("files",),
+        }
+        value = payload
+        for key in schema.get(host, ()):
+            value = value.get(key) if isinstance(value, dict) else None
+        leaf = schema.get(host, ("results",))[-1]
+        expected = str if leaf in {"paperId", "id", "doi"} else (dict if leaf == "message" else list)
+        valid = (isinstance(value, expected) and valid_registry_shape(host, payload)
+                 and (not isinstance(value, list) or all(isinstance(r, dict) for r in value))
+                 and (not isinstance(value, str) or bool(value.strip()))
+                 and (leaf != "message" or bool(value)))
+        if not valid:
+            outcome = "invalid_response"
+        else:
+            outcome = "hit" if value else "valid_empty"
+    if hasattr(_probe_state, "observations"):
+        _probe_state.observations.append((host, outcome, status))
+    if outcome in {"invalid_response", "deferred", "blocked"}:
+        return status, None, outcome
+    return status, payload, error
+
+
+def _parse_retry_after(raw_headers):
+    for line in reversed((raw_headers or "").splitlines()):
+        key, _, value = line.partition(":")
+        if key.lower() == "retry-after":
+            return retry_after(value.strip())
+    return 0.
+
+
+def classify_html(html_text: str, status_code: int = 200, raw_headers: str = "") -> str:
+    low = (html_text or "")[:16000].lower()
+    hdr_low = (raw_headers or "").lower()
+    if status_code == 429:
+        return "rate-limited"
+    # Anubis proof-of-work JS challenge (HAL / DUMAS / CNRS etc., often HTTP 200)
+    if any(
+        k in low or k in hdr_low
+        for k in (
+            "anubis",
+            "making sure you're not a bot",
+            "making sure you&#39;re not a bot",
+            "making sure you&rsquo;re not a bot",
+            "x-anubis",
+            "anubis_challenge",
+        )
+    ):
+        return "waf-html"
+    if status_code in (403, 503) and any(
+        k in low for k in ("cloudflare", "just a moment", "cf-mitigated", "challenge-platform", "attention required")
+    ):
+        return "waf-html"
+    if "cf-mitigated: challenge" in hdr_low or any(k in low for k in (
+            "cf-mitigated", "just a moment", "challenge-platform", "enable javascript and cookies",
+            "attention required", "captcha", "slider verification", "滑块验证", "安全验证")):
+        return "waf-html"
+    if any(k in low for k in ("institutional login", "sign in to access", "purchase pdf", "subscribe to read", "buy this article", "access through your institution", "get access")):
+        return "paywall-html"
+    if status_code in (401, 402):
+        return "paywall-html"
+    if status_code == 403:
+        return "waf-html"
+    return "landing-html"
+
+
+def extract_signposting_links(raw_headers: str, base_url: str) -> list[str]:
+    """Parse FAIR Signposting `Link: <url>; rel="item"; type="application/pdf"` HTTP headers."""
+    out: list[str] = []
+    for line in (raw_headers or "").splitlines():
+        if not line.lower().startswith("link:"):
+            continue
+        body = line.split(":", 1)[1]
+        for part in body.split(","):
+            if "application/pdf" in part.lower() or 'rel="item"' in part.lower():
+                m = re.search(r"<([^>]+)>", part)
+                if m:
+                    full = urllib.parse.urljoin(base_url, m.group(1).strip())
+                    if not is_unsafe_or_forbidden_url(full) and full not in out:
+                        out.append(full)
+    return out
+
+
+def extract_pdf_links_from_html(html_text: str, base_url: str) -> list[str]:
+    """Extract candidate legal PDF URLs (citation_pdf_url, DSpace 7 bitstreams, PDF anchors), 1 hop."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def push(raw_u: str) -> None:
+        u = htmlmod.unescape(raw_u.strip())
+        if not u or u.startswith(("javascript:", "mailto:", "#")):
+            return
+        full = urllib.parse.urljoin(base_url, u)
+        if is_unsafe_or_forbidden_url(full):
+            return
+        if re.search(r"\.(?:jpe?g|png|gif|svg|css|js|ico|woff2?)(?:\?|$)", full, re.I):
+            return
+        if re.search(r"media[-_]?kit|rate[-_]?card|advertis", full, re.I):
+            return
+        key = full.split("#")[0]
+        if key not in seen and key != base_url.split("#")[0]:
+            seen.add(key)
+            found.append(full)
+
+    for m in re.finditer(
+        r'<meta[^>]+name=["\']citation_pdf_url["\'][^>]+content=["\']([^"\']+)["\']|<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']citation_pdf_url["\']',
+        html_text,
+        re.IGNORECASE,
+    ):
+        push(m.group(1) or m.group(2))
+
+    # DSpace 7 JSON/REST bitstream UUID links embedded in Angular SSR state
+    for m_ds7 in re.finditer(r"(/server/api/core/bitstreams/[0-9a-fA-F-]{36}/content)", html_text):
+        push(m_ds7.group(1))
+
+    for m in re.finditer(r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html_text, re.IGNORECASE | re.DOTALL):
+        href, text = m.group(1), re.sub(r"<[^>]+>", " ", m.group(2))
+        if re.search(r"\.pdf(?:\?|$)|/bitstream/|/bitstreams/|/download/|/pdf/|pdfdirect|blobtype=pdf|type=printable", href, re.I) or re.search(r"\bpdf\b|full\s*text\s*pdf|download\s*pdf", text, re.I):
+            push(href)
+
+    return found[:6]
+
+
+def _read_download(source):
+    prefix = source.read(5)
+    destination = getattr(_probe_state, "pdf_destination", None)
+    if destination and prefix == b"%PDF-":
+        with destination.open("wb") as sink:
+            return scan_stream(source, sink, MAX_PDF_BYTES, initial=prefix)
+    if prefix != b"%PDF-":
+        return prefix + source.read(250000)
+    body = prefix + source.read(MAX_PDF_BYTES - len(prefix) + 1)
+    if len(body) > MAX_PDF_BYTES:
+        raise ValueError("PDF exceeds size limit")
+    return body
+
+
+def _curl_download(
+    url: str,
+    timeout: int = 40,
+    referer: str = "",
+    extra_headers: dict[str, str] | None = None,
+    redirects_left: int = 5,
+) -> tuple[bytes | None, int, str, str, str]:
+    """Download using curl with in-memory cookies and bounded file size."""
+    addresses = public_url_validator(url)
+    if not CURL_BIN or not addresses:
+        return None, 0, "", "", "curl-unavailable-or-blocked"
+    tmp_dir = Path(tempfile.mkdtemp(prefix="ljfetch_curl_"))
+    out_file = tmp_dir / "body.bin"
+
+    try:
+        # Never follow cross-origin redirects when sensitive custom API headers (e.g. TDM token) are attached
+        base_cmd = [
+            CURL_BIN,
+            "-q",
+            "-sS",
+            "--proto", "=http,https",
+            "--proto-redir", "=http,https",
+            "--max-time", str(timeout),
+            "--cookie", "",
+            "--max-filesize", str(MAX_PDF_BYTES),
+            "-A", build_api_ua(),
+            "-H", "Accept: application/pdf,application/xhtml+xml,text/html;q=0.9,*/*;q=0.8",
+            "-H", "Accept-Language: en-US,en;q=0.9",
+            "-D", "-",
+            "-o", str(out_file),
+            "-w", "%{http_code}\n%{content_type}\n%{url_effective}",
+        ]
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        if isinstance(addresses, tuple) and parts.hostname not in addresses:
+            pinned = ",".join(f"[{a}]" if ":" in a else a for a in addresses)
+            base_cmd.extend(["--resolve", f"{parts.hostname}:{port}:{pinned}"])
+        if referer and not is_unsafe_or_forbidden_url(referer):
+            base_cmd.extend(["-e", referer])
+        for hk, hv in (extra_headers or {}).items():
+            base_cmd.extend(["-H", f"{hk}: {hv}"])
+
+        # Try HTTP/2 first; fallback without --http2 if local curl lacks nghttp2
+        proc = subprocess.run(base_cmd[:2] + ["--http2"] + base_cmd[2:] + [url], capture_output=True, text=True, timeout=timeout + 8, check=False)
+        if proc.returncode == 2:  # unsupported option
+            proc = subprocess.run(base_cmd + [url], capture_output=True, text=True, timeout=timeout + 8, check=False)
+
+        output_lines = (proc.stdout or "").splitlines()
+        meta_lines = output_lines[-3:]
+        status_code = int(meta_lines[0]) if meta_lines and meta_lines[0].isdigit() else 0
+        ctype = meta_lines[1].lower() if len(meta_lines) > 1 else ""
+        eff_url = meta_lines[2].strip() if len(meta_lines) > 2 else url
+        if eff_url and is_unsafe_or_forbidden_url(eff_url, resolve_dns=True):
+            return None, 0, "", "", "forbidden-redirect"
+        raw_hdrs = "\n".join(output_lines[:-3])
+        if status_code in {301, 302, 303, 307, 308}:
+            location = next((line.partition(":")[2].strip() for line in reversed(output_lines[:-3])
+                             if line.lower().startswith("location:")), "")
+            next_url = urllib.parse.urljoin(url, location)
+            if (not location or not redirects_left or extra_headers
+                    or is_unsafe_or_forbidden_url(next_url, resolve_dns=True)):
+                return None, status_code, ctype, "", "forbidden-redirect"
+            return _curl_download(next_url, timeout, redirects_left=redirects_left-1)
+        if proc.returncode == 28:
+            return None, status_code, ctype, raw_hdrs, "timeout"
+        if proc.returncode == 63:
+            return None, status_code, ctype, raw_hdrs, "size-limit"
+        if proc.returncode:
+            return None, status_code, ctype, raw_hdrs, "network"
+        try:
+            with out_file.open("rb") as source:
+                data = _read_download(source)
+        except ValueError:
+            return None, status_code, ctype, raw_hdrs, "size-limit"
+        return data, status_code, ctype, raw_hdrs, (eff_url or url)
+    except subprocess.TimeoutExpired:
+        return None, 0, "", "", "timeout"
+    except Exception as exc:
+        return None, 0, "", "", f"curl-err:{exc}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def try_download_pdf(
+    url: str,
+    timeout: int = 40,
+    referer: str = "",
+    extra_headers: dict[str, str] | None = None,
+    retry_429: bool = True,
+) -> tuple[bytes | PdfFacts | None, str, str, list[str]]:
+    """Download to a staging file and classify failures without following challenges."""
+    headers = {"User-Agent": build_api_ua(),
+               "Accept": "application/pdf,application/xml,application/xhtml+xml,text/html;q=0.8,*/*;q=0.5",
+               **(extra_headers or {})}
+    if referer and not is_unsafe_or_forbidden_url(referer):
+        headers["Referer"] = redact_source_url(referer)
+    destination = getattr(_probe_state, "pdf_destination", None)
+
+    def run(dest):
+        result = transport().download_stream(url, headers=headers, timeout=timeout, dest_path=dest,
+                                             max_bytes=MAX_PDF_BYTES, url_validator=public_url_validator)
+        if urllib.parse.urlsplit(url).hostname == "content.openalex.org":
+            _update_openalex_quota(result.status, {k.lower(): v for k, v in (result.headers or {}).items()})
+        if result.error == "tls" and not extra_headers and redact_source_url(url) == url:
+            data, status, ctype, raw_headers, effective = _curl_download(url, timeout=timeout)
+            if isinstance(data, PdfFacts) and data.magic and data.size >= 20000:
+                return data, "ok", f"ok ({data.size} bytes)", []
+            if isinstance(data, bytes) and data.startswith(b"%PDF-") and len(data) >= 20000 and status == 200:
+                dest.write_bytes(data)
+                with dest.open("rb") as fh:
+                    facts = scan_stream(fh)
+                return facts, "ok", f"ok ({facts.size} bytes)", []
+            return None, "network", f"TLS fallback failed (HTTP {status})", []
+        if result.error:
+            kind = ("rejected" if result.error in {"forbidden-redirect", "size-limit-or-invalid-url"}
+                    else "timeout" if result.error == "timeout" else "network")
+            return None, kind, result.error, []
+        status, data = result.status, result.preview
+        _probe_state.download_status = status
+        if result.facts and result.facts.magic:
+            if result.facts.size < 20000:
+                return None, "truncated-no-eof", "too-small", []
+            return result.facts, "ok", f"ok ({result.facts.size} bytes)", []
+        host = urllib.parse.urlsplit(url).hostname
+        if result.facts and host in {"api.elsevier.com", "api.springernature.com", "api.wiley.com"} and re.search(
+                rb"<(?:[a-zA-Z]+:)?(?:article(?:\s|>)|full-text-retrieval-response(?:\s|>))", data):
+            return result.facts, "tdm-xml", "full-text XML response", []
+        raw = str(result.headers)
+        html = data.decode("utf-8", errors="replace")
+        fclass = classify_html(html, status, raw)
+        if status >= 500 and fclass != "waf-html" or status == 408:
+            return None, "network", f"transient HTTP {status}", []
+        if status == 404:
+            return None, "not-found", "HTTP 404", []
+        if fclass == "rate-limited" and retry_429 and retry_after(result.headers.get("Retry-After")) <= min(5, timeout):
+            # Let the host limiter apply Retry-After. Primary publisher routes
+            # disable this so every denial counts once in their circuit.
+            return try_download_pdf(url, timeout, referer, extra_headers, retry_429=False)
+        links = []
+        if fclass == "landing-html" and status == 200:
+            links = list(dict.fromkeys(extract_signposting_links(raw, result.url)
+                                       + extract_pdf_links_from_html(html, result.url)))[:6]
+        return None, fclass, f"{fclass} (HTTP {status})", links
+
+    if destination is not None:
+        return run(destination)
+    # Legacy callers can ask for one PDF as bytes; the batch path always supplies
+    # a disk destination and consumes PdfFacts instead.
+    with tempfile.TemporaryDirectory(prefix="ljfetch-") as tmp:
+        dest = Path(tmp) / "body"
+        result, cls, detail, links = run(dest)
+        if isinstance(result, PdfFacts) and cls == "ok":
+            result = dest.read_bytes()
+        return result, cls, detail, links
+
+
+def _xml_payload(url, limit=25*1024*1024, headers=None):
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        result = transport().download_stream(url, dest_path=path, headers=headers, timeout=TIMEOUT,
+                                             max_bytes=limit, url_validator=public_url_validator)
+        return path.read_bytes() if result.status == 200 and result.facts else b""
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def resolve_arxiv_gcs_pdf(arxiv_id):
+    from oa_assets import arxiv_pdf
+    return arxiv_pdf(arxiv_id, _xml_payload)
+
+
+def resolve_pmc_s3_assets(pmcid):
+    from oa_assets import pmc_assets
+    return pmc_assets(pmcid, _xml_payload)
+
+
+def fetch_jats_xml_markdown(pmcid: str, meta: dict[str, Any], out_dir: Path, slug: str, email: str = "") -> dict[str, Any] | None:
+    """Fetch full text from an official OA route with no fabricated PDF pages."""
+    headers = {"User-Agent": build_api_ua(email), "Accept": "application/xml,text/xml"}
+    if not re.fullmatch(r"PMC\d+", pmcid or "", re.I):
+        return None
+    url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
+    assets = meta.get("pmc_assets") or {}
+    urls = [(assets["xml"], "pmc-s3-xml")] if assets.get("xml") else []
+    urls.append((url, "europepmc-jats-xml"))
+    if assets.get("pdf") or assets.get("xml") or meta.get("epmc_license"):
+        urls.append((_append_query("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
+                                   db="pmc", id=pmcid[3:], retmode="xml", api_key=os.environ.get("NCBI_API_KEY", "")),
+                     "ncbi-efetch-xml"))
+    for url, api in urls:
+        xml = _xml_payload(url, headers=headers)
+        if rec := render_xml_markdown(xml, meta, out_dir, slug, url, api, pmcid):
+            return rec
+    return None
+
+
+def render_xml_markdown(xml_bytes, meta, out_dir, slug, url, api, pmcid=""):
+    from oa_assets import xml_sections, xml_text
+    from file_cas import atomic_write
+
+    if not xml_bytes or re.search(rb"<!ENTITY\s", xml_bytes, re.I):
+        return None
+    try:
+        root = ET.fromstring(xml_bytes)
+        sections = xml_sections(root)
+    except (ET.ParseError, RecursionError):
+        return None
+    doi = clean_doi(meta.get("doi")).lower()
+    ids = {clean_doi(xml_text(e)).lower() for e in root.iter()
+           if e.tag in {"doi", "article-id"} and (e.tag == "doi" or e.get("pub-id-type") == "doi")}
+    if (api.endswith("-tdm-api") and (not doi or doi not in ids)) or (doi and ids and doi not in ids):
+        return None
+    if not sections:
+        return None
+
+    xml_sha = sha256_bytes(xml_bytes)
+    xml_path = out_dir / f"{slug}.jats.xml"
+    md_path = out_dir / f"{slug}.md"
+    md_sha = sha256_file(md_path) if md_path.exists() else "missing"
+    if md_sha != "missing" and b"source_format: jats_xml" not in md_path.read_bytes()[:4000]:
+        return None
+    atomic_write(xml_path, xml_bytes, sha256_file(xml_path) if xml_path.exists() else "missing")
+
+    def yq(v: str) -> str:
+        return '"' + (v or "").replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+
+    today = dt.date.today().isoformat()
+    title = meta.get("title") or slug
+    authors_year = meta.get("authors_year") or ""
+    venue = meta.get("venue") or ""
+    doi = meta.get("doi") or ""
+
+    lines = [
+        "---",
+        f"slug: {slug}",
+        f"title: {yq(title)}",
+        f"authors_year: {yq(authors_year)}",
+        f"venue: {yq(venue)}",
+        f"doi: {yq(doi)}",
+        f"pmcid: {yq(pmcid)}",
+        "source_format: jats_xml",
+        "read_status: ready",
+        "provenance: source",
+        "privacy: private",
+        f"xml_sha256: {yq(xml_sha)}",
+        f"converter: {yq(api)}",
+        f"updated: {today}",
+        "---",
+        "",
+        f"# {authors_year + ' · ' if authors_year else ''}{title}",
+        "",
+        f"> - 原版来源：{api}（`{pmcid}`，`DOI: {doi or '无'}`，`SHA-256: {xml_sha[:12]}`）",
+        "> - **锚点提醒**：本文档来自官方 JATS XML，使用 `<!-- jats-sec:... -->` 语义节锚点（**无物理 PDF 页码**）；如需物理页码或排版图表复核，请同时获取 PDF。",
+        "",
+        "---",
+        "",
+    ]
+    for anchor_id, heading, body_md in sections:
+        lines.append(f"## {heading}")
+        lines.append(f"<!-- jats-{anchor_id} -->")
+        lines.append("")
+        lines.append(body_md)
+        lines.append("")
+
+    atomic_write(md_path, "\n".join(lines), md_sha)
+    return {
+        "slug": slug,
+        "pmcid": pmcid,
+        "xml_path": str(xml_path),
+        "md_path": str(md_path),
+        "xml_sha256": xml_sha,
+        "bytes": len(xml_bytes),
+        "sections": len(sections),
+        "source_url": redact_source_url(url),
+        "source_api": api,
+    }
+
+
+def probe_fatcat_doab_ia(doi: str = "", title: str = "", author: str = "") -> list[tuple[str, str]]:
+    """Deterministic Fatcat (Wayback/IA), DOAB open monographs, and public-domain IA texts."""
+    found: list[tuple[str, str]] = []
+    if doi:
+        st, data, _ = probe_json(f"https://api.fatcat.wiki/v0/release/lookup?doi={urllib.parse.quote(doi, safe='')}&expand=files", timeout=15)
+        if st == 200 and isinstance(data, dict):
+            for fobj in data.get("files") or []:
+                for u in fobj.get("urls") or []:
+                    u_str = (u.get("url") or "").strip()
+                    host = urllib.parse.urlsplit(u_str).hostname or ""
+                    if (u_str and not is_unsafe_or_forbidden_url(u_str)
+                            and host not in {"web.archive.org", "wayback.archive.org"}
+                            and (is_candidate_repo_landing(u_str.removesuffix(".pdf"))
+                                 or host in {"arxiv.org", "europepmc.org", "pmc.ncbi.nlm.nih.gov", "zenodo.org"})):
+                        found.append((u_str, "fatcat-oa-repository"))
+    if title:
+        q = urllib.parse.quote(f'"{title}"', safe="")
+        st, data, _ = probe_json(f"https://directory.doabooks.org/rest/search?query={q}&expand=bitstreams&limit=3", timeout=15)
+        if st == 200 and isinstance(data, list):
+            for item in data:
+                for bs in item.get("bitstreams") or []:
+                    ret = bs.get("retrieveLink") or ""
+                    if ret and "pdf" in str(bs.get("mimeType") or "").lower():
+                        u = "https://directory.doabooks.org" + ret if ret.startswith("/") else ret
+                        if not is_unsafe_or_forbidden_url(u):
+                            found.append((u, "doab-monograph"))
+        q_parts = [f'title:("{title}")', "mediatype:(texts)"]
+        if author:
+            first_au = re.split(r"[,;&\s]+", author.strip())[0]
+            if len(first_au) >= 3:
+                q_parts.append(f"creator:({first_au})")
+        q_ia = urllib.parse.quote(" AND ".join(q_parts), safe="")
+        st, ia_data, _ = probe_json(f"https://archive.org/advancedsearch.php?q={q_ia}&fl[]=identifier,lending___status&rows=2&output=json", timeout=15)
+        if st == 200 and isinstance(ia_data, dict):
+            for d in ((ia_data.get("response") or {}).get("docs")) or []:
+                ident = d.get("identifier")
+                if ident and not d.get("lending___status"):
+                    mst, meta, _ = probe_json(f"https://archive.org/metadata/{ident}", timeout=12)
+                    if mst == 200 and isinstance(meta, dict):
+                        if str((meta.get("metadata") or {}).get("access-restricted-item", "")).lower() == "true":
+                            continue
+                        for f in meta.get("files") or []:
+                            fname = str(f.get("name") or "")
+                            if fname.lower().endswith(".pdf") and not f.get("private") and "encrypted" not in fname.lower():
+                                found.append((f"https://archive.org/download/{ident}/{urllib.parse.quote(fname)}", "internet-archive-open"))
+                                break
+    return found
+
+
+def _resolve_native_opencode() -> str | None:
+    env_bin = os.environ.get("OPENCODE_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file() and not env_bin.lower().endswith((".cmd", ".bat")):
+        return env_bin
+    if os.name == "nt":
+        win_exe = shutil.which("opencode.exe")
+        if win_exe:
+            return win_exe
+        # Resolve npm global wrapper `opencode.cmd` -> `node_modules\@opencode\cli\bin\opencode.exe`
+        cmd_path = shutil.which("opencode.cmd")
+        if cmd_path:
+            cmd_dir = Path(cmd_path).resolve().parent
+            try:
+                cmd_txt = Path(cmd_path).read_text(encoding="utf-8", errors="ignore")
+                m = re.search(r'"%~?dp0%\\([^"]+?opencode\.exe)"', cmd_txt, re.I)
+                if m:
+                    resolved = (cmd_dir / m.group(1)).resolve()
+                    if resolved.is_file():
+                        return str(resolved)
+            except OSError:
+                pass
+            for rel in (
+                r"node_modules\@opencode\cli\bin\opencode.exe",
+                r"node_modules\@opencode\cli\node_modules\@opencode\cli-windows-x64\bin\opencode.exe",
+            ):
+                cand_npm = cmd_dir / rel
+                if cand_npm.is_file():
+                    return str(cand_npm)
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            for rel in (
+                r"npm\node_modules\@opencode\cli\bin\opencode.exe",
+                r"npm\node_modules\@opencode\cli\node_modules\@opencode\cli-windows-x64\bin\opencode.exe",
+            ):
+                cand_ap = Path(appdata) / rel
+                if cand_ap.is_file():
+                    return str(cand_ap)
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        cand = Path(local_app) / "Programs" / "OpenCode" / "opencode.exe"
+        if cand.is_file():
+            return str(cand)
+        return None
+    return shutil.which("opencode")
+
+
+def hunt_single_item_deepseek_api(
+    title: str,
+    authors_year: str,
+    doi: str,
+    timeout_sec: int = 30,
+    *,
+    fetch_landing_pages: bool = True,
+    max_landing_fetches: int = 2,
+) -> list[str]:
+    """Fast deterministic legal OA repository hunt via official DeepSeek Search (+ optional repo HTML Fetch).
+
+    Returns up to 8 legal candidate URLs (prioritizing direct `.pdf` / `/bitstreams/`).
+    Every returned URL STILL passes `fetch_oa.py` downloader + `verify_pdf.py` dual-axis check.
+    """
+    if not has_deepseek_api_key():
+        return ["__HUNTER_API_UNAVAILABLE__"]
+    q1 = build_paper_search_query(title=title, authors_year=authors_year, doi=doi, exclude_piracy=True)
+    if not q1:
+        return []
+
+    per_req_timeout = max(8, min(25, int(timeout_sec)))
+    res1 = deepseek_search(q1, count=12, need_content=False, timeout=per_req_timeout, retries=1)
+    if not res1["ok"]:
+        if res1["status"] == "timeout":
+            return ["__HUNTER_TIMEOUT__"]
+        return ["__HUNTER_API_ERROR__"]
+
+    hits = list(res1.get("results") or [])
+    direct_urls: list[str] = []
+    landing_urls: list[str] = []
+
+    def _collect(rows: list[dict[str, Any]]) -> None:
+        for r in rows:
+            u = str(r.get("url") or "").strip()
+            if not u or is_unsafe_or_forbidden_url(u):
+                continue
+            score = float(r.get("rerank_score") or 0.0)
+            if score < 0.7:
+                continue
+            low = u.lower()
+            if ".pdf" in low or "/bitstreams/" in low or "/bitstream/" in low or "download" in low or "pdfdirect" in low:
+                direct_urls.append(u)
+            else:
+                landing_urls.append(u)
+
+    _collect(hits)
+
+    # Second targeted DOI query if first query yielded zero direct PDF links
+    if not direct_urls and doi:
+        q2 = f'"{doi.strip()}" pdf -site:researchgate.net -site:scribd.com'
+        res2 = deepseek_search(q2, count=8, need_content=False, timeout=per_req_timeout, retries=1)
+        if res2["ok"]:
+            _collect(res2.get("results") or [])
+
+    # Selective P1 Fetch on open institutional repo / NGO / gov HTML landing pages to extract `.pdf` links
+    if not direct_urls and fetch_landing_pages and max_landing_fetches > 0:
+        repo_pages = [u for u in dict.fromkeys(landing_urls) if is_candidate_repo_landing(u)][:max_landing_fetches]
+        for rp in repo_pages:
+            fres = deepseek_fetch(rp, timeout=per_req_timeout, retries=1)
+            if fres["ok"] and fres.get("content"):
+                for extracted in extract_pdf_links_from_markdown(fres["content"], base_url=rp):
+                    if not is_unsafe_or_forbidden_url(extracted):
+                        direct_urls.append(extracted)
+                if direct_urls:
+                    break
+
+    merged = list(dict.fromkeys(direct_urls + landing_urls))
+    merged.sort(key=lambda u: (0 if (".pdf" in u.lower() or "/bitstreams/" in u.lower() or "download" in u.lower()) else 1))
+    return merged[:8]
+
+
+def hunt_single_item_deepseek_deep(
+    title: str,
+    authors_year: str,
+    doi: str,
+    timeout_sec: int = 60,
+) -> list[str]:
+    """Bounded P1 deep-thinking search escalation (`deepseek-flash` + `deepseek_web_search`) for stubborn P0 works."""
+    if not has_deepseek_api_key():
+        return ["__HUNTER_API_UNAVAILABLE__"]
+    safe_title = re.sub(r"[\r\n\x00-\x1f]+", " ", title or "")[:300]
+    safe_ay = re.sub(r"[\r\n\x00-\x1f]+", " ", authors_year or "")[:120]
+    safe_doi = re.sub(r"[\r\n\x00-\x1f]+", "", doi or "")[:120]
+    prompt = (
+        "Use web search to find up to 5 direct, legal Open-Access PDF or institutional repository URLs "
+        "(university repository, author faculty page, DSpace, Pure, ePrints, HAL, PMC, arXiv, irgrid, NGO/gov report, archive.org) "
+        "for this published work:\n"
+        f"- Title: {safe_title}\n"
+        f"- Authors/Year: {safe_ay}\n"
+        f"- DOI: {safe_doi or 'none'}\n"
+        "STRICT RULES: Never use Sci-Hub, LibGen, Anna's Archive, Z-Library, Scribd, or ResearchGate. "
+        "Never fabricate URLs. Prefer direct `.pdf` URLs over HTML pages. Return ONLY a JSON array of verified URL strings."
+    )
+    res = deepseek_web_chat(
+        prompt,
+        model=DEEPSEEK_DEFAULT_MODEL,
+        thinking=True,
+        web_search=True,
+        max_tokens=1024,
+        timeout=max(15, int(timeout_sec)),
+        retries=1,
+    )
+    if not res["ok"]:
+        return ["__HUNTER_TIMEOUT__"] if res["status"] == "timeout" else []
+    urls = [
+        u.rstrip(".,;)\"']")
+        for u in re.findall(r"https?://[^\s\"'<>\]\)]+", res.get("text") or "")
+        if not is_unsafe_or_forbidden_url(u)
+    ]
+    dedup = list(dict.fromkeys(urls))
+    dedup.sort(key=lambda u: (0 if (".pdf" in u.lower() or "/bitstreams/" in u.lower() or "download" in u.lower()) else 1))
+    return dedup[:6]
+
+
+def hunt_single_item_deepseek(title: str, authors_year: str, doi: str, timeout_sec: int = 60, *, mode: str = "auto") -> list[str]:
+    """Run isolated `batch_size=1` DeepSeek repository URL hunt.
+
+    Prefers official DeepSeek Search API (`POST /v1/tools/search` + selective repo HTML Fetch) when
+    `DEEPSEEK_API_KEY` is configured (1-2s/paper, zero subprocess overhead), and falls back cleanly
+    to isolated native `opencode.exe` (`opencode-go/deepseek-v4.1-flash`) when no API key is set.
+    """
+    is_subproc_mocked = getattr(subprocess.run, "__module__", "") != "subprocess"
+    env_backend = os.environ.get("LJ_HUNTER_BACKEND", "auto").strip().lower()
+    if mode == "deepseek-deep" and not is_subproc_mocked and has_deepseek_api_key():
+        api_urls = hunt_single_item_deepseek_api(title, authors_year, doi, timeout_sec=min(30, timeout_sec))
+        if api_urls and not api_urls[0].startswith("__HUNTER_"):
+            return api_urls
+        return hunt_single_item_deepseek_deep(title, authors_year, doi, timeout_sec=timeout_sec)
+
+    if not is_subproc_mocked and env_backend != "opencode" and mode != "opencode" and has_deepseek_api_key():
+        api_urls = hunt_single_item_deepseek_api(title, authors_year, doi, timeout_sec=timeout_sec)
+        if api_urls != ["__HUNTER_API_UNAVAILABLE__"] and api_urls != ["__HUNTER_API_ERROR__"]:
+            return api_urls
+        if mode == "deepseek-api":
+            return []
+
+    opencode_bin = _resolve_native_opencode()
+    if not opencode_bin:
+        print("[WARN]  opencode native binary not found; skipping deepseek hunter.", file=sys.stderr)
+        return ["__HUNTER_UNAVAILABLE__"]
+    tmp_dir = Path(tempfile.mkdtemp(prefix="ljfetch_hunter_"))
+    cfg = tmp_dir / "opencode-readonly.json"
+    cfg.write_text(
+        json.dumps({"permission": {"bash": "deny", "edit": "deny", "write": "deny", "webfetch": "deny"}}) + "\n",
+        encoding="utf-8",
+    )
+    safe_title = re.sub(r"[\r\n\x00-\x1f]+", " ", title or "")[:300]
+    safe_ay = re.sub(r"[\r\n\x00-\x1f]+", " ", authors_year or "")[:120]
+    safe_doi = re.sub(r"[\r\n\x00-\x1f]+", "", doi or "")[:120]
+    prompt = (
+        f'Do at most 2 web searches (start with `"{safe_title}" pdf`, do not call webfetch) '
+        "to find up to 5 direct, legal Open-Access PDF or institutional repository URLs "
+        "(university repository, course reading PDF, faculty page, DSpace, Pure, ePrints, HAL, PMC, arXiv, archive.org) "
+        "for this published work:\n"
+        f"- Title: {safe_title}\n"
+        f"- Authors/Year: {safe_ay}\n"
+        f"- DOI: {safe_doi or 'none'}\n"
+        "STRICT RULES: Never use Sci-Hub, LibGen, Anna's Archive, Z-Library, Scribd, or ResearchGate. "
+        "Prefer direct `.pdf` URLs over HTML pages. Do not run shell commands or edit files. "
+        "Return ONLY a JSON array of URL strings."
+    )
+    env = os.environ.copy()
+    env["OPENCODE_CONFIG"] = str(cfg)
+    env["PWD"] = str(tmp_dir)
+    cmd = [opencode_bin, "run", "--archived", "--auto", "--format", "json", "-m", os.environ.get("LJ_HUNTER_MODEL", "opencode-go/deepseek-v4.1-flash"), prompt]
+    try:
+        # Preserve unit-test mockability when `subprocess.run` is patched; in live runs use
+        # temp-file + Job-Object isolated runner (`cli_runner.run_isolated_cli`) so grandchild
+        # server handles can never deadlock `communicate()` on timeout.
+        if getattr(subprocess.run, "__module__", "") != "subprocess":
+            proc = subprocess.run(
+                cmd,
+                cwd=str(tmp_dir),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_sec,
+                check=False,
+            )
+            raw_out = proc.stdout or ""
+        else:
+            from cli_runner import run_isolated_cli  # noqa: E402
+            iso_res = run_isolated_cli(
+                cmd,
+                timeout_sec=timeout_sec,
+                cwd=tmp_dir,
+                extra_env={"OPENCODE_CONFIG": str(cfg), "PWD": str(tmp_dir)},
+            )
+            if iso_res.get("timed_out"):
+                return ["__HUNTER_TIMEOUT__"]
+            raw_out = iso_res.get("stdout") or ""
+        text_chunks: list[str] = []
+        for line in raw_out.splitlines():
+            s = line.strip()
+            if not s or not s.startswith("{"):
+                continue
+            try:
+                ev = json.loads(s)
+            except Exception:
+                continue
+            if ev.get("type") == "text":
+                txt = (ev.get("part") or {}).get("text") or ""
+                if txt:
+                    text_chunks.append(txt)
+        scan_target = "\n".join(text_chunks) if text_chunks else raw_out
+        urls = [
+            u.rstrip(".,;)\"']")
+            for u in re.findall(r"https?://[^\s\"'<>\]\)]+", scan_target)
+            if not is_unsafe_or_forbidden_url(u)
+        ]
+        dedup = list(dict.fromkeys(urls))
+        # Prioritize direct PDF / bitstream URLs ahead of generic HTML landing pages
+        dedup.sort(key=lambda u: (0 if (".pdf" in u.lower() or "/bitstreams/" in u.lower() or "download" in u.lower()) else 1))
+        return dedup[:6]
+    except subprocess.TimeoutExpired:
+        return ["__HUNTER_TIMEOUT__"]
+    except Exception:
+        return []
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def publisher_direct_oa_candidates(doi: str, landing: str = "") -> list[tuple[str, str, int, str, str]]:
+    """Declarative Gold-OA / preprint publisher PDF URL registry (`metapub.FindIt`-style)."""
+    out: list[tuple[str, str, int, str, str]] = []
+    if not doi:
+        return out
+    plos_map = {
+        "pone": "plosone", "pcbi": "ploscompbiol", "pbio": "plosbiology", "pgen": "plosgenetics",
+        "ppat": "plospathogens", "pmed": "plosmedicine", "pntd": "plosntds", "pclm": "climate",
+        "pwat": "water", "pgph": "globalpublichealth", "pstr": "sustainabilitytransformation", "pdig": "digitalhealth",
+    }
+    pm = re.match(r"^10\.1371/journal\.([a-z]+)\.\d+$", doi, re.IGNORECASE)
+    if pm and pm.group(1).lower() in plos_map:
+        out.append((
+            f"https://journals.plos.org/{plos_map[pm.group(1).lower()]}/article/file?id={urllib.parse.quote(doi, safe='')}&type=printable",
+            "plos-direct-oa", 12, "cc-by", "gold",
+        ))
+    # Royal Society (RSOS, Proc B, Phil Trans B, Biol Lett)
+    if re.match(r"^10\.1098/", doi, re.IGNORECASE):
+        out.append((f"https://royalsocietypublishing.org/doi/pdf/{doi}", "royalsoc-direct", 26, "", "gold"))
+    # eLife
+    em = re.match(r"^10\.7554/eLife\.(\d+)", doi, re.IGNORECASE)
+    if em:
+        out.append((f"https://elifesciences.org/articles/{em.group(1)}.pdf", "elife-direct", 26, "cc-by", "gold"))
+    # PeerJ
+    pjm = re.match(r"^10\.7717/peerj\.(\d+)", doi, re.IGNORECASE)
+    if pjm:
+        out.append((f"https://peerj.com/articles/{pjm.group(1)}.pdf", "peerj-direct", 26, "cc-by", "gold"))
+    # bioRxiv / medRxiv
+    if re.match(r"^10\.1101/", doi, re.IGNORECASE):
+        out.append((f"https://www.biorxiv.org/content/{doi}.full.pdf", "biorxiv-direct", 28, "preprint", "green"))
+    # PNAS
+    if re.match(r"^10\.1073/pnas\.", doi, re.IGNORECASE):
+        out.append((f"https://www.pnas.org/doi/pdf/{doi}", "pnas-direct", 56, "", "oa-or-bronze"))
+    safe_doi = urllib.parse.quote(doi, safe="/")
+    if doi.startswith("10.1103/"):
+        out.append((f"https://link.aps.org/pdf/{safe_doi}", "aps-direct", 60, "", ""))
+    if zenodo := re.fullmatch(r"10\.5281/zenodo\.(\d+)", doi, re.I):
+        out.append((f"https://zenodo.org/records/{zenodo[1]}", "zenodo-repo", 28, "", "repository"))
+    if osti := re.fullmatch(r"10\.2172/(\d+)", doi):
+        out.append((f"https://www.osti.gov/servlets/purl/{osti[1]}", "osti-repo", 28, "", "repository"))
+    if doi.startswith("10.1007/"):
+        out.append((f"https://link.springer.com/content/pdf/{safe_doi}.pdf", "springer-direct", 62, "", ""))
+    if doi.startswith("10.1038/"):
+        out.append((f"https://www.nature.com/articles/{safe_doi.split('/', 1)[1]}.pdf", "nature-direct", 64, "", ""))
+    if doi.startswith("10.3389/"):
+        out.append((f"https://www.frontiersin.org/articles/{safe_doi}/pdf", "frontiers-direct", 60, "", ""))
+    if doi.startswith(("10.1017/", "10.3390/")) and not landing:
+        out.append((f"https://doi.org/{safe_doi}", "publisher-doi-landing", 64, "", ""))
+    if landing:
+        if re.search(r"link\.springer\.com/article/", landing, re.I):
+            out.append((f"https://link.springer.com/content/pdf/{doi}.pdf", "springer-direct", 62, "", ""))
+        elif re.search(r"frontiersin\.org/(?:journals/[^/]+/)?articles/", landing, re.I):
+            out.append((landing.rstrip("/") + "/pdf", "frontiers-direct", 60, "cc-by", "gold"))
+        elif re.search(r"mdpi\.com/", landing, re.I):
+            out.append((landing.rstrip("/") + "/pdf", "mdpi-direct", 60, "cc-by", "gold"))
+        elif re.search(r"nature\.com/articles/", landing, re.I):
+            out.append((landing.rstrip("/") + ".pdf", "nature-direct", 64, "", ""))
+    return out
+
+
+def detect_doi_title_mismatch(
+    req_title: str,
+    req_authors_year: str,
+    doi_title: str,
+    doi_authors: list[str] | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Conservative DOI-vs-Title mismatch check (double-gated on title AND first-author surname)."""
+    toks = title_tokens(req_title or "")
+    if len(toks) < 3 or not (doi_title or "").strip():
+        return False, {}
+    norm_doi_title = normalize_text(doi_title)
+    cov = round(sum(1 for t in toks if t in norm_doi_title) / len(toks), 3)
+    surname = extract_author_surname(req_authors_year or "")
+    author_list = [a for a in (doi_authors or []) if a]
+    author_match: bool | None = None
+    if surname and author_list:
+        author_match = surname in normalize_text(" ".join(author_list))
+    is_mismatch = (cov < 0.35 and author_match is False) or (cov < 0.20 and author_match is None)
+    if not is_mismatch:
+        return False, {}
+    return True, {
+        "requested_title": req_title,
+        "doi_actual_title": doi_title,
+        "title_coverage": cov,
+        "author_match": author_match,
+    }
+
+
+def resolve_suggested_doi_by_metadata(
+    title: str,
+    authors_year: str = "",
+    year: str | int | None = None,
+    email: str = "",
+) -> dict[str, Any] | None:
+    """Read-only metadata lookup requiring Title + Author + Year triple agreement before suggesting a DOI."""
+    toks = title_tokens(title or "")
+    if len(toks) < 3:
+        return None
+    surname = extract_author_surname(authors_year or "")
+    yr_str = extract_year(authors_year or "", year)
+    target_yr = int(yr_str) if yr_str.isdigit() else None
+
+    def score_candidate(cand_title: str, cand_authors: list[str], cand_year: int | None, cand_doi: str, venue: str, src: str) -> dict[str, Any] | None:
+        cdoi = clean_doi(cand_doi)
+        if not cdoi or not cand_title:
+            return None
+        nt = normalize_text(cand_title)
+        cov = round(sum(1 for t in toks if t in nt) / len(toks), 3)
+        if cov < 0.65:
+            return None
+        if surname and cand_authors:
+            if surname not in normalize_text(" ".join(cand_authors)):
+                return None
+        if target_yr and cand_year:
+            if abs(int(cand_year) - target_yr) > 1:
+                return None
+        return {
+            "doi": cdoi,
+            "title": cand_title,
+            "venue": venue,
+            "year": cand_year,
+            "title_coverage": cov,
+            "source": src,
+        }
+
+    # 1. OpenAlex title search
+    oa_q = urllib.parse.quote(title[:200])
+    oa_url = f"https://api.openalex.org/works?search={oa_q}&per-page=5"
+    if email:
+        oa_url += f"&mailto={urllib.parse.quote(email)}"
+    st, data, _ = probe_json(oa_url, timeout=18, email=email)
+    if st == 200 and isinstance(data, dict):
+        for w in data.get("results") or []:
+            auths = [((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])]
+            venue = (((w.get("primary_location") or {}).get("source") or {}).get("display_name")) or ""
+            hit = score_candidate(w.get("display_name") or w.get("title") or "", auths, w.get("publication_year"), w.get("doi") or "", venue, "openalex-title")
+            if hit:
+                return hit
+
+    # 2. Crossref title search
+    cr_url = f"https://api.crossref.org/works?query.title={urllib.parse.quote(title[:200])}&rows=5"
+    if surname:
+        cr_url += f"&query.author={urllib.parse.quote(surname)}"
+    st, data, _ = probe_json(cr_url, timeout=18, email=email)
+    if st == 200 and isinstance(data, dict):
+        for m in ((data.get("message") or {}).get("items")) or []:
+            ctitle = (m.get("title") or [""])[0]
+            auths = [f"{a.get('given', '')} {a.get('family', '')}".strip() for a in (m.get("author") or [])]
+            issued = ((m.get("issued") or {}).get("date-parts") or [[None]])[0][0]
+            venue = (m.get("container-title") or [""])[0]
+            hit = score_candidate(ctitle, auths, issued, m.get("DOI") or "", venue, "crossref-title")
+            if hit:
+                return hit
+    return None
+
+
+def discover_title_twin_candidates(
+    title: str,
+    authors_year: str = "",
+    year: str | int | None = None,
+    exclude_doi: str = "",
+    email: str = "",
+) -> list[dict[str, Any]]:
+    """Bounded Title+Author twin search (OpenAlex + OpenAIRE + Semantic Scholar) for green-OA AMs/working papers/grey lit."""
+    toks = title_tokens(title or "")
+    if len(toks) < 3:
+        return []
+    surname = extract_author_surname(authors_year or "")
+    ex_doi = clean_doi(exclude_doi).lower()
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def matches_work(cand_title: str, cand_authors: list[str]) -> bool:
+        if not cand_title:
+            return False
+        nt = normalize_text(cand_title)
+        cov = sum(1 for t in toks if t in nt) / len(toks)
+        if cov < 0.60:
+            return False
+        if surname and cand_authors:
+            return surname in normalize_text(" ".join(cand_authors))
+        return True
+
+    def push(url: str | None, api: str, pri: int, version: str, twin_doi: str = "", lic: str = "", oa_status: str = "green") -> None:
+        if not url:
+            return
+        u = url.strip()
+        if is_unsafe_or_forbidden_url(u):
+            return
+        key = u.split("#")[0]
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({
+            "url": u,
+            "source_api": api,
+            "priority": pri,
+            "version": version or "acceptedVersion",
+            "license": lic,
+            "oa_status": oa_status,
+            "headers": {},
+            "from_twin_search": True,
+            "twin_doi": clean_doi(twin_doi),
+        })
+
+    # 1. OpenAlex title search (captures working papers, institutional repos, & monographs without DOI)
+    oa_url = f"https://api.openalex.org/works?search={urllib.parse.quote(title[:200])}&per-page=5"
+    if email:
+        oa_url += f"&mailto={urllib.parse.quote(email)}"
+    openalex_probe = start_probe(oa_url, timeout=18, email=email)
+    openaire_probe = start_probe(
+        f"https://api.openaire.eu/graph/v3/research-products?mainTitle={urllib.parse.quote(title[:180])}&pageSize=4",
+        timeout=18,
+        email=email,
+    )
+    s2_key = (os.getenv("SEMANTIC_SCHOLAR_API_KEY") or os.getenv("S2_API_KEY") or "").strip()
+    s2_hdrs = {"x-api-key": s2_key} if s2_key else None
+    s2_probe = start_probe(
+        f"https://api.semanticscholar.org/graph/v1/paper/search?query={urllib.parse.quote(title[:180])}&limit=4&fields=title,authors,year,openAccessPdf,externalIds",
+        timeout=18,
+        email=email,
+        headers=s2_hdrs,
+    )
+
+    st, data, _ = finish_probe(openalex_probe)
+    if st == 200 and isinstance(data, dict):
+        for w in data.get("results") or []:
+            auths = [((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])]
+            if not matches_work(w.get("display_name") or w.get("title") or "", auths):
+                continue
+            wdoi = clean_doi(w.get("doi") or "")
+            ver_default = "workingPaper" if (wdoi and ex_doi and wdoi.lower() != ex_doi) else "acceptedVersion"
+            for loc in ([w.get("best_oa_location")] if w.get("best_oa_location") else []) + (w.get("locations") or []):
+                if not isinstance(loc, dict) or not loc.get("is_oa"):
+                    continue
+                u = loc.get("pdf_url") or loc.get("landing_page_url")
+                if u:
+                    is_waf = bool(re.search(r"onlinelibrary\.wiley\.com|sciencedirect\.com|tandfonline\.com", u, re.I))
+                    pri = 66 if is_waf else (50 if loc.get("pdf_url") else 56)
+                    push(u, "openalex-title-twin", pri, loc.get("version") or ver_default, wdoi, loc.get("license") or "", ((w.get("open_access") or {}).get("oa_status")) or "green")
+
+    # 2. OpenAIRE Graph v3 title search
+    st, data, _ = finish_probe(openaire_probe)
+    if st == 200 and isinstance(data, dict):
+        for res in data.get("results") or []:
+            auths = [a.get("fullName") or "" for a in (res.get("authors") or []) if isinstance(a, dict)]
+            if not matches_work(res.get("mainTitle") or "", auths):
+                continue
+            for inst in res.get("instances") or []:
+                access = ((inst.get("accessRight") or {}).get("label") or "").upper()
+                if access and access not in ("OPEN", "UNKNOWN"):
+                    continue
+                for u in inst.get("urls") or []:
+                    if isinstance(u, str):
+                        is_waf = bool(re.search(r"onlinelibrary\.wiley\.com|sciencedirect\.com|tandfonline\.com", u, re.I))
+                        pri = 68 if is_waf else (52 if re.search(r"\.pdf|bitstream|download|pmc", u, re.I) else 57)
+                        push(u, "openaire-title-twin", pri, "acceptedVersion", "", inst.get("license") or "", access.lower() or "green")
+
+    # 3. Semantic Scholar title search
+    st, data, _ = finish_probe(s2_probe)
+    if st == 200 and isinstance(data, dict):
+        for p in data.get("data") or []:
+            auths = [a.get("name") or "" for a in (p.get("authors") or []) if isinstance(a, dict)]
+            if not matches_work(p.get("title") or "", auths):
+                continue
+            oapdf = p.get("openAccessPdf") or {}
+            pdoi = (p.get("externalIds") or {}).get("DOI") or ""
+            if oapdf.get("url"):
+                push(oapdf["url"], "s2-title-twin", 54, "acceptedVersion", pdoi, "", oapdf.get("status") or "green")
+            arx = (p.get("externalIds") or {}).get("ArXiv")
+            if arx:
+                push(f"https://arxiv.org/pdf/{arx}.pdf", "s2-title-arxiv", 48, "submittedVersion", pdoi, "arxiv", "green/arxiv")
+
+    out.sort(key=lambda c: c["priority"])
+    return out[:10]
+
+
+def discover_oa_candidates(
+    doi: str = "",
+    email: str | None = None,
+    known_url: str | None = None,
+    arxiv_id: str | None = None,
+    title: str = "",
+    authors_year: str = "",
+    *,
+    residual: dict | None = None,
+    kind: str = "",
+    year=None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return (metadata, repository-first ordered candidate list)."""
+    doi = clean_doi(doi)
+    meta: dict[str, Any] = {"doi": doi}
+    if title:
+        meta["title"] = title
+    cands: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    email_str = (email or "").strip()
+
+    def add(
+        url: str | None,
+        api: str,
+        priority: int,
+        version: str | None = None,
+        lic: str | None = None,
+        status: str | None = None,
+        headers: dict[str, str] | None = None,
+        twin: dict[str, Any] | None = None,
+    ) -> None:
+        if not url:
+            return
+        u = url.strip()
+        if is_unsafe_or_forbidden_url(u):
+            return
+        key = u.split("#")[0]
+        if key not in seen:
+            seen.add(key)
+            cands.append({
+                "url": u,
+                "source_api": api,
+                "priority": priority,
+                "version": version or "",
+                "license": lic or "",
+                "oa_status": status or "",
+                "headers": headers or {},
+                **({"from_twin_search": True, "twin_doi": twin.get("twin_doi", "")} if twin else {}),
+            })
+
+    if known_url:
+        add(known_url, "explicit-legal-url", 5, version="author-or-repo", status="explicit")
+
+    detected_arxiv = arxiv_id or extract_arxiv_id(doi)
+    if detected_arxiv:
+        meta["arxiv_id"] = detected_arxiv
+        add(f"https://arxiv.org/pdf/{detected_arxiv}.pdf", "arxiv-direct", 10, version="submittedVersion", lic="arxiv", status="green/arxiv")
+        if not doi:
+            clean_aid = re.sub(r"v\d+$", "", detected_arxiv)
+            doi = f"10.48550/arXiv.{clean_aid}"
+            meta["doi"] = doi
+
+    if not doi:
+        if residual is None:
+            for u, src in probe_fatcat_doab_ia(title=title, author=authors_year):
+                add(u, src, 30, version="open-book", status="oa")
+            for tw in discover_title_twin_candidates(title=title, authors_year=authors_year, email=email_str):
+                add(tw["url"], tw["source_api"], tw["priority"], version=tw["version"], lic=tw["license"], status=tw["oa_status"], twin=tw)
+        cands.sort(key=lambda c: c["priority"])
+        return meta, cands
+
+    # Declarative Gold-OA / preprint publisher direct PDF registry (`metapub.FindIt`-style)
+    for pu, papi, ppri, plic, pstat in publisher_direct_oa_candidates(doi):
+        add(pu, papi, ppri, version="publishedVersion", lic=plic, status=pstat)
+
+    # Europe PMC
+    epmc_q = urllib.parse.quote(f'DOI:"{doi}"')
+    oa_url = f"https://api.openalex.org/works/https://doi.org/{urllib.parse.quote(doi, safe='')}"
+    if email_str:
+        oa_url += f"?mailto={urllib.parse.quote(email_str)}"
+    epmc_probe = start_probe(f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={epmc_q}&format=json&resultType=core", email=email_str)
+    openaire_probe = start_probe(f"https://api.openaire.eu/graph/v3/research-products?pid={urllib.parse.quote(doi, safe='')}&pageSize=3", email=email_str)
+    hal_probe = start_probe(f"https://api.archives-ouvertes.fr/search/?q=doiId_s:%22{urllib.parse.quote(doi, safe='')}%22&fl=fileMain_s,files_s&wt=json", email=email_str)
+    use_unpaywall = email_str and (residual is None or not residual.get("oa_urls") or not (
+        residual.get("openalex_id") or residual.get("openalex_hit")) or not openalex_quota_available())
+    unpaywall_probe = start_probe(f"https://api.unpaywall.org/v2/{urllib.parse.quote(doi, safe='')}?email={urllib.parse.quote(email_str)}", email=email_str) if use_unpaywall else None
+    openalex_probe = start_probe(oa_url, email=email_str) if residual is None else None
+    s2_key = (os.getenv("SEMANTIC_SCHOLAR_API_KEY") or os.getenv("S2_API_KEY") or "").strip()
+    s2_hdrs = {"x-api-key": s2_key} if s2_key else None
+    s2_probe = start_probe(f"https://api.semanticscholar.org/graph/v1/paper/DOI:{urllib.parse.quote(doi, safe='')}?fields=openAccessPdf,title,year,venue,externalIds", email=email_str, headers=s2_hdrs) if residual is None else None
+    crossref_probe = start_probe(f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='')}", email=email_str)
+
+    st, data, _ = finish_probe(epmc_probe)
+    if st == 200 and isinstance(data, dict):
+        for rec in ((data.get("resultList") or {}).get("result") or [])[:2]:
+            pmcid = rec.get("pmcid")
+            is_oa = str(rec.get("isOpenAccess", "")).upper() == "Y"
+            if rec.get("title"):
+                meta.setdefault("title", rec["title"])
+            if rec.get("pubYear"):
+                meta.setdefault("year", int(rec["pubYear"]) if str(rec["pubYear"]).isdigit() else rec["pubYear"])
+            if pmcid and is_oa:
+                meta["pmcid"] = pmcid
+                meta["epmc_license"] = rec.get("license") or "pmc-oa"
+                add(f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf", "europepmc-oa", 15, version="publishedVersion", lic=rec.get("license") or "pmc-oa", status="gold/pmc")
+
+    # OpenAIRE Graph v3
+    st, data, _ = finish_probe(openaire_probe)
+    if st == 200 and isinstance(data, dict):
+        for res in data.get("results") or []:
+            if res.get("mainTitle"):
+                meta.setdefault("title", res["mainTitle"])
+            pub_date = res.get("publicationDate") or ""
+            if len(pub_date) >= 4 and pub_date[:4].isdigit():
+                meta.setdefault("year", int(pub_date[:4]))
+            for inst in res.get("instances") or []:
+                access = ((inst.get("accessRight") or {}).get("label") or "").upper()
+                if access and access not in ("OPEN", "UNKNOWN"):
+                    continue
+                lic = inst.get("license") or ""
+                for u in inst.get("urls") or []:
+                    if isinstance(u, str):
+                        is_waf = bool(re.search(r"onlinelibrary\.wiley\.com|sciencedirect\.com|tandfonline\.com", u, re.I))
+                        pri = 65 if is_waf else (20 if re.search(r"\.pdf|bitstream|download|pmc", u, re.I) else 24)
+                        add(u, "openaire-repo", pri, version="publishedVersion", lic=lic, status=access.lower() or "open")
+
+    # HAL Open Archive
+    st, data, _ = finish_probe(hal_probe)
+    if st == 200 and isinstance(data, dict):
+        for doc in ((data.get("response") or {}).get("docs")) or []:
+            if doc.get("fileMain_s"):
+                add(doc["fileMain_s"], "hal-repo", 22, version="acceptedVersion", status="green/hal")
+            for fu in doc.get("files_s") or []:
+                add(fu, "hal-repo", 23, version="acceptedVersion", status="green/hal")
+
+    # Unpaywall
+    if use_unpaywall:
+        st, data, _ = finish_probe(unpaywall_probe)
+        if st == 200 and isinstance(data, dict):
+            if data.get("title"):
+                meta.setdefault("title", data["title"])
+            if data.get("year"):
+                meta.setdefault("year", data["year"])
+            if data.get("journal_name"):
+                meta.setdefault("venue", data["journal_name"])
+            locs = ([data["best_oa_location"]] if data.get("best_oa_location") else []) + (data.get("oa_locations") or [])
+            for loc in locs:
+                if not isinstance(loc, dict):
+                    continue
+                ver = (loc.get("version") or "").lower()
+                host_type = (loc.get("host_type") or "").lower()
+                repo_bonus = 0 if host_type == "repository" else 12
+                pri = 28 + VERSION_RANK.get(ver, 3) + repo_bonus
+                if loc.get("url_for_pdf"):
+                    add(loc["url_for_pdf"], f"unpaywall-{host_type or 'loc'}", pri, loc.get("version"), loc.get("license"), data.get("oa_status"))
+                elif loc.get("url"):
+                    add(loc["url"], "unpaywall-landing", pri + 5, loc.get("version"), loc.get("license"), data.get("oa_status"))
+
+    # OpenAlex
+    st, data, _ = finish_probe(openalex_probe) if openalex_probe else (0, None, None)
+    if st == 200 and isinstance(data, dict):
+        oa_title = data.get("display_name") or data.get("title") or ""
+        if oa_title:
+            meta["doi_resolved_title"] = oa_title
+        meta.setdefault("title", oa_title)
+        meta.setdefault("year", data.get("publication_year"))
+        if "is_retracted" in data and data["is_retracted"] is not None:
+            meta["is_retracted"] = bool(data["is_retracted"])
+            meta["retraction_status"] = "flagged" if meta["is_retracted"] else "checked_clear"
+        auths = data.get("authorships") or []
+        if auths:
+            oa_auths = [a.get("author", {}).get("display_name", "") for a in auths if a.get("author")]
+            meta["doi_resolved_authors"] = oa_auths
+            meta.setdefault("authors", oa_auths)
+        src = ((data.get("primary_location") or {}).get("source")) or {}
+        if src.get("display_name"):
+            meta.setdefault("venue", src["display_name"])
+        oa_status = ((data.get("open_access") or {}).get("oa_status")) or ""
+        best = data.get("best_oa_location") or {}
+        if best.get("pdf_url"):
+            is_waf = bool(re.search(r"onlinelibrary\.wiley\.com|sciencedirect\.com", best["pdf_url"], re.I))
+            add(best["pdf_url"], "openalex-best", 55 if is_waf else 35, best.get("version"), best.get("license"), oa_status)
+        for loc in data.get("locations") or []:
+            if isinstance(loc, dict) and loc.get("is_oa"):
+                u = loc.get("pdf_url") or loc.get("landing_page_url")
+                if u:
+                    is_waf = bool(re.search(r"onlinelibrary\.wiley\.com|sciencedirect\.com", u, re.I))
+                    pri = 58 if is_waf else (38 if loc.get("pdf_url") else 46)
+                    add(u, "openalex-location", pri, loc.get("version"), loc.get("license"), oa_status)
+
+    # Fatcat / DOAB / IA
+    if residual is None:
+        for u, src in probe_fatcat_doab_ia(doi=doi, title=meta.get("title") or title, author=authors_year):
+            add(u, src, 40, version="archive", status="oa")
+
+    # Optional Wiley TDM
+    wiley_token = os.environ.get("WILEY_TDM_TOKEN", "").strip()
+    if wiley_token and re.match(r"^10\.(1002|1111|1046|1890)/", doi, re.I):
+        add(
+            f"https://api.wiley.com/onlinelibrary/tdm/v1/articles/{urllib.parse.quote(doi, safe='')}",
+            "wiley-tdm-api", 42, version="publishedVersion", status="tdm-authorized",
+            headers={"Wiley-TDM-Client-Token": wiley_token, "Accept": "application/pdf"},
+        )
+
+    # Semantic Scholar
+    st, data, _ = finish_probe(s2_probe) if s2_probe else (0, None, None)
+    if st == 200 and isinstance(data, dict):
+        oapdf = data.get("openAccessPdf") or {}
+        if oapdf.get("url"):
+            add(oapdf["url"], "semantic-scholar-oa", 48, status=oapdf.get("status") or "oa")
+        s2_arxiv = (data.get("externalIds") or {}).get("ArXiv")
+        if s2_arxiv:
+            add(f"https://arxiv.org/pdf/{s2_arxiv}.pdf", "s2-arxiv-direct", 11, version="submittedVersion", status="green/arxiv")
+
+    # Crossref TDM & deterministic OA publisher links
+    st, data, _ = finish_probe(crossref_probe)
+    if st == 200 and isinstance(data, dict):
+        m = data.get("message") or {}
+        if m.get("title"):
+            cr_title = (m["title"] or [""])[0]
+            meta.setdefault("doi_resolved_title", cr_title)
+            meta.setdefault("title", cr_title)
+        if m.get("author") and not meta.get("doi_resolved_authors"):
+            meta["doi_resolved_authors"] = [
+                f"{a.get('given', '')} {a.get('family', '')}".strip()
+                for a in (m.get("author") or [])
+                if isinstance(a, dict)
+            ]
+        if m.get("container-title"):
+            meta.setdefault("venue", (m["container-title"] or [""])[0])
+        issued = ((m.get("issued") or {}).get("date-parts") or [[None]])[0][0]
+        if issued:
+            meta.setdefault("year", issued)
+        for lnk in m.get("link") or []:
+            if isinstance(lnk, dict) and (lnk.get("content-type") or "").lower() == "application/pdf":
+                add(lnk.get("URL"), "crossref-pdf-link", 68, version="publishedVersion", status="crossref")
+        landing = ((m.get("resource") or {}).get("primary") or {}).get("URL", "")
+        if landing:
+            meta["landing_url"] = landing
+            for pu, papi, ppri, plic, pstat in publisher_direct_oa_candidates(doi, landing=landing):
+                add(pu, papi, ppri, version="publishedVersion", lic=plic, status=pstat)
+
+    cands.sort(key=lambda c: c["priority"])
+    return meta, cands
+
+
+_standalone_discovery = discover_oa_candidates
+OPENALEX_SELECT = ("id,doi,ids,title,display_name,publication_year,is_retracted,type,open_access,"
+                   "best_oa_location,locations,primary_location,authorships,has_content")
+
+
+def _chunks(values, size):
+    values = list(values)
+    for i in range(0, len(values), size):
+        yield values[i:i+size]
+
+
+def _openalex_hints(work):
+    ids = work.get("ids") or {}
+    locations = [work.get("best_oa_location") or {}, *(work.get("locations") or [])]
+    urls = []
+    pmcid = ids.get("pmcid")
+    arxiv = extract_arxiv_id(work.get("doi"))
+    for loc in locations:
+        url = loc.get("pdf_url") or loc.get("landing_page_url") or ""
+        pmc_match = re.search(r"\bPMC\d+\b", url, re.I)
+        pmcid = pmcid or (pmc_match[0] if pmc_match else None)
+        arxiv = arxiv or (extract_arxiv_id(url) if re.search(r"^https?://(?:export\.)?arxiv\.org/", url) else None)
+        if url and (loc is locations[0] or loc.get("is_oa")):
+            urls.append(dict(url=url, license=loc.get("license"), version=loc.get("version"),
+                             oa_status=(work.get("open_access") or {}).get("oa_status"), pdf=bool(loc.get("pdf_url"))))
+    authors = [(a.get("author") or {}).get("display_name") for a in work.get("authorships") or []]
+    primary = work.get("primary_location") or {}
+    return dict(openalex_id=work.get("id"), pmcid=pmcid, pmid=ids.get("pmid"), arxiv_id=arxiv,
+                has_content=work.get("has_content"), oa_urls=urls, is_retracted=work.get("is_retracted"),
+                is_oa=(work.get("open_access") or {}).get("is_oa"), openalex_hit=True,
+                doi_resolved_title=work.get("display_name") or work.get("title"),
+                doi_resolved_authors=[a for a in authors if a], year=work.get("publication_year"),
+                venue=(primary.get("source") or {}).get("display_name"), landing_url=primary.get("landing_page_url"))
+
+
+def batch_enrich_items(items, email):
+    """Batch registry work before any per-item fallback, preserving manifest hints."""
+    result = [{**i, "discovery_hints": dict(i.get("discovery_hints") or {})} for i in items]
+    dois = {}
+    for item in result:
+        hint = item["discovery_hints"]
+        for key in ("arxiv_id", "pmcid", "pmid"):
+            if item.get(key):
+                hint.setdefault(key, item[key])
+        if doi := clean_doi(item.get("doi")).lower():
+            dois[doi] = hint
+    for chunk in _chunks(sorted(d for d, h in dois.items() if not h.get("openalex_id")), 75):
+        if not openalex_quota_available():
+            break
+        url = _append_query("https://api.openalex.org/works", filter="doi:" + "|".join(chunk),
+                            select=OPENALEX_SELECT, **{"per-page": len(chunk)}, mailto=email)
+        status, payload, _ = http_get_json(url, email=email)
+        if status != 200 or not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            for doi in chunk:
+                if status == 0 or status >= 500 or status == 429 or status == 200:
+                    dois[doi].setdefault("batch_probes", []).append(
+                        ("api.openalex.org", "invalid_response" if status == 200 else "deferred", status))
+            if status == 429:
+                break
+            continue
+        for work in payload["results"]:
+            doi = clean_doi(work.get("doi")).lower() if isinstance(work, dict) else ""
+            if doi in dois:
+                for k, v in _openalex_hints(work).items():
+                    if v is not None and (k not in dois[doi] or dois[doi][k] in (None, "", [])):
+                        dois[doi][k] = v
+    content_available = bool(os.getenv("OPENALEX_API_KEY")) and openalex_quota_available()
+    pending = [d for d, h in sorted(dois.items()) if not (h.get("arxiv_id") or
+               (content_available and (h.get("has_content") or {}).get("pdf") is True) or any(
+                   (c.get("pdf") or str(c.get("url", "")).lower().split("?")[0].endswith(".pdf"))
+                   if isinstance(c, dict) else str(c).lower().split("?")[0].endswith(".pdf")
+                   for c in h.get("oa_urls") or []))]
+    key = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+    if key is None:
+        key = os.getenv("S2_API_KEY")
+    for chunk in _chunks(pending, 500):
+        status, payload, _ = http_get_json(
+            "https://api.semanticscholar.org/graph/v1/paper/batch?fields=title,year,openAccessPdf,externalIds",
+            email=email, headers={"Content-Type": "application/json", **({"x-api-key": key} if key else {})},
+            data=json.dumps({"ids": ["DOI:" + d for d in chunk]}).encode())
+        if status != 200 or not isinstance(payload, list) or len(payload) != len(chunk):
+            if status == 429:
+                break
+            continue
+        for doi, work in zip(chunk, payload):
+            if not isinstance(work, dict):
+                continue
+            ids = work.get("externalIds") or {}
+            if ids.get("DOI") and clean_doi(ids["DOI"]).lower() != doi:
+                continue
+            hint = dois[doi]
+            hint["s2_hit"] = True
+            for k, v in (("arxiv_id", ids.get("ArXiv")), ("pmcid", ids.get("PubMedCentral")), ("pmid", ids.get("PubMed"))):
+                if v and not hint.get(k):
+                    hint[k] = str(v)
+            if url := (work.get("openAccessPdf") or {}).get("url"):
+                hint["oa_urls"] = [*(hint.get("oa_urls") or []), {"url": url, "source_api": "semantic-scholar-oa"}]
+    for field, other in (("pmcid", "pmid"), ("pmid", "pmcid")):
+        by_id = defaultdict(list)
+        for item in result:
+            hint = item["discovery_hints"]
+            if hint.get(field) and not hint.get(other):
+                value = str(hint[field]).rstrip("/").rsplit("/", 1)[-1].upper()
+                if re.fullmatch(r"(?:PMC)?\d+", value):
+                    by_id[("PMC" + value.removeprefix("PMC")) if field == "pmcid" else value].append((item, hint))
+        for chunk in _chunks(sorted(by_id), 200):
+            url = _append_query("https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/",
+                                ids=",".join(chunk), idtype=field, format="json", tool="lj-fetch",
+                                email=email, api_key=os.getenv("NCBI_API_KEY", ""))
+            status, payload, _ = http_get_json(url, email=email)
+            if status != 200 or not isinstance(payload, dict):
+                continue
+            for rec in payload.get("records") or []:
+                for item, hint in by_id.get(str(rec.get(field) or "").upper(), []):
+                    matched_doi = clean_doi(rec.get("doi"))
+                    if matched_doi and item.get("doi") and matched_doi.lower() != clean_doi(item["doi"]).lower():
+                        continue
+                    if rec.get(other):
+                        hint[other] = str(rec[other])
+                    if matched_doi and not item.get("doi"):
+                        item["doi"] = matched_doi
+    return result
+
+
+def interleave_by_prefix(items):
+    groups = defaultdict(deque)
+    for i in items:
+        groups[clean_doi(i.get("doi")).lower().split("/", 1)[0]].append(i)
+    pending = deque(groups.values())
+    while pending:
+        group = pending.popleft()
+        yield group.popleft()
+        if group:
+            pending.append(group)
+
+
+def _candidate(url, api, priority, *, version="", license="", oa_status="", headers=None, primary=False):
+    return dict(url=url, source_api=api, priority=priority, version=version or "", license=license or "",
+                oa_status=oa_status or "", headers=headers or {}, primary=primary)
+
+
+_CN_PREFIXES = {"10.1360", "10.11834", "10.13343", "10.17521", "10.5846", "10.11674", "10.18307"}
+
+
+class _CitationPDF(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.pdf = ""
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "meta" and (fields.get("name") or "").lower() == "citation_pdf_url":
+            self.pdf = fields.get("content") or ""
+
+
+def probe_cn_oa_pdf(doi):
+    """Read the public DOI landing page once. Never execute challenge scripts."""
+    url = "https://doi.org/" + urllib.parse.quote(doi, safe="/")
+    response = transport().download_stream(url, max_bytes=2*1024*1024, timeout=TIMEOUT,
+                                           url_validator=public_url_validator)
+    raw = response.preview.decode("utf-8", errors="replace")
+    cls = classify_html(raw, response.status, str(response.headers))
+    if response.error or response.status != 200 or cls != "landing-html":
+        return None, response.status if response.status in (403, 429) else cls
+    parser = _CitationPDF()
+    parser.feed(raw)
+    pdf = urllib.parse.urljoin(response.url, parser.pdf) if parser.pdf else ""
+    return (pdf if pdf and not is_unsafe_or_forbidden_url(pdf) else None), response.status
+
+
+def _publisher_candidates(doi, meta):
+    for url, api, pri, lic, status in publisher_direct_oa_candidates(doi, meta.get("landing_url") or ""):
+        yield _candidate(url, api, pri, primary=not api.endswith("-repo"), license=lic,
+                         oa_status=status, version="publishedVersion")
+    key = os.getenv("ELSEVIER_API_KEY")
+    if key and doi.startswith("10.1016/"):
+        yield _candidate("https://api.elsevier.com/content/article/doi/" + urllib.parse.quote(doi, safe=""),
+                         "elsevier-tdm-api", 42, headers={"X-ELS-APIKey": key, "Accept": "application/pdf, application/xml"},
+                         oa_status="tdm-authorized", primary=True, version="publishedVersion")
+    key = os.getenv("SPRINGER_API_KEY") or os.getenv("SPRINGER_OA_API_KEY")
+    if key and doi and (meta.get("is_oa") or doi.startswith(("10.1007/", "10.1038/", "10.1186/"))):
+        yield _candidate(_append_query("https://api.springernature.com/openaccess/jats", q="doi:"+doi, api_key=key),
+                         "springer-tdm-api", 42, headers={"Accept": "application/xml"},
+                         oa_status="tdm-authorized", primary=True, version="publishedVersion")
+    key = os.getenv("WILEY_TDM_TOKEN")
+    if key and re.match(r"^10\.(1002|1111|1046|1890)/", doi, re.I):
+        yield _candidate("https://api.wiley.com/onlinelibrary/tdm/v1/articles/" + urllib.parse.quote(doi, safe=""),
+                         "wiley-tdm-api", 42, headers={"Wiley-TDM-Client-Token": key, "Accept": "application/pdf"},
+                         oa_status="tdm-authorized", primary=True, version="publishedVersion")
+    if doi.split("/", 1)[0] == "10.1177":
+        yield _candidate("https://journals.sagepub.com/doi/pdf/" + urllib.parse.quote(doi, safe="/"),
+                         "sage-direct", 63, primary=True, version="publishedVersion")
+
+
+def _fast_candidates(item, *, dry_run=False):
+    hint = item.get("discovery_hints") or {}
+    doi = clean_doi(item.get("doi"))
+    meta = dict(hint, doi=doi)
+    result = []
+    raw_aid = item.get("arxiv_id") or hint.get("arxiv_id") or extract_arxiv_id(doi) or ""
+    aid = extract_arxiv_id(raw_aid) or raw_aid.strip().removeprefix("arXiv:")
+    if aid and re.fullmatch(r"(?:[a-zA-Z][a-zA-Z0-9.-]*/)?\d{4}(?:\.\d{4,5}|\d{3})(?:v\d+)?", aid):
+        meta["arxiv_id"] = aid
+        meta["doi"] = doi or "10.48550/arXiv." + re.sub(r"v\d+$", "", aid)
+        if not dry_run and (url := resolve_arxiv_gcs_pdf(aid)):
+            result.append(_candidate(url, "arxiv-gcs", 8, version="submittedVersion", oa_status="green/arxiv"))
+        result.append(_candidate(f"https://export.arxiv.org/pdf/{aid}.pdf", "arxiv-direct", 10,
+                                 version="submittedVersion", oa_status="green/arxiv"))
+    if pmcid := re.search(r"PMC\d+|\b\d+\b", str(hint.get("pmcid") or "").upper().rstrip("/").rsplit("/", 1)[-1]):
+        meta["pmcid"] = "PMC" + pmcid[0].removeprefix("PMC")
+        assets = {} if dry_run else resolve_pmc_s3_assets(meta["pmcid"])
+        meta["pmc_assets"] = assets
+        if assets.get("pdf"):
+            result.append(_candidate(assets["pdf"], "pmc-s3-pdf", 9, oa_status="gold/pmc", version="pmc-record"))
+    work_id = str(hint.get("openalex_id") or "").rstrip("/").rsplit("/", 1)[-1]
+    if ((hint.get("has_content") or {}).get("pdf") is True and re.fullmatch(r"W\d+", work_id)
+            and (key := os.getenv("OPENALEX_API_KEY")) and openalex_quota_available()):
+        url = _append_query(f"https://content.openalex.org/works/{work_id}.pdf", api_key=key)
+        result.append(_candidate(url, "openalex-content", 14, oa_status="openalex-content"))
+    if url := item.get("known_oa_url"):
+        result.append(_candidate(url, "explicit-legal-url", 5, version="author-or-repo", oa_status="explicit"))
+    for record in hint.get("oa_urls") or []:
+        rec = record if isinstance(record, dict) else {"url": record}
+        if rec.get("url"):
+            result.append(_candidate(rec["url"], rec.get("source_api", "openalex-batch"), 34,
+                                     license=rec.get("license"), version=rec.get("version"), oa_status=rec.get("oa_status")))
+    meta.setdefault("title", hint.get("doi_resolved_title"))
+    meta.setdefault("authors", hint.get("doi_resolved_authors") or [])
+    if hint.get("is_retracted") is not None:
+        meta["retraction_status"] = "flagged" if hint["is_retracted"] else "checked_clear"
+    return meta, sorted(result, key=lambda c: c["priority"])
+
+
+def run_pdf_to_md(pdf_path: Path, meta: dict[str, Any], overwrite: bool = False) -> bool:
+    try:
+        from pdf_to_md import convert_one  # noqa: E402
+
+        res = convert_one(pdf_path, meta, overwrite=overwrite, engine="pymupdf", ocr_mode="auto")
+        return res.get("status") in ("converted", "skipped")
+    except Exception as exc:
+        print(f"[WARN]  pdf_to_md failed for {pdf_path.name}: {exc}", file=sys.stderr)
+        return False
+
+
+@boundary
+def main(argv: list[str] | None = None) -> int:
+    apply_cpu_guard()
+    ap = argparse.ArgumentParser(description="Fetch & verify legal OA full texts with dual-axis PDF verification (`lj-fetch` v3.0).")
+    ap.add_argument("--manifest", help="JSON manifest file ({slug, doi?, arxiv_id?, title?, authors_year?, venue?, known_oa_url?})")
+    ap.add_argument("--doi", action="append", default=[], help="Single DOI (repeatable)")
+    ap.add_argument("--arxiv", action="append", default=[], help="Single arXiv ID (repeatable)")
+    ap.add_argument("--wanted-note", action="append", default=[], help="Read unchecked items from a *wanted*.md file (repeatable)")
+    ap.add_argument("--scan-inbox", action="store_true", help="Scan all *wanted*.md files in --inbox-dir and deduplicate by DOI")
+    ap.add_argument("--inbox-dir", default=default_inbox_dir(), help="Inbox directory for --scan-inbox")
+    ap.add_argument("--out-dir", default=default_papers_dir(), help="Target private papers dir (default: $LJ_PAPERS_DIR or ./papers)")
+    ap.add_argument("--wanted-out", default="", help="Optional path to write remaining unresolved _wanted.md")
+    ap.add_argument("--hunter", choices=["off", "auto", "deepseek", "deepseek-api", "deepseek-deep"], default="off", help="Optional isolated DeepSeek repository URL hunter (prefers official Search API when DEEPSEEK_API_KEY is set)")
+    ap.add_argument("--workers", type=int, default=min(12, recommended_io_workers()), help="Parallel workers for OA discovery and download")
+    ap.add_argument("--hunter-workers", type=int, default=4, help="Parallel workers for Phase 2 DeepSeek repository hunting (default: 4)")
+    ap.add_argument("--hunter-max-items", type=int, default=10, help="Hard cap on unresolved paper items sent to DeepSeek hunter per run (default: 10; 0 = unlimited)")
+    ap.add_argument("--hunter-timeout", type=int, default=45, help="Per-item hard timeout in seconds for DeepSeek repository hunter (default: 45)")
+    ap.add_argument("--hunt-books", action="store_true", help="Allow DeepSeek hunter to query unresolved kind=='book' monographs (default: skipped after deterministic OA/DOAB check)")
+    ap.add_argument("--hunter-only", action="store_true", help="Skip Stage 1-1.5 9-source API cascade and run parallel DeepSeek hunting directly")
+    ap.add_argument("--max-retries", type=int, default=2, help="Legacy retry budget; incomplete discovery remains resumable")
+    ap.add_argument("--email", default=os.environ.get("UNPAYWALL_EMAIL", ""), help="Polite-pool email for Unpaywall/OpenAlex")
+    ap.add_argument("--limit", type=int, default=0, help="Optional cap on number of papers processed")
+    ap.add_argument("--dry-run", action="store_true", help="Probe APIs and print ordered candidates without downloading")
+    ap.add_argument("--convert", action="store_true", help="Convert newly verified PDFs to page-anchored Markdown immediately")
+    ap.add_argument("--jats-fallback", action="store_true", default=True, help="Allow Europe PMC JATS XML structured fallback when OA PDF fails")
+    ap.add_argument("--no-jats-fallback", action="store_false", dest="jats_fallback", help="Disable JATS XML fallback")
+    ap.add_argument("--open-wanted", action="store_true", help="Open remaining unresolved DOIs in desktop browser (max 10 tabs)")
+    ap.add_argument("--open-waf", action="store_true", help="Open only waf_blocked (e.g. HAL Anubis) direct URLs in desktop browser (max 10 tabs)")
+    ap.add_argument("--accept-doi-correction", action="store_true", help="Explicitly allow retrying with verified suggested_doi when DOI-vs-Title mismatch is detected (still logs doi_corrected_from)")
+    ap.add_argument("--force", action="store_true", help="Re-download even if verified <slug>.pdf already exists")
+    ap.add_argument("--overwrite", action="store_true", help="Overwrite existing .md files when --convert is set")
+    ap.add_argument("--fetch-si", action="store_true", help="Fetch verified public PMC supplementary PDFs")
+    ap.add_argument("--emit-zotero-batches", action="store_true", help="With --wanted-out, export unresolved DOIs in batches of 50")
+    external_args(ap, agents=True)
+    args = ap.parse_args(argv)
+
+    require_external(args, agent=args.hunter != "off")
+    if args.hunter_only and args.hunter == "off":
+        ap.error("--hunter-only requires an enabled hunter")
+    email = (args.email or "").strip()
+    if not email:
+        print("[INFO]  UNPAYWALL_EMAIL not set; skipping Unpaywall API.", file=sys.stderr)
+
+    items: list[dict[str, Any]] = []
+    if args.manifest:
+        raw = public_json(Path(args.manifest).read_bytes())
+        rows = raw if isinstance(raw, list) else raw.get("papers", [])
+        if any(not isinstance(row, dict) or row.get("wanted_note") for row in rows):
+            raise Denied()
+        items.extend(rows)
+    for wn in args.wanted_note:
+        wp = Path(wn)
+        if wp.exists():
+            items.extend(parse_wanted_note(wp, for_remote=True))
+    if args.scan_inbox:
+        inbox = Path(args.inbox_dir)
+        if inbox.is_dir():
+            for wp in sorted(inbox.glob("*wanted*.md")):
+                items.extend(parse_wanted_note(wp, for_remote=True))
+    for d in args.doi:
+        items.append({"doi": clean_doi(d)})
+    for a in args.arxiv:
+        items.append({"arxiv_id": a.strip()})
+
+    t_fetch_start = time.monotonic()
+    deduped: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    seen_slugs: set[str] = set()
+    for it in items:
+        key = (clean_doi(it.get("doi") or "").lower()) or (it.get("arxiv_id") or "").lower() or (it.get("slug") or "").lower()
+        if key and key in seen_keys:
+            continue
+        if key:
+            seen_keys.add(key)
+        it_copy = dict(it)
+        raw_slug = (it_copy.get("slug") or "").strip()
+        if raw_slug:
+            if re.search(r'[<>:"/\\|?*\x00-\x1f]', raw_slug) or raw_slug in {".", ".."}:
+                raise Denied()
+            base_slug = raw_slug
+            suffix_n = 2
+            while raw_slug.lower() in seen_slugs:
+                raw_slug = f"{base_slug}-{suffix_n}"
+                suffix_n += 1
+            seen_slugs.add(raw_slug.lower())
+            it_copy["slug"] = raw_slug
+        deduped.append(it_copy)
+    items = deduped[: args.limit] if (args.limit and args.limit > 0) else deduped
+
+    if not items:
+        print("No inputs given. Pass --manifest, --wanted-note, --scan-inbox, --doi, or --arxiv.", file=sys.stderr)
+        return 2
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rejected_dir = out_dir / "_rejected"
+    review_dir = out_dir / "_needs_review"
+    acq_dir = out_dir / "_acquisition"
+    acq_dir.mkdir(parents=True, exist_ok=True)
+    state_store = FetchStateStore(acq_dir / "fetch-state.json", defer_json_flush=True)
+    try:
+        with ExitStack() as converters:
+            return _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_dir,
+                                    state_store, t_fetch_start, converters)
+    finally:
+        state_store.flush()
+
+
+def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_dir, state_store, t_fetch_start, converters):
+    ledger = out_dir / "_provenance.jsonl"
+    today = dt.date.today().isoformat()
+
+    fetched: list[dict[str, Any]] = []
+    si_saved: list[dict[str, Any]] = []
+    review_saved: list[dict[str, Any]] = []
+    jats_saved: list[dict[str, Any]] = []
+    existing: list[dict[str, Any]] = []
+    doi_mismatches: list[dict[str, Any]] = []
+    needs_review: list[dict[str, Any]] = []
+    retry_pending: list[dict[str, Any]] = []
+    wanted: list[dict[str, Any]] = []
+    converter = None
+    conversion_jobs = []
+    conversion_failures = 0
+    conversion_budget = recommended_pdf_workers()
+    isolated_conversion = False
+
+    conversion_lock = threading.Lock()
+
+    def drain_conversions():
+        nonlocal converter, conversion_failures
+        with conversion_lock:
+            cur_converter = converter
+            cur_jobs = list(conversion_jobs)
+            conversion_jobs.clear()
+            converter = None
+            if cur_converter is not None:
+                converters.pop_all()  # The generation will be joined explicitly below.
+        if cur_converter is None:
+            if cur_jobs:
+                from pdf_to_md import convert_batch_isolated
+
+                try:
+                    results = convert_batch_isolated([(p, m, False) for p, m in cur_jobs],
+                                                     overwrite=args.overwrite)
+                    with conversion_lock:
+                        conversion_failures += sum(r["status"] == "failed" for r in results)
+                    for result in results:
+                        if result["status"] == "failed":
+                            print(f"[CONV-FAIL] {result['slug']}: {result['error']}", file=sys.stderr)
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    with conversion_lock:
+                        conversion_failures += len(cur_jobs)
+                    print(f"[CONV-FAIL] Isolated generation: {type(exc).__name__}", file=sys.stderr)
+            return
+        cur_converter.shutdown(wait=True)
+        failed_here = 0
+        for path, job in cur_jobs:
+            try:
+                if not job.result():
+                    failed_here += 1
+            except (Exception, SystemExit) as exc:
+                failed_here += 1
+                print(f"[CONV-FAIL] {path.name}: {type(exc).__name__}", file=sys.stderr)
+        if failed_here:
+            with conversion_lock:
+                conversion_failures += failed_here
+
+    def enqueue(pair):
+        nonlocal converter, isolated_conversion
+        if not (args.convert and not args.dry_run):
+            return False
+        with conversion_lock:
+            if converter is None and not isolated_conversion:
+                try:
+                    converter = converters.enter_context(
+                        concurrent.futures.ProcessPoolExecutor(**pdf_pool_options(conversion_budget)))
+                except OSError:
+                    isolated_conversion = True
+                    print("[PDF] Process-pool IPC unavailable; using bounded serial children.", file=sys.stderr)
+            if isolated_conversion:
+                conversion_jobs.append(pair)
+            else:
+                conversion_jobs.append((pair[0], converter.submit(run_pdf_to_md, *pair, overwrite=args.overwrite)))
+            return len(conversion_jobs) >= 20
+
+    state_lock = threading.Lock()
+    publisher_breaker = PublisherCircuitBreaker()
+    publisher_locks = defaultdict(threading.Lock)
+    wiley_next = 0.
+    sage_next = 0.
+    default_pipeline = discover_oa_candidates is _standalone_discovery
+
+    def _save_xml(ctx, jres, candidate=None):
+        item, meta = ctx["item"], ctx["meta"]
+        doi, slug = ctx["doi"], ctx["slug"]
+        rec = {
+            "slug": slug, "doi": doi, "pmcid": meta.get("pmcid") or "", "source_format": "jats_xml",
+            "is_retracted": meta.get("is_retracted"), "retraction_status": meta.get("retraction_status", "unknown"),
+            "title": ctx["title"], "authors_year": ctx["authors_year"], "venue": ctx["venue"],
+            "md_file": Path(jres["md_path"]).name, "xml_sha256": jres["xml_sha256"],
+            "sections": jres["sections"], "source_url": jres["source_url"], "source_api": jres["source_api"],
+            "oa_status": candidate["oa_status"] if candidate else "gold/pmc",
+            "version": "pmc-record" if jres["source_api"] == "pmc-s3-xml" else "publishedVersion",
+            "license": candidate["license"] if candidate else meta.get("epmc_license") or "",
+            "retrieval_status": "fetched_jats", "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "redistribution_note": "Structured full-text XML (no physical PDF page anchors).",
+        }
+        _fetch_supplements(ctx)
+        with state_lock:
+            append_provenance(ctx["item_ledger"], rec)
+            state_store.update(ctx["state_key"], "fetched_jats", slug=slug, doi=doi, title=ctx["title"],
+                               attempts=ctx["attempts"], artifact_path=jres["md_path"], si_paths=ctx["si_paths"],
+                               sha256=jres["xml_sha256"])
+            if item.get("wanted_note") and not ctx["doi_corrected_from"]:
+                atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
+            jats_saved.append(rec)
+        ctx["saved"] = True
+        print(f"[JATS]  {slug}.md <- {rec['source_api']} ({jres['sections']} sections)")
+
+    def _try_jats(ctx):
+        meta = ctx["meta"]
+        if args.jats_fallback and meta.get("pmcid"):
+            pmcid = meta["pmcid"]
+            if ctx.get("jats_attempted") == pmcid:
+                return False
+            ctx["jats_attempted"] = pmcid
+            res = fetch_jats_xml_markdown(pmcid, {**ctx["item"], **meta, "title": ctx["title"],
+                                          "authors_year": ctx["authors_year"], "venue": ctx["venue"], "doi": ctx["doi"]},
+                                          ctx["target_dir"], ctx["slug"], email=email)
+            if res:
+                _save_xml(ctx, res)
+                return True
+        return False
+
+    def _fetch_supplements(ctx):
+        if not args.fetch_si:
+            return
+        for url in (ctx["meta"].get("pmc_assets") or {}).get("supplementary_pdfs", [])[:20]:
+            temp = ctx["target_dir"] / f".{ctx['slug']}.{os.getpid()}.{threading.get_ident()}.si.tmp"
+            _probe_state.pdf_destination = temp
+            try:
+                data, outcome, _, _ = try_download_pdf(url)
+                if outcome != "ok":
+                    continue
+                if isinstance(data, bytes):
+                    temp.write_bytes(data)
+                v = _validate_local_pdf(temp, title=ctx["title"], doi=ctx["doi"], authors_year=ctx["authors_year"],
+                                 year=ctx["year"], kind=ctx["kind"], facts=data if isinstance(data, PdfFacts) else None)
+                if v["status"] == "verified-si":
+                    ctx["si_count"] += 1
+                    dest = ctx["target_dir"] / f"{ctx['slug']}-si-{ctx['si_count']}.pdf"
+                    os.replace(temp, dest)
+                    ctx["si_paths"].append(str(dest))
+                    row = dict(slug=ctx["slug"], doi=ctx["doi"], si_path=str(dest), source_url=redact_source_url(url),
+                               source_api="pmc-s3-si", sha256=v["sha256"], role="supplement", oa_status="gold/pmc")
+                    with state_lock:
+                        si_saved.append(row)
+                        append_provenance(ctx["item_ledger"], row)
+            finally:
+                _probe_state.pdf_destination = None
+                temp.unlink(missing_ok=True)
+
+    def _try_candidate_list(ctx: dict[str, Any], max_extra: int = 28) -> bool:
+        nonlocal wiley_next, sage_next
+        expanded_cands: list[dict[str, Any]] = ctx["expanded_cands"]
+        tried_urls: set[str] = ctx["tried_urls"]
+        attempts: list[str] = ctx["attempts"]
+        failure_classes: list[str] = ctx["failure_classes"]
+        waf_urls: list[str] = ctx["waf_urls"]
+        si_paths: list[str] = ctx["si_paths"]
+        review_paths: list[str] = ctx["review_paths"]
+        target_dir: Path = ctx["target_dir"]
+        pdf_path: Path = ctx["pdf_path"]
+        item_ledger: Path = ctx["item_ledger"]
+        slug: str = ctx["slug"]
+        doi: str = ctx["doi"]
+        arxiv_id: str = ctx["arxiv_id"]
+        title: str = ctx["title"]
+        authors_year: str = ctx["authors_year"]
+        year = ctx["year"]
+        venue: str = ctx["venue"]
+        kind: str = ctx["kind"]
+        meta: dict[str, Any] = ctx["meta"]
+        item: dict[str, Any] = ctx["item"]
+        doi_corrected_from: str = ctx["doi_corrected_from"]
+        state_key: str = ctx["state_key"]
+
+        idx = ctx["idx"]
+        limit = idx + max_extra
+        while idx < len(expanded_cands) and idx < limit:
+            cand = expanded_cands[idx]
+            idx += 1
+            u = cand["url"]
+            if u in tried_urls:
+                continue
+            tried_urls.add(u)
+            if is_unsafe_or_forbidden_url(u):
+                continue
+            source = cand["source_api"]
+            primary = cand.get("primary", False)
+            prefix = doi.lower().split("/", 1)[0] or urllib.parse.urlsplit(u).hostname
+            if source == "openalex-content" and not openalex_quota_available():
+                continue
+
+            tmp_pdf = target_dir / f".{slug}.{os.getpid()}.{threading.get_ident()}.tmp.pdf"
+            _probe_state.pdf_destination = tmp_pdf
+            _probe_state.download_status = 0
+            try:
+                lock_key = "wiley-tdm-api" if source == "wiley-tdm-api" else prefix
+                with (publisher_locks[lock_key] if primary else nullcontext()):
+                    if primary and not publisher_breaker.available(prefix):
+                        attempts.append(f"{source}: publisher cooldown")
+                        continue
+                    if source == "wiley-tdm-api" and time.monotonic() < wiley_next:
+                        attempts.append(f"{source}: quota cooldown")
+                        continue
+                    if source == "sage-direct":
+                        try:
+                            from zoneinfo import ZoneInfo
+                            hour = dt.datetime.now(ZoneInfo("America/New_York")).hour
+                        except (ImportError, KeyError):
+                            hour = (dt.datetime.now(dt.timezone.utc).hour - 5) % 24
+                        time.sleep(max(0., sage_next - time.monotonic()))
+                        sage_next = time.monotonic() + (2. if 8 <= hour < 19 else .5)
+                    download_options = dict(referer=meta.get("landing_url") or (f"https://doi.org/{doi}" if doi else ""),
+                                            extra_headers=cand.get("headers") or None)
+                    if primary:
+                        download_options["retry_429"] = False
+                    data, fclass, detail, scraped = try_download_pdf(u, **download_options)
+                    status = _probe_state.download_status
+                    if primary and (status or fclass in ("waf-html", "rate-limited", "ok", "tdm-xml")):
+                        publisher_breaker.record(prefix, status if status in (403, 429) else fclass)
+                    if source == "wiley-tdm-api" and status == 500:
+                        wiley_next = time.monotonic() + 1800
+            finally:
+                _probe_state.pdf_destination = None
+            attempts.append(f"{cand['source_api']}: {detail}")
+            if fclass == "tdm-xml":
+                try:
+                    if args.jats_fallback and tmp_pdf.stat().st_size <= 25*1024*1024:
+                        xml = render_xml_markdown(tmp_pdf.read_bytes(), {**meta, "title": title, "doi": doi,
+                            "authors_year": authors_year, "venue": venue}, target_dir, slug, u, source)
+                        if xml:
+                            _save_xml(ctx, xml, cand)
+                            ctx["idx"] = idx
+                            return True
+                finally:
+                    tmp_pdf.unlink(missing_ok=True)
+                failure_classes.append("rejected")
+                continue
+            if fclass != "ok":
+                tmp_pdf.unlink(missing_ok=True)
+                failure_classes.append(fclass)
+                log_url = redact_source_url(u)
+                if fclass == "waf-html" and log_url not in waf_urls and not cand.get("headers") and log_url == u:
+                    waf_urls.append(log_url)
+                for su in (() if source == "cn-citation-pdf" or cand.get("headers") else scraped):
+                    if su not in tried_urls:
+                        expanded_cands.insert(
+                            idx,
+                            {
+                                "url": su, "source_api": f"{cand['source_api']}+scrape",
+                                "priority": cand["priority"] + 1, "version": cand.get("version", ""),
+                                "license": cand.get("license", ""), "oa_status": cand.get("oa_status", ""),
+                                "headers": {}, "from_twin_search": cand.get("from_twin_search", False),
+                                "twin_doi": cand.get("twin_doi", ""),
+                                "primary": primary and urllib.parse.urlsplit(su).hostname == urllib.parse.urlsplit(u).hostname,
+                            },
+                        )
+                continue
+
+            facts = data if isinstance(data, PdfFacts) else None
+            if facts is None:
+                tmp_pdf.write_bytes(data)
+            v = _validate_local_pdf(tmp_pdf, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind, facts=facts)
+
+            if v["status"] == "verified":
+                os.replace(tmp_pdf, pdf_path)
+                _fetch_supplements(ctx)
+                digest = v["sha256"]
+                ver_str = (cand.get("version") or "").strip()
+                is_non_vor = bool(cand.get("from_twin_search")) or (ver_str.lower() in ("acceptedversion", "accepted", "submittedversion", "submitted", "workingpaper", "repository"))
+                rec = {
+                    "slug": slug,
+                    "doi": doi,
+                    "vor_doi": doi,
+                    "doi_corrected_from": doi_corrected_from,
+                    "twin_doi": cand.get("twin_doi") or "",
+                    "arxiv_id": arxiv_id or "",
+                    "pmcid": meta.get("pmcid") or "",
+                    "source_format": "pdf",
+                    "role": v["role"],
+                    "is_retracted": meta.get("is_retracted", None),
+                    "retraction_status": meta.get("retraction_status", "unknown"),
+                    "title": title,
+                    "authors_year": authors_year,
+                    "venue": venue,
+                    "pdf_file": pdf_path.name,
+                    "pages": v["pages"],
+                    "sha256": digest,
+                    "bytes": v["bytes"],
+                    "source_url": redact_source_url(u),
+                    "source_api": cand["source_api"],
+                    "oa_status": cand["oa_status"],
+                    "version": ver_str or ("acceptedVersion" if is_non_vor else "publishedVersion"),
+                    "pagination_differs_from_vor": is_non_vor,
+                    "license": cand["license"],
+                    "retrieval_status": "verified_main",
+                    "verification": {"status": v["status"], "role": v["role"], "doi_found": v["doi_found"], "title_coverage": v["title_coverage"]},
+                    "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "redistribution_note": "Local research copy only; OA access does not grant public redistribution unless license permits.",
+                }
+                should_drain = False
+                with state_lock:
+                    append_provenance(item_ledger, rec)
+                    state_store.update(state_key, "verified_main", slug=slug, doi=doi, title=title, attempts=attempts, artifact_path=str(pdf_path), si_paths=si_paths, sha256=digest)
+                    if item.get("wanted_note") and not doi_corrected_from:
+                        atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
+                    fetched.append({**rec, "pdf_path": str(pdf_path)})
+                    if args.convert:
+                        should_drain = enqueue((pdf_path, {**item, **meta, **rec}))
+                if should_drain:
+                    drain_conversions()
+                print(f"[OK]    {slug}.pdf <- {cand['source_api']} ({v['pages']}p, role={v['role']}, ver={rec['version']}, {v['bytes']:,} bytes)")
+                ctx["idx"] = idx
+                ctx["saved"] = True
+                return True
+
+            if v["status"] == "verified-review":
+                rev_dest = target_dir / f"{slug}-peer-review.pdf"
+                os.replace(tmp_pdf, rev_dest)
+                review_paths.append(str(rev_dest))
+                attempts.append(f"{cand['source_api']}: saved standalone peer review -> {rev_dest.name}")
+                with state_lock:
+                    review_saved.append({"slug": slug, "doi": doi, "review_path": str(rev_dest), "pages": v["pages"], "source_url": redact_source_url(u)})
+                print(f"[REV]   {rev_dest.name} saved separately ({v['pages']}p); continuing hunt for main article...")
+                continue
+
+            if v["status"] == "verified-si":
+                ctx["si_count"] += 1
+                si_dest = target_dir / f"{slug}-si-{ctx['si_count']}.pdf"
+                os.replace(tmp_pdf, si_dest)
+                si_paths.append(str(si_dest))
+                attempts.append(f"{cand['source_api']}: saved standalone supplement -> {si_dest.name}")
+                with state_lock:
+                    si_saved.append({"slug": slug, "doi": doi, "si_path": str(si_dest), "pages": v["pages"], "source_url": redact_source_url(u)})
+                print(f"[SI]    {si_dest.name} saved separately ({v['pages']}p); continuing hunt for main article...")
+                continue
+
+            if v["status"] == "needs-review":
+                review_dir.mkdir(parents=True, exist_ok=True)
+                dest = review_dir / f"{slug}.pdf"
+                os.replace(tmp_pdf, dest)
+                attempts.append(f"{cand['source_api']}: needs-review ({v['reason']})")
+                failure_classes.append("needs-review")
+                if v.get("doi_found") and v.get("title_coverage") is not None and v["title_coverage"] < 0.20 and not v.get("author_found"):
+                    attempts.append(f"runtime-doi-mismatch-suspect: PDF embeds {doi} with title_coverage={v['title_coverage']}")
+                ctx["review_item"] = {
+                    "slug": slug, "doi": doi, "title": title, "path": str(dest),
+                    "reason": v["reason"], "source_api": cand["source_api"], "source_url": redact_source_url(u),
+                }
+                continue
+
+            rejected_dir.mkdir(parents=True, exist_ok=True)
+            os.replace(tmp_pdf, rejected_dir / f"{slug}.{re.sub(r'[^a-z0-9_-]+', '-', cand['source_api'])}.pdf")
+            attempts.append(f"{cand['source_api']}: rejected ({v['reason']})")
+            failure_classes.append("wrong-article" if "wrong-article" in v["reason"] else "truncated-no-eof")
+
+        ctx["idx"] = idx
+        return False
+
+    def _stage0(item):
+        if args.force or args.dry_run:
+            return False
+        doi = clean_doi(item.get("doi"))
+        kind = item.get("kind") or "paper"
+        title = item.get("title") or ""
+        authors_year = item.get("authors_year") or ""
+        year = item.get("year")
+        target_dir = out_dir.parent / "books" if kind == "book" and out_dir.name == "papers" and (out_dir.parent / "books").is_dir() else out_dir
+        computed = slugify_paper(year, (authors_year or (item.get("authors") or ["anon"])[0]).split()[0],
+                                 title or item.get("arxiv_id") or doi)
+        key = doi.lower() if doi else (item.get("slug") or computed).lower()
+        receipt = state_store.get(key) or {}
+        for slug in dict.fromkeys(filter(None, (item.get("slug"), receipt.get("slug"), computed))):
+            if Path(slug).name != slug or "/" in slug or chr(92) in slug:
+                continue
+            local = target_dir / f"{slug}.pdf"
+            if (receipt.get("state") == "fetched_jats" and (not title or title == receipt.get("title"))):
+                md, xml = local.with_suffix(".md"), local.with_suffix(".jats.xml")
+                if (md.is_file() and xml.is_file() and sha256_file(xml) == receipt.get("sha256")
+                        and Path(receipt.get("artifact_path") or "").resolve() == md.resolve()
+                        and receipt["sha256"].encode() in md.read_bytes()[:4000]):
+                    existing.append({"doi": doi, "title": title, "slug": slug, "md_path": str(md), "sha256": receipt["sha256"]})
+                    if item.get("wanted_note"):
+                        atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
+                    return True
+            if not local.is_file():
+                continue
+            if (receipt.get("state") == "verified_main" and receipt.get("doi", "").lower() == doi.lower()
+                    and (not title or title == receipt.get("title"))
+                    and Path(receipt.get("artifact_path") or "").resolve() == local.resolve()
+                    and sha256_file(local) == receipt.get("sha256")):
+                digest = receipt["sha256"]
+            else:
+                v = _validate_local_pdf(local, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind)
+                if v["status"] != "verified":
+                    # Preserve existing quarantine/reclassification behavior after metadata enrichment.
+                    continue
+                digest = v["sha256"]
+                state_store.update(key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(local), sha256=digest)
+            existing.append({"doi": doi, "slug": slug, "title": title or receipt.get("title"), "pdf_path": str(local), "sha256": digest})
+            if args.convert:
+                if enqueue((local, {**receipt, **item, "slug": slug})):
+                    drain_conversions()
+            if item.get("wanted_note"):
+                atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
+            print(f"[EXIST] {slug}.pdf verified (sha256={digest[:12]})")
+            return True
+        return False
+
+    def _run_phase1_item(item: dict[str, Any]) -> dict[str, Any] | None:
+        doi = clean_doi(item.get("doi") or "")
+        hints = item.get("discovery_hints") or {}
+        arxiv_id = hints.get("arxiv_id") or extract_arxiv_id(item.get("arxiv_id")) or extract_arxiv_id(doi)
+        known_url = item.get("known_oa_url")
+        title_in = item.get("title") or ""
+        authors_year = item.get("authors_year") or ""
+        kind = item.get("kind") or "paper"
+        doi_corrected_from = ""
+        _probe_state.observations = list(hints.get("batch_probes") or [])
+
+        if args.hunter_only:
+            meta: dict[str, Any] = {"doi": doi, "title": title_in, "year": item.get("year"), "venue": item.get("venue") or ""}
+            cands: list[dict[str, Any]] = []
+            if known_url and not is_unsafe_or_forbidden_url(known_url):
+                cands.append({
+                    "url": known_url, "source_api": "explicit-legal-url",
+                    "priority": 5, "version": "author-or-repo", "license": "", "oa_status": "explicit", "headers": {},
+                })
+        elif default_pipeline:
+            if hints.get("_preflight_only"):
+                meta, cands = dict(hints), []
+            else:
+                meta, cands = _fast_candidates(item, dry_run=args.dry_run)
+            doi = doi or meta.get("doi") or ""
+        else:
+            meta, cands = discover_oa_candidates(
+                doi=doi,
+                email=email or None,
+                known_url=known_url,
+                arxiv_id=arxiv_id,
+                title=title_in,
+                authors_year=authors_year,
+            )
+            if not doi and meta.get("doi"):
+                doi = meta["doi"]
+
+        title = title_in or meta.get("title") or ""
+        first_author = (authors_year or ((meta.get("authors") or ["anon"])[0])).split()[0]
+        year = item.get("year") or meta.get("year")
+        venue = item.get("venue") or meta.get("venue") or ""
+        slug = item.get("slug") or slugify_paper(year, first_author, title or arxiv_id or doi)
+        target_dir = (out_dir.parent / "books") if (kind == "book" and out_dir.name == "papers" and (out_dir.parent / "books").is_dir()) else out_dir
+        item_ledger = target_dir / "_provenance.jsonl"
+        pdf_path = target_dir / f"{slug}.pdf"
+
+        # Stage 0.5: Safe DOI-vs-Title Preflight Cross-Check (flag & suggest; NEVER silent overwrite)
+        if not args.hunter_only and doi and title_in and meta.get("doi_resolved_title"):
+            is_mm, mm_detail = detect_doi_title_mismatch(
+                title_in,
+                authors_year,
+                meta.get("doi_resolved_title", ""),
+                meta.get("doi_resolved_authors"),
+            )
+            if is_mm:
+                suggestion = resolve_suggested_doi_by_metadata(title_in, authors_year=authors_year, year=year, email=email)
+                mm_rec = {
+                    "slug": slug,
+                    "supplied_doi": doi,
+                    "supplied_doi_actual_title": mm_detail.get("doi_actual_title", ""),
+                    "requested_title": title_in,
+                    "title_coverage": mm_detail.get("title_coverage"),
+                    "author_match": mm_detail.get("author_match"),
+                    "suggested_doi": (suggestion or {}).get("doi", ""),
+                    "suggested_venue": (suggestion or {}).get("venue", ""),
+                    "suggested_year": (suggestion or {}).get("year"),
+                    "accepted_correction": False,
+                }
+                print(
+                    f"[MISMATCH] {slug}: supplied DOI {doi} resolves to '{mm_rec['supplied_doi_actual_title']}', "
+                    f"NOT '{title_in}'. Suggested DOI: {mm_rec['suggested_doi'] or 'none'}",
+                    file=sys.stderr,
+                )
+                if args.accept_doi_correction and suggestion and suggestion.get("doi"):
+                    doi_corrected_from = doi
+                    doi = suggestion["doi"]
+                    mm_rec["accepted_correction"] = True
+                    with state_lock:
+                        doi_mismatches.append(mm_rec)
+                    meta, cands = discover_oa_candidates(
+                        doi=doi,
+                        email=email or None,
+                        known_url=known_url,
+                        arxiv_id=arxiv_id,
+                        title=title_in,
+                        authors_year=authors_year,
+                    )
+                    venue = suggestion.get("venue") or meta.get("venue") or venue
+                else:
+                    state_key = doi.lower() if doi else slug.lower()
+                    with state_lock:
+                        doi_mismatches.append(mm_rec)
+                        state_store.update(
+                            state_key,
+                            "doi_mismatch",
+                            slug=slug,
+                            doi=doi,
+                            title=title_in,
+                            detail=f"supplied DOI resolves to '{mm_rec['supplied_doi_actual_title']}'; suggested_doi={mm_rec['suggested_doi'] or 'none'}",
+                            attempts=[f"doi-preflight-mismatch: {doi} -> '{mm_rec['supplied_doi_actual_title']}' (suggested: {mm_rec['suggested_doi'] or 'none'})"],
+                        )
+                        wanted.append({
+                            "slug": slug,
+                            "doi": doi,
+                            "suggested_doi": mm_rec["suggested_doi"],
+                            "suggested_venue": mm_rec["suggested_venue"],
+                            "arxiv_id": arxiv_id or "",
+                            "title": title_in,
+                            "authors_year": authors_year,
+                            "venue": venue,
+                            "why_read": item.get("why_read") or "",
+                            "failure_class": "doi_mismatch",
+                            "waf_urls": [],
+                            "si_paths": [],
+                            "attempts": [f"DOI mismatch: {doi} resolves to '{mm_rec['supplied_doi_actual_title']}'; re-run with corrected DOI ({mm_rec['suggested_doi'] or 'verify manually'}) or --accept-doi-correction"],
+                        })
+                    return None
+
+        state_key = doi.lower() if doi else slug.lower()
+
+        if meta.get("is_retracted"):
+            print(f"[WARN]  {slug} is flagged RETRACTED in OpenAlex!")
+
+        if args.dry_run:
+            top = ", ".join(f"{c['source_api']}(p{c['priority']})" for c in cands[:6]) or ("hunter-only" if args.hunter_only else "none")
+            print(f"[DRY]   {slug} | doi={doi or arxiv_id or 'NONE'} | cands({len(cands)}): {top}")
+            return None
+
+        # Stage 0: Revalidate cached local PDF
+        if pdf_path.exists() and not args.force:
+            v = _validate_local_pdf(pdf_path, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind)
+            if v["status"] == "verified":
+                digest = v["sha256"]
+                should_drain = False
+                with state_lock:
+                    state_store.update(state_key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(pdf_path), sha256=digest)
+                    if args.convert:
+                        should_drain = enqueue((pdf_path, {**item, **meta, "slug": slug, "title": title, "authors_year": authors_year, "venue": venue, "doi": doi}))
+                    if item.get("wanted_note"):
+                        atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
+                    existing.append({"doi": doi, "title": title, "slug": slug, "pdf_path": str(pdf_path), "sha256": digest})
+                if should_drain:
+                    drain_conversions()
+                print(f"[EXIST] {slug}.pdf verified ({v['pages']}p, role={v['role']}, sha256={digest[:12]})")
+                return None
+            if v["status"] == "verified-review":
+                rev_dest = target_dir / f"{slug}-peer-review.pdf"
+                if not rev_dest.exists():
+                    shutil.move(str(pdf_path), str(rev_dest))
+                else:
+                    review_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(pdf_path), str(review_dir / f"{slug}.cached-peer-review.pdf"))
+                print(f"[REV]   Cached {slug}.pdf is standalone peer review; moved to {rev_dest.name} and continuing hunt for main article.")
+            else:
+                target_q = review_dir if v["status"] in ("needs-review", "verified-si") else rejected_dir
+                target_q.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(pdf_path), str(target_q / f"{slug}.cached-invalid.pdf"))
+
+        ctx: dict[str, Any] = {
+            "item": item, "meta": meta, "slug": slug, "doi": doi, "arxiv_id": arxiv_id or "",
+            "title": title, "authors_year": authors_year, "year": year, "venue": venue, "kind": kind,
+            "doi_corrected_from": doi_corrected_from, "target_dir": target_dir, "item_ledger": item_ledger,
+            "pdf_path": pdf_path, "state_key": state_key, "saved": False, "si_count": 0,
+            "si_paths": [], "review_paths": [], "waf_urls": [], "review_item": None,
+            "attempts": [], "failure_classes": [], "expanded_cands": list(cands),
+            "tried_urls": set(), "idx": 0,
+        }
+
+        if ctx["expanded_cands"]:
+            if _try_candidate_list(ctx, max_extra=28):
+                return None
+
+        if default_pipeline and not args.hunter_only:
+            if _try_jats(ctx):
+                return None
+            prefix = doi.lower().split("/", 1)[0]
+            ctx["expanded_cands"].extend(sorted(_publisher_candidates(doi.lower(), meta), key=lambda c: c["priority"]))
+            if _try_candidate_list(ctx):
+                return None
+            if prefix in _CN_PREFIXES:
+                with publisher_locks[prefix]:
+                    if publisher_breaker.available(prefix):
+                        url, status = probe_cn_oa_pdf(doi)
+                        if status in (403, 429, "waf-html"):
+                            publisher_breaker.record(prefix, status)
+                        if status in (403, "waf-html"):
+                            ctx["failure_classes"].append("waf-html")
+                        elif status == 429:
+                            ctx["failure_classes"].append("rate-limited")
+                        if url:
+                            ctx["expanded_cands"].append(_candidate(url, "cn-citation-pdf", 65, primary=True))
+                if _try_candidate_list(ctx):
+                    return None
+        ctx["probes"] = _probe_state.observations
+        return ctx
+
+    def _run_tail(ctx):
+        if args.hunter_only:
+            return ctx
+        _probe_state.observations = ctx["probes"]
+        doi, title, year = ctx["doi"], ctx["title"], ctx["year"]
+        if default_pipeline:
+            residual_meta, candidates = discover_oa_candidates(
+                doi=doi, email=email or None, arxiv_id=ctx["arxiv_id"], title=title,
+                authors_year=ctx["authors_year"], residual=ctx["meta"])
+            for k, v in residual_meta.items():
+                if v is not None and (k not in ctx["meta"] or ctx["meta"][k] in (None, "", [])):
+                    ctx["meta"][k] = v
+            # Crossref may be the first registry to supply canonical identity.
+            canonical = ctx["meta"].get("doi_resolved_title")
+            if doi and title and canonical and detect_doi_title_mismatch(
+                    title, ctx["authors_year"], canonical, ctx["meta"].get("doi_resolved_authors"))[0]:
+                # Reuse the same correction / wanted-state path with the new metadata,
+                # never treat a Crossref mismatch as a normal PDF miss.
+                item = {**ctx["item"], "discovery_hints": {**ctx["meta"], "_preflight_only": True}}
+                return _run_phase1_item(item)
+            if not title:
+                ctx["title"] = title = ctx["meta"].get("title") or ""
+            if not ctx["year"]:
+                ctx["year"] = ctx["meta"].get("year")
+            ctx["expanded_cands"].extend(candidates)
+            if _try_candidate_list(ctx) or _try_jats(ctx):
+                return None
+        if doi and title or (default_pipeline and title):
+            twins = discover_title_twin_candidates(title=title, authors_year=ctx["authors_year"],
+                                                     year=year, exclude_doi=doi, email=email)
+            ctx["expanded_cands"].extend(twins)
+            if _try_candidate_list(ctx):
+                return None
+        # Library/archive lookups are a bounded final resort, not default DOI traffic.
+        if default_pipeline and (ctx["kind"] == "book" or (str(year).isdigit() and int(year) < 1995)):
+            ctx["expanded_cands"].extend(_candidate(u, src, 70, version="open-book", oa_status="oa")
+                for u, src in probe_fatcat_doab_ia(doi=doi, title=title, author=ctx["authors_year"]))
+            if _try_candidate_list(ctx):
+                return None
+        return ctx
+
+    # Run local preflight for every item before any registry request.
+    items = [i for i in items if not _stage0(i)]
+    if items and default_pipeline and not args.hunter_only and not args.dry_run:
+        items = batch_enrich_items(items, email)
+    items = list(interleave_by_prefix(items))
+    p1_workers = max(1, min(args.workers, len(items)))
+    unresolved: list[dict[str, Any]] = []
+    if p1_workers == 1:
+        for it in items:
+            rem = _run_phase1_item(it)
+            if rem is not None:
+                unresolved.append(rem)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=p1_workers) as ex:
+            for rem in ex.map(_run_phase1_item, items):
+                if rem is not None:
+                    unresolved.append(rem)
+
+    if unresolved and not args.hunter_only:
+        if p1_workers == 1:
+            unresolved = [ctx for item in unresolved if (ctx := _run_tail(item)) is not None]
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=p1_workers) as ex:
+                unresolved = [ctx for ctx in ex.map(_run_tail, unresolved) if ctx is not None]
+
+    if args.dry_run:
+        return 0
+
+    # Phase 2: Bounded, feasibility-ranked parallel DeepSeek repository hunter
+    if unresolved and args.hunter in ("deepseek", "auto", "deepseek-api", "deepseek-deep"):
+        def _hunter_feasibility_key(ctx: dict[str, Any]) -> tuple[int, int, int]:
+            has_waf = 1 if ("waf-html" in ctx["failure_classes"] or ctx["waf_urls"]) else 0
+            yr_val = int(ctx["year"]) if str(ctx.get("year") or "").isdigit() else 0
+            recent_boost = 1 if yr_val >= 2008 else 0
+            has_doi = 1 if ctx.get("doi") else 0
+            return (has_waf, recent_boost, has_doi)
+
+        eligible_indices: list[int] = []
+        for idx_u, ctx in enumerate(unresolved):
+            if ctx["saved"] or not ctx["title"]:
+                continue
+            if ctx.get("kind") == "book" and not args.hunt_books:
+                ctx["attempts"].append("deepseek-hunter: skipped (non-OA monograph -> route to wanted.md)")
+                continue
+            eligible_indices.append(idx_u)
+
+        eligible_indices.sort(key=lambda i: _hunter_feasibility_key(unresolved[i]), reverse=True)
+        if args.hunter_max_items and args.hunter_max_items > 0 and len(eligible_indices) > args.hunter_max_items:
+            for skipped_idx in eligible_indices[args.hunter_max_items :]:
+                unresolved[skipped_idx]["attempts"].append(
+                    f"deepseek-hunter: skipped (exceeded --hunter-max-items={args.hunter_max_items})"
+                )
+            eligible_indices = eligible_indices[: args.hunter_max_items]
+
+        def _run_phase2_hunter(ctx: dict[str, Any]) -> dict[str, Any]:
+            if ctx["saved"] or not ctx["title"]:
+                return ctx
+            hunt_kwargs: dict[str, Any] = {
+                "title": ctx["title"],
+                "authors_year": ctx["authors_year"],
+                "doi": ctx["doi"],
+                "timeout_sec": max(1, int(args.hunter_timeout)),
+            }
+            if args.hunter in ("deepseek-api", "deepseek-deep"):
+                hunt_kwargs["mode"] = args.hunter
+            h_urls = hunt_single_item_deepseek(**hunt_kwargs)
+            if h_urls == ["__HUNTER_TIMEOUT__"]:
+                ctx["attempts"].append(f"deepseek-hunter: timeout (batch_size=1, {args.hunter_timeout}s)")
+                ctx["failure_classes"].append("timeout")
+                return ctx
+            if h_urls == ["__HUNTER_UNAVAILABLE__"]:
+                ctx["attempts"].append("deepseek-hunter: unavailable (opencode binary not found)")
+                return ctx
+            if ctx["idx"] < len(ctx["expanded_cands"]):
+                ctx["idx"] = len(ctx["expanded_cands"])
+            added_hunt = 0
+            for hu in h_urls:
+                if hu not in ctx["tried_urls"]:
+                    ctx["expanded_cands"].append({
+                        "url": hu, "source_api": "deepseek-repo-hunter",
+                        "priority": 75, "version": "acceptedVersion", "license": "", "oa_status": "green", "headers": {}, "from_twin_search": True,
+                    })
+                    added_hunt += 1
+            if added_hunt:
+                _try_candidate_list(ctx, max_extra=added_hunt + 4)
+            return ctx
+
+        if eligible_indices:
+            h_workers = max(1, min(args.hunter_workers, len(eligible_indices)))
+            if h_workers == 1:
+                for idx_u in eligible_indices:
+                    unresolved[idx_u] = _run_phase2_hunter(unresolved[idx_u])
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=h_workers) as ex:
+                    updated_subset = list(ex.map(lambda i: _run_phase2_hunter(unresolved[i]), eligible_indices))
+                for idx_u, updated_ctx in zip(eligible_indices, updated_subset):
+                    unresolved[idx_u] = updated_ctx
+
+    # Finalize remaining unresolved items (JATS XML fallback + terminal state classification)
+    for ctx in unresolved:
+        if ctx["saved"]:
+            continue
+        meta = ctx["meta"]
+        item = ctx["item"]
+        slug = ctx["slug"]
+        doi = ctx["doi"]
+        arxiv_id = ctx["arxiv_id"]
+        title = ctx["title"]
+        authors_year = ctx["authors_year"]
+        venue = ctx["venue"]
+        target_dir = ctx["target_dir"]
+        item_ledger = ctx["item_ledger"]
+        state_key = ctx["state_key"]
+        attempts = ctx["attempts"]
+        failure_classes = ctx["failure_classes"]
+        si_paths = ctx["si_paths"]
+        review_paths = ctx["review_paths"]
+        waf_urls = ctx["waf_urls"]
+        review_item = ctx["review_item"]
+
+        if _try_jats(ctx):
+            continue
+        _fetch_supplements(ctx)
+
+        probes = ctx.get("probes", [])
+        attempts.extend(f"{host}: {outcome} (HTTP {status})" for host, outcome, status in probes)
+        incomplete = {outcome for _, outcome, _ in probes} & {"deferred", "invalid_response", "blocked"}
+        if review_item:
+            needs_review.append(review_item)
+            primary_state = "needs_review"
+        elif incomplete or set(failure_classes) & {"timeout", "network", "rate-limited"}:
+            st_name = "rate_limited" if "rate-limited" in failure_classes or any(st == 429 for _, _, st in probes) else "timeout_retryable"
+            reason = ", ".join(sorted(incomplete)) or st_name
+            st_rec = state_store.update(state_key, st_name, slug=slug, doi=doi, title=title, attempts=attempts, si_paths=si_paths, detail=reason)
+            retry_pending.append(st_rec)
+            print(f"[RETRY] {slug}: {reason} (attempt {st_rec['retry_count']})")
+            continue
+        elif "waf-html" in failure_classes:
+            primary_state = "waf_blocked"
+        elif "paywall-html" in failure_classes:
+            primary_state = "paywalled_institutional"
+        elif not doi and not arxiv_id and not item.get("known_oa_url"):
+            primary_state = "no_doi"
+        else:
+            primary_state = "no_oa"
+
+        state_store.update(state_key, primary_state, slug=slug, doi=doi, title=title, attempts=attempts, si_paths=si_paths)
+        print(f"[WANT]  {slug} ({primary_state}) — doi={doi or arxiv_id} ({len(attempts)} attempts)")
+        wanted.append({
+            "slug": slug,
+            "doi": doi,
+            "arxiv_id": arxiv_id or "",
+            "title": title or slug,
+            "authors_year": authors_year,
+            "venue": venue,
+            "why_read": item.get("why_read") or "",
+            "failure_class": primary_state,
+            "waf_urls": waf_urls[:3],
+            "si_paths": si_paths,
+            "review_paths": review_paths,
+            "attempts": attempts or ["no legal OA PDF URL returned across cascade + twin search"],
+        })
+
+    # Phase 3: Decoupled post-fetch PDF -> Markdown conversion (sequential to avoid PyMuPDF
+    # thread-unsafety and ONNX/RapidOCR multi-session spin-wait CPU saturation)
+    drain_conversions()
+
+    report_payload = {
+        "schema_version": "lj-fetch-report/v4",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "summary": {
+            "fetched_pdf": len(fetched),
+            "saved_supplements": len(si_saved),
+            "saved_peer_reviews": len(review_saved),
+            "fetched_jats": len(jats_saved),
+            "existing_verified": len(existing),
+            "doi_mismatches": len(doi_mismatches),
+            "needs_review": len(needs_review),
+            "retry_pending": len(retry_pending),
+            "wanted": len(wanted),
+        },
+        "fetched": fetched,
+        "si_saved": si_saved,
+        "review_saved": review_saved,
+        "jats_saved": jats_saved,
+        "doi_mismatches": doi_mismatches,
+        "needs_review": needs_review,
+        "conversion_failures": conversion_failures,
+        "retry_pending": retry_pending,
+        "wanted": wanted,
+    }
+    (acq_dir / "acquisition-report.json").write_text(json.dumps(report_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        from cli_runner import log_stage_telemetry  # noqa: E402
+        log_stage_telemetry(
+            acq_dir,
+            stage="fetch-oa",
+            engine=f"cascade+hunter({args.hunter})",
+            model=f"workers={args.workers},max_hunt={args.hunter_max_items}",
+            status="ok",
+            elapsed_sec=time.monotonic() - t_fetch_start,
+            items_count=len(fetched) + len(existing) + len(jats_saved),
+        )
+    except Exception:
+        pass
+
+    if args.wanted_out and wanted:
+        wp = Path(args.wanted_out)
+        wp.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            "---",
+            f"updated: {today}",
+            "role: wanted-papers",
+            "privacy: private",
+            "---",
+            "",
+            f"# 待补全文文献清单（{today}）",
+            "",
+            f"以下文献已完成终态核验（未混入未重试的临时超时/429限流项），未能从公开合法渠道取得主文 PDF。请通过浏览器点击或机构图书馆 / Zotero 下载后运行 `lj-fetch/scripts/ingest_local.py` 自动核验入 `{out_dir}` 并勾销：",
+            "",
+        ]
+        for w in wanted:
+            doi_link = f"https://doi.org/{w['doi']}" if w["doi"] else (f"https://arxiv.org/abs/{w['arxiv_id']}" if w["arxiv_id"] else "(无 DOI)")
+            lines.append(f"- [ ] **`{w['slug']}.pdf`** — {w['authors_year']} · *{w['title']}* ({w['venue']})")
+            lines.append(f"  - DOI / 出版社直链：{doi_link}")
+            if w.get("waf_urls"):
+                lines.append(f"  - 浏览器直下（WAF/Anubis 人工点击）：{w['waf_urls'][0]}")
+            if w.get("suggested_doi"):
+                lines.append(f"  - 元数据勘误建议：原 DOI 指向他文，建议核对 `{w['suggested_doi']}`（{w.get('suggested_venue', '')}）")
+            if w["why_read"]:
+                lines.append(f"  - 用途：{w['why_read']}")
+            if w["si_paths"]:
+                lines.append(f"  - 已捕获独立补充材料：`{', '.join(Path(p).name for p in w['si_paths'])}`")
+            if w.get("review_paths"):
+                lines.append(f"  - 已捕获独立同行评审记录：`{', '.join(Path(p).name for p in w['review_paths'])}`")
+            lines.append(f"  - 终态分类：`{w['failure_class']}` · 检索记录：`{'; '.join(w['attempts'][:3])}`")
+        lines.append("")
+        wp.write_text("\n".join(lines), encoding="utf-8")
+        print(f"Wrote wanted list: {wp} ({len(wanted)} terminal items)")
+        if args.emit_zotero_batches:
+            dois = list(dict.fromkeys(w["doi"] for w in wanted if w["failure_class"] != "doi_mismatch" and re.fullmatch(r"10\.\d{4,9}/[^\s]+", w["doi"])))
+            for i, batch in enumerate(_chunks(dois, 50), 1):
+                (wp.parent / f"wanted_zotero_batch_{i:03d}.txt").write_text("\n".join(batch) + "\n", encoding="utf-8")
+
+    if args.open_waf and wanted:
+        waf_links = [w["waf_urls"][0] for w in wanted if w.get("failure_class") == "waf_blocked" and w.get("waf_urls")][:10]
+        for wu in waf_links:
+            webbrowser.open_new_tab(wu)
+    elif args.open_wanted and wanted:
+        for w in [w for w in wanted if w.get("doi") or w.get("waf_urls")][:10]:
+            webbrowser.open_new_tab((w.get("waf_urls") or [f"https://doi.org/{w['doi']}"])[0])
+
+    print(
+        f"\nSummary: fetched_pdf={len(fetched)}, si_saved={len(si_saved)}, review_saved={len(review_saved)}, fetched_jats={len(jats_saved)}, "
+        f"existing={len(existing)}, doi_mismatches={len(doi_mismatches)}, needs_review={len(needs_review)}, retry_pending={len(retry_pending)}, wanted={len(wanted)}"
+    )
+    return 1 if conversion_failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

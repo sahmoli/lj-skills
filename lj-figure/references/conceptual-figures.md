@@ -118,7 +118,7 @@ assembly only as faithful data artifacts, not model-generated approximations. Ex
 PNG preview from the editable source.
 
 User-supplied scientific images are fixed inputs. If a generative asset appears in a final figure, record its
-path, model, prompt and role in provenance, and check the target journal's live policy through `lj-journal`.
+path, model, prompt and role in provenance, and check the target journal's live policy through `lj-review`.
 
 ## 8. Layered critic and typed patches
 
@@ -155,7 +155,7 @@ mixed_bindings:
 
 ## 10. Output additions
 
-Alongside the ordinary `lj-viz` output, return:
+Alongside the ordinary `lj-figure` output, return:
 
 ```text
 【Figure family】conceptual | mixed

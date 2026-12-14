@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = "lj-fetch/scripts/fetch_oa.py"
+SCRIPT = "lj-search/scripts/fetch_oa.py"
 TITLE = "Matched scientific evidence for ecological change"
 
 

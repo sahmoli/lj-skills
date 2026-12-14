@@ -1,4 +1,4 @@
-# Ecology Figure architectures from Juan's Nature/Science corpus
+# Ecology Figure architectures from the reference Nature/Science corpus
 
 ## Evidence boundary
 

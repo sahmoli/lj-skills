@@ -16,7 +16,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-for rel in ("_shared", "lj-search/scripts", "lj-fetch/scripts"):
+for rel in ("_shared", "lj-search/scripts", "lj-search/scripts"):
     sys.path.insert(0, str(ROOT / rel))
 
 import corpus_index as index
@@ -200,7 +200,7 @@ class FetchTests(unittest.TestCase):
             state.flush()
             self.assertEqual(json.loads(state_path.read_bytes())["items"][doi]["state"], "verified_main")
             with patch.object(fetch, "batch_enrich_items", side_effect=AssertionError("network before disk")):
-                self.assertEqual(fetch.main(["--doi", doi, "--out-dir", tmp]), 0)
+                self.assertEqual(fetch.main(["--online", "--privacy", "published", "--doi", doi, "--out-dir", tmp]), 0)
 
     def test_manifest_hints_skip_known_openalex_and_batch_only_missing(self):
         work = {"id": "https://openalex.org/W1", "doi": "https://doi.org/10.1000/known",
@@ -366,7 +366,7 @@ class DiscoveryTests(unittest.TestCase):
                 patch.object(discovery, "_http_get", side_effect=request), \
                 patch.object(discovery, "recall_local_all_media", side_effect=local):
             root = Path(tmp)
-            self.assertEqual(discovery.main(["--query", "forest", "--query", "soil", "--sources", "openalex",
+            self.assertEqual(discovery.main(["--online", "--privacy", "published", "--query", "forest", "--query", "soil", "--sources", "openalex",
                                              "--local-raw-root", tmp, "--out", str(root / "ledger.json")]), 0)
             ledger = json.loads((root / "ledger.json").read_bytes())
             self.assertEqual([r["query_sent"] for r in ledger["search_log"][:2]], ["forest", "soil"])
@@ -442,7 +442,7 @@ class JudgeTests(unittest.TestCase):
             primary.write_text(json.dumps(frame), encoding="utf-8")
             start = time.monotonic()
             try:
-                self.assertEqual(framing.main(["--topic", "forest resilience", "--primary-frame", str(primary),
+                self.assertEqual(framing.main(["--online", "--privacy", "published", "--allow-agent", "--topic", "forest resilience", "--primary-frame", str(primary),
                                                "--lineages", "deepseek,grok", "--timeout", "4",
                                                "--quorum-wait", "0.05", "--out", str(out)]), 0)
                 self.assertLess(time.monotonic() - start, 2)

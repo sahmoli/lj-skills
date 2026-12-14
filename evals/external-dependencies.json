@@ -2,28 +2,36 @@
   {
     "name": "codex",
     "kind": "cli",
-    "used_by": ["lj-search"],
+    "used_by": [
+      "lj-search"
+    ],
     "availability": "optional",
     "fallback": "Omit codex from --lineages in lj-search/scripts/multi_frame.py so remaining lineages and deterministic APIs proceed cleanly."
   },
   {
     "name": "grok",
     "kind": "cli",
-    "used_by": ["lj-search"],
+    "used_by": [
+      "lj-search"
+    ],
     "availability": "optional",
     "fallback": "Pass --skip-grok in run_local_seeds.py or omit grok from --lineages in multi_frame.py; all deterministic academic APIs still run."
   },
   {
     "name": "opencode",
     "kind": "cli",
-    "used_by": ["lj-search"],
+    "used_by": [
+      "lj-search"
+    ],
     "availability": "optional",
     "fallback": "In lj-search/scripts/multi_frame.py optional lineages skip gracefully without blocking."
   },
   {
     "name": "faster-whisper",
     "kind": "python-package",
-    "used_by": ["lj-fetch"],
+    "used_by": [
+      "lj-search"
+    ],
     "availability": "optional",
     "fallback": "In lj-fetch Track B, public YouTube captions still short-circuit without local ASR; skip audio transcription when faster-whisper is absent."
   }

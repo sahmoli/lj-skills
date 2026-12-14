@@ -71,6 +71,11 @@ def _receipts(rows):
     for row in rows:
         if not isinstance(row, dict) or row.get("schema") != "lj-receipt/v1":
             raise ValueError("invalid receipt")
+        allowed = {"schema", "task_id", "task_sha256", "status", "output_sha256", "checks"}
+        if row["task_id"] == "reconcile":
+            allowed.add("coverage")
+        if set(row) - allowed:
+            raise ValueError("unexpected receipt fields")
         key = identifier(row["task_id"])
         if row["status"] not in CODES:
             raise ValueError("unknown receipt status")
@@ -169,9 +174,10 @@ def status(request: dict, *, decisions=None, stop_after=None) -> dict:
             if row["status"] != "ok":
                 waiting.append({"node": tid, "reason": row["status"]})
                 continue
-            if not isinstance(row.get("checks", {}), dict) or any(
-                    row.get("checks", {}).get(k) is not True for k in task["checks"]):
-                raise ValueError("missing evidence checks")
+            checks = row.get("checks", {})
+            if (not isinstance(checks, dict) or not set(task["checks"]) <= checks.keys()
+                    or any(value is not True for value in checks.values())):
+                raise ValueError("missing or failed evidence checks")
             checked_digest(row["output_sha256"])
             if key == "reconcile":
                 coverage = _coverage(row["coverage"], shards["work"])

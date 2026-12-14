@@ -42,6 +42,9 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import boundary, check_agent_source, external_args, public_json, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1209,7 +1212,7 @@ def search_deepseek_web(
 
 def load_web_hits(web_hits_path: Path) -> list[dict[str, Any]]:
     """Ingest curated/open web search hits (seminal talks, Nobel interviews, essays, syllabi, podcasts)."""
-    raw = json.loads(web_hits_path.read_text(encoding="utf-8-sig"))
+    raw = public_json(web_hits_path.read_bytes())
     items = raw.get("items") if isinstance(raw, dict) else raw
     if not isinstance(items, list):
         return []
@@ -1510,9 +1513,11 @@ def apply_relevance_gate(
             r["is_noise"] = False
 
 
-def parse_seed_report(report_path: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+def parse_seed_report(report_path: Path, *, for_remote: bool = False) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Parse a ChatGPT / Gemini Deep Research Markdown report into seed records, DOIs, and book titles."""
-    text = report_path.read_text(encoding="utf-8-sig", errors="replace")
+    text = report_path.read_text(encoding="utf-8-sig")
+    if for_remote:
+        check_agent_source(text)
     recs: list[dict[str, Any]] = []
     dois: list[str] = []
     books: list[str] = []
@@ -2051,6 +2056,7 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
     }
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Active multi-database literature discovery, Multi-Search RRF fusion & manifest builder (`lj-search` v4.0).")
     ap.add_argument("--query", action="append", default=[], help="Topic search query (repeatable)")
@@ -2065,7 +2071,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bib-coupling", action="store_true", help="Include bibliographic-coupled works sharing >=2 refs with --seed-doi")
     ap.add_argument("--sources", default="openalex,s2,arxiv", help="Comma-separated sources (openalex,s2,europepmc,arxiv,hal,doab,datacite,crossref,aminer,deepseek)")
     ap.add_argument("--mode", choices=["exploratory", "systematic", "landscape", "crosscut"], default="exploratory", help="Discovery mode")
-    ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
     ap.add_argument("--local-dir", default=os.environ.get("LJ_PAPERS_DIR", ""), help="Local papers dir to flag in_local_corpus")
     ap.add_argument("--local-raw-root", default="", help="Optional 10_raw root (scans papers/, books/, media/transcripts/, web/ into main pool)")
     ap.add_argument("--web-hits", default="", help="Optional JSON file of open web search hits (seminal talks, Nobel interviews, essays, podcasts)")
@@ -2090,7 +2095,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--md-out", default="", help="Write Markdown table ledger to path")
     ap.add_argument("--manifest-out", default="", help="Write lj-fetch-ready manifest.json (excludes retracted, noise & already-local works)")
     ap.add_argument("--media-manifest-out", default="", help="Write lj-fetch (Track B)-ready media-manifest.json for podcasts/interviews/talks")
+    external_args(ap, agents=True)
     args = ap.parse_args(argv)
+    require_external(args)
     if min(args.max_results, args.max_requests) <= 0 or (args.limit is not None and args.limit <= 0):
         ap.error("--limit, --max-results and --max-requests must be positive")
     systematic = args.mode == "systematic"
@@ -2101,7 +2108,7 @@ def main(argv: list[str] | None = None) -> int:
     default_srcs = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
 
     if args.query_plan:
-        plan_obj = json.loads(Path(args.query_plan).read_text(encoding="utf-8-sig"))
+        plan_obj = public_json(Path(args.query_plan).read_bytes())
         plan_meta = {k: v for k, v in plan_obj.items() if k != "queries"}
         for q in plan_obj.get("queries") or []:
             planned_queries.append(q)
@@ -2110,8 +2117,6 @@ def main(argv: list[str] | None = None) -> int:
         rq = (raw_q or "").strip()
         if not rq:
             continue
-        if args.privacy == "private" and len(rq.split()) > 18:
-            ap.error("Privacy Gate 0: --privacy private forbids long raw sentences in external API queries; supply short desensitized concept terms.")
         planned_queries.append({
             "query_id": f"CLI{idx_q:02d}",
             "phrases": [rq],
@@ -2133,8 +2138,9 @@ def main(argv: list[str] | None = None) -> int:
     if not planned_queries and not args.seed_doi and not args.seed_report:
         ap.error("Provide --query <text>, --query-plan <json>, --seed-doi <doi>, and/or --seed-report <md>.")
 
+    wrecs = load_web_hits(Path(args.web_hits)) if args.web_hits else []
     t_discover_start = time.monotonic()
-    cache_dir = Path(args.cache_dir) if args.cache_dir and not args.no_cache and args.privacy != "private" else None
+    cache_dir = Path(args.cache_dir) if args.cache_dir and not args.no_cache else None
     s2_breaker = S2RateBreaker()
     all_recs: list[dict[str, Any]] = []
     search_log: list[dict[str, Any]] = []
@@ -2161,7 +2167,7 @@ def main(argv: list[str] | None = None) -> int:
                            paginate=args.paginate or systematic, max_results=args.max_results, reserve=_reserve_req_slot)
             sort = "relevance" if args.sort == "rrf" else args.sort
             recs, log = search_openalex(q_str, args.year_from, args.year_to, args.limit, sort, args.mailto or None, **options)
-            if args.semantic and args.privacy != "private" and _positive_semantic_query(q_str) and _reserve_req_slot():
+            if args.semantic and _positive_semantic_query(q_str) and _reserve_req_slot():
                 semantic_recs, semantic_log = search_openalex(
                     q_str, args.year_from, args.year_to, min(args.limit, 200), "relevance",
                     args.mailto or None, **{**options, "paginate": False}, semantic=True)
@@ -2194,8 +2200,6 @@ def main(argv: list[str] | None = None) -> int:
         if src_name in ("podcasts", "itunes"):
             return search_itunes_podcasts(q_str, min(args.limit, 8), cache_dir=cache_dir)
         if src_name in ("deepseek", "deepseek-search"):
-            if args.privacy == "private":
-                return [], {"source": "deepseek-search", "route": "deepseek:search", "http_status": 0, "error": "blocked under --privacy private", "count": 0, "status": "skipped"}
             return search_deepseek_web(q_str, args.year_from, args.year_to, args.limit, lang_filter=lang)
         return [], {"source": src_name, "route": "unknown", "http_status": 0, "error": "unsupported source", "count": 0, "status": "error"}
 
@@ -2204,6 +2208,8 @@ def main(argv: list[str] | None = None) -> int:
     for q_idx, q_entry in enumerate(planned_queries):
         srcs = [s.strip().lower() for s in (q_entry.get("target_sources") or default_srcs) if s.strip()]
         for src in srcs:
+            if src in ("deepseek", "deepseek-search"):
+                require_external(args, agent=True)
             scheduled_jobs.append((q_idx, q_entry, src, _reserve_req_slot()))
 
     def _exec_scheduled(job: tuple[int, dict[str, Any], str, bool]) -> tuple[int, str, list[dict[str, Any]], dict[str, Any] | None]:
@@ -2220,18 +2226,18 @@ def main(argv: list[str] | None = None) -> int:
     dr_book_leads: list[str] = []
     for rp_str in list(args.seed_report or []):
         rp = Path(rp_str)
-        if rp.is_file():
-            rn_l = rp.name.lower()
-            eng_k = "chatgpt" if "chatgpt" in rn_l else ("gemini" if "gemini" in rn_l else ("grok" if "grok" in rn_l else ("deepseek" if "deepseek" in rn_l else "report")))
-            drecs, ddois, dbooks = parse_seed_report(rp)
-            report_records.extend(drecs)
-            for dd in ddois:
-                dr_seed_dois.append(dd)
-                if eng_k not in dr_doi_engines[dd.lower()]:
-                    dr_doi_engines[dd.lower()].append(eng_k)
-            dr_book_leads.extend(dbooks)
-            report_logs.append({"source": "deep-research", "route": f"seed-report({rp.name})", "http_status": 200, "error": None, "count": len(drecs), "status": "ok"})
-
+        if not rp.is_file():
+            ap.error("missing seed report")
+        rn_l = rp.name.lower()
+        eng_k = "chatgpt" if "chatgpt" in rn_l else ("gemini" if "gemini" in rn_l else ("grok" if "grok" in rn_l else ("deepseek" if "deepseek" in rn_l else "report")))
+        drecs, ddois, dbooks = parse_seed_report(rp, for_remote=True)
+        report_records.extend(drecs)
+        for dd in ddois:
+            dr_seed_dois.append(dd)
+            if eng_k not in dr_doi_engines[dd.lower()]:
+                dr_doi_engines[dd.lower()].append(eng_k)
+        dr_book_leads.extend(dbooks)
+        report_logs.append({"source": "deep-research", "route": f"seed-report({rp.name})", "http_status": 200, "error": None, "count": len(drecs), "status": "ok"})
     seed_doi_list = [clean_doi(s) for s in args.seed_doi.split(",") if clean_doi(s)] if args.seed_doi else []
     all_seed_dois: list[str] = list(dict.fromkeys(seed_doi_list + dr_seed_dois))[:40]
 
@@ -2419,8 +2425,7 @@ def main(argv: list[str] | None = None) -> int:
         search_log.append(aux_lg)
 
     # Track 2: Open Web Search curated/discovered hits (Feynman, Hamming, Nobel interviews, essays, Xiaoyuzhou/YouTube)
-    if args.web_hits and Path(args.web_hits).is_file():
-        wrecs = load_web_hits(Path(args.web_hits))
+    if args.web_hits:
         all_recs.extend(wrecs)
         search_log.append({"source": "open-web", "route": "web-hits", "http_status": 200, "error": None, "count": len(wrecs), "status": "ok"})
 
@@ -2435,6 +2440,9 @@ def main(argv: list[str] | None = None) -> int:
 
     deduped = deduplicate(all_recs)
     mark_local_holdings(deduped, Path(args.local_dir) if args.local_dir else None, raw_root)
+    for record in deduped:
+        if record.get("in_local_corpus"):
+            record["local_only"] = True
     compute_stratified_rrf(deduped)
     if not args.no_relevance_filter:
         topic_for_rel = args.topic or plan_meta.get("topic") or " ".join(args.query or [])

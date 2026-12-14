@@ -1,4 +1,0 @@
-interface:
-  display_name: "LJ Panel"
-  short_description: "Orthogonal multi-model verification panel and evidence-based synthesis"
-  default_prompt: "Use $lj-panel to form an independent baseline first, run parallel orthogonal model verification, and deliver a succinct evidence-adjudicated verdict."

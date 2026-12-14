@@ -31,6 +31,4 @@ Abstract constructs cannot be measured directly; every operationalization introd
 Evaluate each survivor on `Anomaly`, `Mechanism (or Estimand for descriptive exit)`, `Falsifiability (or Measurement Validity)`, `Feasibility`, `Consequence (So What?)`, and `Fit`. Never hide `unknown` inside a numeric score; unverified live facts stay `⚠待核`.
 - **30-Second Elevator Test:** A colleague outside the narrow sub-specialty must be able to restate the empirical puzzle/estimand, why it matters, and the killer contrast (or measurement scope) in ≤30 seconds.
 - **Tiered Scope Cap:** Match complexity to the vehicle (`course/undergrad`, `summer/pilot`, `PhD/flagship`) — never pad a sharp question with defensive sub-clauses.
-- **Portfolio Ordering (Multiple Survivors):** Expose the trade-off across (a) grounded conventional core, (b) Uzzi-calibrated atypical bridge, and (c) high-upside probe with a 30-minute kill test (`→ lj-design`).
-
-Validate saved Day-Mode cards with `scripts/validate_select.py` (`validate_question.py --mode select`). Screen causal and statistical premises against [shared inference exclusions](../../_shared/exclusions.md).
+- **Portfolio Ordering (Multiple Survivors):** Expose the trade-off across (a) grounded conventional core, (b) Uzzi-calibrated atypical bridge, and (c) high-upside probe with a 30-minute kill test (`→ lj-question`).

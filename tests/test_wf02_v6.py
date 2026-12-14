@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 SUITE = Path(__file__).resolve().parents[1]
-for _rel in ("_shared", "lj-search/scripts", "lj-fetch/scripts", "lj-read/scripts", "lj-synthesis/scripts"):
+for _rel in ("_shared", "lj-search/scripts", "lj-search/scripts", "lj-read/scripts", "lj-synthesis/scripts"):
     _p = str(SUITE / _rel)
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -196,7 +196,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
                  mock.patch.object(fetch_oa, "discover_title_twin_candidates", return_value=[]), \
                  mock.patch.object(fetch_oa, "try_download_pdf", side_effect=fake_download), \
                  mock.patch.object(fetch_oa, "hunt_single_item_deepseek", side_effect=fake_hunt):
-                rc = fetch_oa.main([
+                rc = fetch_oa.main(["--online", "--privacy", "published", "--allow-agent",
                     "--manifest", str(manifest),
                     "--out-dir", str(papers_dir),
                     "--wanted-out", str(wanted_out),
@@ -248,7 +248,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
             td = Path(tmp)
             fake_res = {"ok": True, "status": "ok", "elapsed_sec": 2.1, "text": "## 一、说明\n" + ("这是一段没有任何粗体引文的长文字说明。" * 18), "error": "", "bin": "oc"}
             with mock.patch.object(run_local_seeds, "run_opencode_prompt", return_value=fake_res):
-                r = run_local_seeds.run_deepseek_seed("科研品味", "", td, "taste", "lab-internal", "m", 30)
+                r = run_local_seeds.run_deepseek_seed("科研品味", "", td, "taste", "published", "m", 30)
             self.assertEqual(r["status"], "error")
             self.assertFalse((td / "dr-deepseek-seed.md").exists(), "Must not write seed file when 0 citations parsed")
 

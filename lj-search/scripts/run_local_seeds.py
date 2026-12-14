@@ -26,6 +26,9 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import Denied, PUBLIC, boundary, external_args, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -155,6 +158,8 @@ def run_deepseek_seed(
     timeout_sec: int,
     backend: str = "auto",
 ) -> dict[str, Any]:
+    if privacy not in PUBLIC:
+        raise Denied()
     oc_mocked = getattr(run_opencode_prompt, "__module__", "") != "cli_runner"
     use_api = (
         backend == "api"
@@ -250,6 +255,8 @@ def run_grok_seed(
     timeout_sec: int,
     live_search: bool,
 ) -> dict[str, Any]:
+    if privacy not in PUBLIC:
+        raise Denied()
     prompt = build_grok_frontier_seed_prompt(topic, scope, live_search=live_search)
     res = run_grok_prompt(
         prompt,
@@ -305,14 +312,13 @@ def run_grok_seed(
     }
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Canonical parallel local orthogonal seed runner (`lj-search` v6.0).")
     ap.add_argument("--topic", required=True, help="Core research question or topic")
     ap.add_argument("--scope", default="", help="Sharp in/out scope & counter-anchoring exclusions")
     ap.add_argument("--topic-slug", default="topic", help="ASCII kebab-case slug for YAML metadata")
     ap.add_argument("--out-dir", required=True, type=Path, help="Target directory for dr-{deepseek,grok}-seed.md")
-    ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
-    ap.add_argument("--allow-desensitized-concepts", action="store_true", help="Allow desensitized generic concepts when --privacy private")
     ap.add_argument("--skip-deepseek", action="store_true", help="Skip DeepSeek Chinese/cross-cultural seed run")
     ap.add_argument("--skip-grok", action="store_true", help="Skip Grok live web/practitioner seed run (recommended for purely historical/classical topics)")
     ap.add_argument("--no-grok-web", action="store_true", help="Disable live web_search in Grok")
@@ -322,11 +328,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--grok-effort", default="low")
     ap.add_argument("--timeout", type=int, default=120, help="Per-engine hard timeout in seconds (default: 120)")
     ap.add_argument("--strict", action="store_true", help="Exit non-zero if any enabled engine fails (default: soft-fail)")
+    external_args(ap, agents=True)
     args = ap.parse_args(argv)
 
-    if args.privacy == "private" and not args.allow_desensitized_concepts:
-        ap.error("Privacy Gate 0: --privacy private forbids sending raw topics to external CLIs. Supply desensitized concepts with --allow-desensitized-concepts.")
-
+    require_external(args, agent=True)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     tasks: dict[concurrent.futures.Future[dict[str, Any]], str] = {}
     results: dict[str, dict[str, Any]] = {}

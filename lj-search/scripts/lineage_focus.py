@@ -26,6 +26,9 @@ import re
 import sys
 import urllib.parse
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import boundary, external_args, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -610,6 +613,7 @@ def run_lineage_probe(
     return report
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Probe a seed paper's pedigree and post-publication battleground (`lj-search` v5.0).")
     ap.add_argument("--doi", required=True, help="Target seed paper DOI (e.g. 10.1111/1365-2664.13499)")
@@ -626,8 +630,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, help="Output JSON report path")
     ap.add_argument("--md-out", type=Path, help="Output Markdown battleground summary path")
     ap.add_argument("--manifest-out", type=Path, help="Output lj-fetch manifest.json for unread pedigree/critique papers")
+    external_args(ap)
     args = ap.parse_args(argv)
 
+    require_external(args)
     m_terms = [x.strip() for x in args.method_terms.split(",") if x.strip()]
     p_terms = [x.strip() for x in args.premise_terms.split(",") if x.strip()]
     report = run_lineage_probe(

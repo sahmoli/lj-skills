@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Query and validate Juan's auditable figure-reference corpus."""
+"""Query and validate the reference auditable figure-reference corpus."""
 from __future__ import annotations
 
 import argparse

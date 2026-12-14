@@ -1,4 +1,4 @@
-"""Lint a lj-journal card (journals/<slug>.yaml).
+"""Lint a lj-review card (journals/<slug>.yaml).
 
 Hard gate (FAIL):
   - top-level keys are a subset of the schema allowlist (catches a typo'd key that

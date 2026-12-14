@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-for name in ("_shared", "lj-fetch/scripts"):
+for name in ("_shared", "lj-search/scripts"):
     sys.path.insert(0, str(ROOT / name))
 
 import corpus_index as index
@@ -160,7 +160,7 @@ class WaveOne(unittest.TestCase):
             doi = "10.1000/test"
             state.update(doi, "verified_main", doi=doi, slug=slug, artifact_path=str(pdf), sha256=sha256_file(pdf))
             with patch.object(fetch, "batch_enrich_items", side_effect=AssertionError("network before Stage 0")):
-                self.assertEqual(fetch.main(["--doi", doi, "--out-dir", tmp]), 0)
+                self.assertEqual(fetch.main(["--online", "--privacy", "published", "--doi", doi, "--out-dir", tmp]), 0)
 
     def test_cloud_versions_and_complete_xml_tables(self):
         def listing(url, **kwargs):

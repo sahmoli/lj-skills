@@ -47,4 +47,4 @@
 
 ## 9. 本人掌握检验（Mastery ≠ Fluent Reading）
 - 理解判据是 **Henk de Regt (2017)** 定性预判力与 **define / distinguish / predict / intervene**，而非阅读流畅感（Rozenblit & Keil 2002；Karpicke & Blunt 2011；Butler 2010）。
-- 平时对话末尾可附 1 道轻巧的陌生情境迁移问句（可选跳过）；仅对重要或待公开概念，建议 Juan 自行在私有笔记里留存少量无提示作答与隔时再试记录。
+- 平时对话末尾可附 1 道轻巧的陌生情境迁移问句（可选跳过）；仅对重要或待公开概念，建议研究者 自行在私有笔记里留存少量无提示作答与隔时再试记录。

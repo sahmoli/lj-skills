@@ -1,9 +1,9 @@
 # Blind-spot audit template
 
-Use this template only when Juan explicitly requests a blind-spot audit. Follow the suite
+Use this template only when the researcher explicitly requests a blind-spot audit. Follow the suite
 [honesty and authorization rules](../_shared/honesty-constitution.md).
 
-Audit one structural habit using only the recent-work evidence window Juan supplies or names. If no usable
+Audit one structural habit using only the recent-work evidence window the researcher supplies or names. If no usable
 window is in scope, ask for it. Do not infer a location or scan private logs, health, email, financial, or
 unrelated directories. Quote the minimum private material needed for an inspectable judgment.
 
@@ -13,7 +13,5 @@ bounded, reversible counter-move that changes a future observation or decision; 
 a valid result.
 
 This template is interactive and report-only. Do not schedule it, automate recurring scans, upload
-transcripts, or collect additional history without authorization. Save the final report using the
-[unified note contract](../_shared/note-output.md), unless Juan requests no saving. For the report schema, read
-[`references/blindspot-signals.md`](references/blindspot-signals.md) for the report contract and use
-[`scripts/validate_blindspot.py`](scripts/validate_blindspot.py); a mechanical pass does not establish that the judgment is true.
+transcripts, or collect additional history without authorization. Use the [signal guide](references/blindspot-signals.md) when needed. Preserve
+the distinction between what the records show and inferred motives. Save only on request.

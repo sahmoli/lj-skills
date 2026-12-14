@@ -12,6 +12,9 @@ import json
 import os
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import boundary, public_json
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -25,6 +28,7 @@ from resolve_citation import render_bibtex, resolve_one  # noqa: E402
 from search_local_corpus import default_papers_dir, search_corpus  # noqa: E402
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Verify citation existence, retractions, local full-text locators, and BibTeX.")
     ap.add_argument("claims_json", type=Path, help="Input JSON from extract_citations.py or citation-refs.json")
@@ -52,16 +56,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.wanted_out and expected[Path(args.wanted_out)] != "missing":
         print("CAS 409: choose a new wanted list or review a separate diff", file=sys.stderr)
         return 49
-    refs = json.loads(args.claims_json.read_text(encoding="utf-8-sig"))
+    raw = args.claims_json.read_bytes()
+    refs = public_json(raw) if args.online else json.loads(raw)
     if not isinstance(refs, list):
         ap.error("claims_json must be a JSON array")
 
     if any(not isinstance(r, dict) for r in refs):
         ap.error("each reference must be an object")
-    if args.online and any(r.get("privacy", "published") not in ("public-candidate", "published")
-                           or r.get("confidential") for r in refs):
-        print("denied: restricted reference", file=sys.stderr)
-        return 13
     services = [s.strip() for s in args.services.split(",") if s.strip()]
     cache_dir = Path(args.cache) if args.cache else None
     last_req = [0.0]

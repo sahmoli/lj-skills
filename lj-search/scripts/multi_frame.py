@@ -27,6 +27,9 @@ import sys
 import tempfile
 import unicodedata
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.policy import Denied, PUBLIC, boundary, external_args, public_json, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -561,13 +564,12 @@ def compile_query_plan(
     }
 
 
+@boundary
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Blind 4-lineage Multi-Search framer & query hygiene compiler (`lj-search` v4.0).")
     ap.add_argument("--topic", required=True, help="Research topic or core question")
     ap.add_argument("--scope", default="", help="Optional scope / discipline focus hint")
     ap.add_argument("--languages", default="", help="Optional regional archival languages hint (e.g. 'en,zh,fr')")
-    ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
-    ap.add_argument("--allow-desensitized-concepts", action="store_true", help="Allow desensitized generic concepts when --privacy private")
     ap.add_argument("--primary-frame", default="", help="Optional path to pre-generated JSON frame from current active primary session")
     ap.add_argument("--lineages", default="hydrogen,codex,grok,deepseek", help="Comma-separated blind lineages to run in parallel")
     ap.add_argument("--hydrogen-model", default=os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"), help="Headless agent CLI model ID ($LJ_MODEL_FAST)")
@@ -579,19 +581,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--quorum-wait", type=float, default=18, help="Stop waiting for stragglers after this many seconds if two frames are valid")
     ap.add_argument("--max-queries", type=int, default=18, help="Max bounded executable queries in plan (default: 18)")
     ap.add_argument("--out", required=True, help="Output path for compiled query-plan.json")
+    external_args(ap, agents=True)
     args = ap.parse_args(argv)
-
-    if args.privacy == "private" and not args.allow_desensitized_concepts:
-        ap.error("Privacy Gate 0: --privacy private forbids sending raw topics to external framing models. Desensitize topic and pass --allow-desensitized-concepts or supply --primary-frame with --lineages primary.")
 
     prompt = build_blind_framing_prompt(args.topic, scope_hint=args.scope, languages_hint=args.languages)
     requested = [x.strip().lower() for x in args.lineages.split(",") if x.strip()]
     results: list[dict[str, Any]] = []
 
-    if args.primary_frame and Path(args.primary_frame).is_file():
-        pframe = json.loads(Path(args.primary_frame).read_text(encoding="utf-8-sig"))
-        results.append({"lineage": "hydrogen", "model": "active-session", "status": "ok", "elapsed_sec": 0.0, "frame": pframe})
-        requested = [x for x in requested if x != "hydrogen"]
+    remote = [x for x in requested if x != "primary"]
+    if remote:
+        require_external(args, agent=True)
+    elif not args.primary_frame:
+        ap.error("a primary frame or an external adapter is required")
+    if args.primary_frame:
+        raw = Path(args.primary_frame).read_bytes()
+        pframe = public_json(raw) if remote or args.privacy in PUBLIC else json.loads(raw)
+        results.append({"lineage": "primary", "model": "active-session", "status": "ok", "elapsed_sec": 0.0, "frame": pframe})
 
     if args.timeout <= 0 or args.quorum_wait < 0:
         ap.error("--timeout must be positive and --quorum-wait cannot be negative")
@@ -605,7 +610,9 @@ def main(argv: list[str] | None = None) -> int:
         "grok": (_run_grok_framer, (prompt, args.grok_bot), grok_json_chat,
                  "XAI_API_KEY", os.environ.get("LJ_GROK_REST_MODEL")),
     }
-    jobs = {name: (prompt, args.timeout, *adapters[name]) for name in requested if name in adapters}
+    if set(remote) - adapters.keys():
+        raise Denied()
+    jobs = {name: (prompt, args.timeout, *adapters[name]) for name in remote}
     _collect_frames(jobs, results, args.quorum_wait, args.timeout)
 
     # Deterministic order: hydrogen, codex, grok, deepseek
@@ -617,8 +624,9 @@ def main(argv: list[str] | None = None) -> int:
         results,
         max_queries=args.max_queries,
         include_aminer=bool(os.environ.get("AMINER_API_KEY", "").strip()),
-        include_deepseek_search=bool(os.environ.get("DEEPSEEK_API_KEY", "").strip()) and args.privacy != "private",
+        include_deepseek_search="deepseek" in remote and bool(os.environ.get("DEEPSEEK_API_KEY", "").strip()),
     )
+    plan["privacy"] = args.privacy
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

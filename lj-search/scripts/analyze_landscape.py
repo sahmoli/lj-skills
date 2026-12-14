@@ -7,7 +7,7 @@ Reads `discover_sources.py` v4 JSON ledger (`search-ledger.json`) and emits:
                                unqueried sub-themes (litsearchr-style, suggestion-only), genre &
                                CNKI/humanities indexing audit, adaptive Tier 1/2/3 triage.
   2. `search-landscape.html` — Single-file self-contained horizontal one-screen editorial cockpit
-                               matching Juan Li's AI Workbench (`now-dashboard.html`) &
+                               matching a companion workbench (`now-dashboard.html`) &
                                warm-paper editorial spec (`#FBF9F6` W3 bone paper, `#F1EEE9` tray,
                                Newsreader + Noto Sans SC + IBM Plex Mono, zero `#FFFFFF` cards,
                                inline SVG temporal pulse, magnitude bars, interactive title-screening

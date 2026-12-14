@@ -1,4 +1,0 @@
-interface:
-  display_name: "LJ Read"
-  short_description: "Offline Four-Validity paper/book interrogation, deterministic numeric verification, and PDF++/Canvas reading surfaces"
-  default_prompt: "Use $lj-read to interrogate this paper or book offline against my research question: run completeness/numeric/Four-Validity checks, verify verbatim page anchors, and surface hidden premises or rival mechanisms."

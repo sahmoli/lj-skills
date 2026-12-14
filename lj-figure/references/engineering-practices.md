@@ -14,7 +14,7 @@ on 2026-08-15; re-verify before adopting a changing API or dependency.
 | reproducible manual polish | [Pylustrator](https://github.com/rgerum/pylustrator/tree/b0341ee96cd3d11aab62e444ad6bf8b0abb83ce2) | save manual alignment/label edits back into reproducible Python code | freehand edits may not redraw or alter data |
 | editable SVG assembly | [Fig-Draw / SciCompose](https://github.com/xuedong-z/Fig-Draw/tree/cdcc225cd52cc1d607363f9e70e307dd254d42e8) | preserve font/line/marker size while resizing; align/distribute; trim whitespace; export editable SVG | a browser editor is optional and must not receive private data silently |
 
-## Workflow used by lj-viz
+## Workflow used by lj-figure
 
 1. Figure Contract establishes scientific truth conditions.
 2. A Reference Board, when needed for a new visual language, records relevant figures and `borrow/avoid`.

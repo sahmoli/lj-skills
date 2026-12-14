@@ -107,7 +107,7 @@ intended hierarchy. `--builtin` regression-tests the shipped namespaces.
 - Preserve editable text and embed fonts where the format supports it.
 
 The theme assets are the one canonical Nature-level visual system, not universal journal skins.
-`lj-journal` supplies live export fields when a venue requires a technical override; it must not fork the
+`lj-review` supplies live export fields when a venue requires a technical override; it must not fork the
 palette, spacing, hierarchy, legend or icon language.
 
 ## 5. Deterministic preflight
