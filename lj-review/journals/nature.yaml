@@ -8,11 +8,6 @@ doi_prefixes:
   last_verified: 2026-08-15
 society: {value: null, confidence: official, source_url: "https://www.nature.com/nature/", last_verified: 2026-08-15}
 
-metrics:
-  quartile: {value: unknown, confidence: unknown, source_url: null, last_verified: 2026-08-15}
-  impact_factor: {value: unknown, confidence: unknown, source_url: null, last_verified: 2026-08-15}
-  cite_score: {value: unknown, confidence: unknown, source_url: null, last_verified: 2026-08-15}
-  is_top: {value: 是, confidence: official, source_url: "Juan", last_verified: 2026-08-15}
 open_access: {value: hybrid, confidence: official, source_url: "https://www.nature.com/nature/for-authors/publishing-options", last_verified: 2026-08-15}
 apc_usd: {value: unknown, confidence: unknown, source_url: "https://www.nature.com/nature/for-authors/publishing-options", last_verified: 2026-08-15}
 review_model: {value: "single-anonymized by default; double-anonymized available", confidence: official, source_url: "https://www.nature.com/nature/for-authors/initial-submission", last_verified: 2026-08-15}
@@ -55,7 +50,7 @@ ai_disclosure:
 submission:
   portal: {value: "Nature online submission system", confidence: official, source_url: "https://www.nature.com/nature/for-authors/initial-submission", last_verified: 2026-08-15}
   pack: {value: [manuscript, figures, legends, reporting statements, data and code availability], confidence: official, source_url: "https://www.nature.com/nature/for-authors/initial-submission", last_verified: 2026-08-15}
-my_notes:
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   reader_profile:
   writing_style:
   figure_preference:

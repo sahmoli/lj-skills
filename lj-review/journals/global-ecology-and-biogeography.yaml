@@ -7,20 +7,14 @@ society:
   source_url: https://api.openalex.org/sources/S169694011
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 6.4,  confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}   # OpenAlex 2yr mean citedness ~4.98 (different metric)
-  cite_score:    {value: 11.0, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: hybrid (subscription journal with Wiley OnlineOpen OA option; is_oa=false, not in DOAJ)
   confidence: secondary
   source_url: https://api.openalex.org/sources/S169694011
   last_verified: 2026-06-22
 apc_usd:
-  value: "CONFLICT — OpenAlex $4,530; secondary 2026 guide $5,250; journal_db $4,760 — VERIFY on Wiley fundedaccess page"
-  conflict_note: "journal_db: 4760; OpenAlex: 4530; manusights 2026 guide: 5250 (USD)"
+  value: "CONFLICT — OpenAlex $4,530; secondary 2026 guide $5,250; historical catalog $4,760 — VERIFY on Wiley fundedaccess page"
+  conflict_note: "historical catalog: 4760; OpenAlex: 4530; manusights 2026 guide: 5250 (USD)"
   confidence: unknown
   source_url: https://onlinelibrary.wiley.com/page/journal/14668238/homepage/fundedaccess.html
   last_verified: 2026-06-22
@@ -88,7 +82,7 @@ caps:                                             # MAP keyed by article_type. C
     words:
       value: 5000
       excludes: [references, figure_legends, tables, SI]
-      conflict_note: "Classic GEB guideline: ~5000 words main text within ~10 printed pages; journal_db said 'No strict limit'"
+      conflict_note: "Classic GEB guideline: ~5000 words main text within ~10 printed pages; historical catalog said 'No strict limit'"
       confidence: secondary
       source_url: https://onlinelibrary.wiley.com/page/journal/14668238/homepage/forauthors.html
       last_verified: 2026-06-22
@@ -104,7 +98,7 @@ caps:                                             # MAP keyed by article_type. C
       last_verified: 2026-06-22
     abstract:
       value: 300
-      conflict_note: "Most sources & journal headings: structured ≤300 words; one secondary listing said 250; journal_db said 350"
+      conflict_note: "Most sources & journal headings: structured ≤300 words; one secondary listing said 250; historical catalog said 350"
       confidence: secondary
       source_url: https://onlinelibrary.wiley.com/page/journal/14668238/homepage/forauthors.html
       last_verified: 2026-06-22
@@ -130,14 +124,14 @@ caps:                                             # MAP keyed by article_type. C
     abstract:     {value: "structured ≤300; headings Motivation; Main types of variable contained; Spatial location and grain; Time period and grain; Major taxa and level of measurement; Software format", confidence: secondary, source_url: "https://onlinelibrary.wiley.com/page/journal/14668238/homepage/forauthors.html", last_verified: 2026-06-22}
     structure:    {value: "data-descriptor; dataset deposited in a public repository", confidence: secondary, source_url: "https://onlinelibrary.wiley.com/page/journal/14668238/homepage/forauthors.html", last_verified: 2026-06-22}
   Perspective:                                      # forward-looking opinion piece
-    words:        {value: 2500, conflict_note: "journal_db: 2500; one secondary guide implied ~4000 — VERIFY", confidence: unknown, source_url: "journal_db", last_verified: 2026-06-22}
-    abstract:     {value: 350, conflict_note: "journal_db: 350; likely ≤300 like other types — VERIFY", confidence: unknown, source_url: "journal_db", last_verified: 2026-06-22}
-    figs_tables:  {value: 4, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-    refs:         {value: "not specified", confidence: unknown, source_url: "journal_db", last_verified: 2026-06-22}
-    structure:    {value: "forward-looking viewpoint; flexible", confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
+    words:        {value: 2500, conflict_note: "historical catalog: 2500; one secondary guide implied ~4000 — VERIFY", confidence: unknown, source_url: "historical catalog", last_verified: 2026-06-22}
+    abstract:     {value: 350, conflict_note: "historical catalog: 350; likely ≤300 like other types — VERIFY", confidence: unknown, source_url: "historical catalog", last_verified: 2026-06-22}
+    figs_tables:  {value: 4, confidence: unknown, source_url: "historical catalog", last_verified: 2026-06-22}
+    refs:         {value: "not specified", confidence: unknown, source_url: "historical catalog", last_verified: 2026-06-22}
+    structure:    {value: "forward-looking viewpoint; flexible", confidence: unknown, source_url: "historical catalog", last_verified: 2026-06-22}
 
 desk_reject_triggers:
-  - "Scale too small / single-site or regional with no transferable general conclusion → reframe at macro/global scale or target a regional journal (Juan's own gate: '尺度够大吗')."
+  - "Scale too small / single-site or regional with no transferable general conclusion → reframe at macro/global scale or target a regional journal ('尺度够大吗')."
   - "Manuscript, acknowledgements, or the data/code-availability statement reveal author identity (GEB is double-anonymous) → fully anonymize, put names+affiliations+ORCID on a SEPARATE title-page file, keep the data/code statement author-blind."
   - "Abstract not structured to the required headings or over ~300 words → restructure (Aim; Location; Time period; Major taxa studied; Methods; Results; Main conclusions)."
   - "No data- and code-availability statement, or data not deposited in a stable public repository before review → deposit (Dryad/Zenodo/GBIF/TreeBASE) and add an anonymized statement."
@@ -198,7 +192,7 @@ submission:
     source_url: https://onlinelibrary.wiley.com/page/journal/14668238/homepage/forauthors.html
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

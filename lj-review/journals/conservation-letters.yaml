@@ -12,30 +12,28 @@ society:
   source_url: https://conbio.org/publications/conservation-letters/
   last_verified: 2026-06-22
 
-metrics:
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
   quartile:      {value: "Q1 (Biodiversity Conservation, ~2/74)", confidence: secondary, source_url: "https://www.bioxbio.com/journal/CONSERV-LETT", last_verified: 2026-06-22}
   impact_factor: {value: "~5.5 (latest, 2024 JCR per BioxBio 2026 update); 5.9 = prior year; web also cites 6.86", confidence: secondary, source_url: "https://www.bioxbio.com/journal/CONSERV-LETT", last_verified: 2026-06-22}
-  cite_score:    {value: 18.7, confidence: secondary, source_url: "journal_db (not re-verified; OpenAlex 2yr-mean-citedness = 4.47, a different metric)", last_verified: 2026-06-22}
   h_index:       {value: 152, confidence: secondary, source_url: "https://openalex.org/S133530468", last_verified: 2026-06-22}
-  is_top:        {value: 是, confidence: official, source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: gold (fully open access since Jan 2015; CC BY required for all accepted articles)
   confidence: official
   source_url: https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/open-access
   last_verified: 2026-06-22
 apc_usd:
-  value: "UNRESOLVED — OpenAlex/DOAJ list ≈2300; Juan's journal_db: 3230; prior web research: ≈3900. SCB members get 20% discount; editorial waivers available."
-  conflict_note: "Three divergent figures (2300 / 3230 / 3900). Wiley OA page 403s to automated fetch — needs human browser check."
-  confidence: unknown
-  source_url: https://openalex.org/S133530468
-  last_verified: 2026-06-22
+  value: 4290
+  confidence: "official"
+  source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/open-access"
+  last_verified: "2026-12-14"
+  note: "Standard USD APC on acceptance and publication, before applicable tax. SCB membership can reduce it by 20%. Viewpoints are exempt. Check the author instructions for a discretionary waiver request at submission, before review."
 
 review_model:
-  value: "UNRESOLVED — journal_db says single-blind; but a secondary submission guide notes 'lack of author anonymity' causes review delays, implying author anonymization is required → possibly DOUBLE-anonymous (SCB's flagship Conservation Biology is double-blind). Not confirmed on the official page."
-  confidence: unknown
-  source_url: https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html
-  last_verified: 2026-06-22
+  value: null
+  confidence: "unknown"
+  source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+  last_verified: "2026-12-14"
+  note: "The author instructions require author information on a title page but do not settle reviewer access to that page. Confirm masking requirements in the submission system before upload."
 
 scope:
   value: >
@@ -48,99 +46,66 @@ scope:
   last_verified: 2026-06-22
 # what THIS journal rewards + audience. AUTHORITATIVE sources only (official/editorial/society); null = no reliable source found, left blank by design.
 taste:
-  value: 'Conservation Letters rewards concise papers renowned for their originality, timeliness, and
-    influence on policy debates and management solutions; the bar is novelty plus demonstrable impact
-    on conservation policy and practice. Papers are short (no more than 2500-3000 words and no more
-    than 8 tables/figures), and authors are expected to clearly articulate the significance of their
-    findings for conservation policy and practice. Five article types structure the journal: Letters,
-    Reviews, Policy Perspectives, Correspondence, and Viewpoint.'
-  confidence: official
-  source_url: https://conbio.org/publications/conservation-letters/
-  last_verified: '2026-06-22'
+  value: "Link timely findings to specific decisions in conservation practice or policy. Choose the article type before applying any limit."
+  confidence: "official"
+  source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+  last_verified: "2026-12-14"
   audience:
-    value: null
-    confidence: unknown
-    source_url: null
+    value: "Show conservation practitioners and policy readers why the result matters beyond a single case."
+    confidence: "official"
+    source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+    last_verified: "2026-12-14"
   writing_style:
-    value: 'Brevity and immediacy are core: submissions are no more than 2500-3000 words. Letters present
-      novel findings of high relevance, and authors are expected to articulate how findings apply to
-      conservation policy and practice.'
-    confidence: official
-    source_url: https://conbio.org/publications/conservation-letters/
+    value: "Use accessible prose. State the practical consequence of the finding directly."
+    confidence: "official"
+    source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+    last_verified: "2026-12-14"
   figure_preference:
-    value: 'Caps display items: no more than 8 tables and/or figures per submission, reinforcing the
-      concise, high-signal format.'
-    confidence: official
-    source_url: https://conbio.org/publications/conservation-letters/
+    value: "Plan displays within the article-specific total. A Letter allows six combined, a Policy Perspective five."
+    confidence: "official"
+    source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+    last_verified: "2026-12-14"
   signals:
-    value: 'Five named article types reveal intent: Letters (novel findings for practice/policy), Reviews,
-      Policy Perspectives, Correspondence, and editor-facing Viewpoint. Authors must clearly articulate
-      the significance of findings for conservation policy and practice.'
-    confidence: official
-    source_url: https://conbio.org/publications/conservation-letters/
+    value: "Use a Letter for novel results, a Review for timely synthesis or a Policy Perspective for a forward-looking argument."
+    confidence: "official"
+    source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+    last_verified: "2026-12-14"
 
-caps:                                   # MAP keyed by article type. Conservation Letters has FIVE types.
-  Letter:                               # primary research article type
-    words:
-      value: "2500–3000"
-      excludes: [references, figure_legends, table_legends, SI]
-      confidence: official              # direct quote on conbio.org society page this run
-      source_url: https://conbio.org/publications/conservation-letters/
-      last_verified: 2026-06-22
-    figs_tables:
-      value: 8                          # "no more than 8 tables and/or figures" (combined displays)
-      conflict_note: "conbio.org society page (2026) says ≤8; Juan's journal_db & one older listing say ≤6 — society page wins, but confirm on Wiley forauthors page."
-      confidence: official
-      source_url: https://conbio.org/publications/conservation-letters/
-      last_verified: 2026-06-22
-    refs:
-      value: 40
-      conflict_note: "40 appears in a source CONTAMINATED with Conservation Biology guidelines; treat as unverified."
-      confidence: unknown
-      source_url: https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html
-      last_verified: 2026-06-22
-    abstract:
-      value: 200
-      conflict_note: "journal_db: 200; not reconfirmed on official page this run (one contaminated source even implies Letters need no abstract — that is Conservation BIOLOGY's rule, not Conservation Letters)."
-      confidence: secondary
-      source_url: https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html
-      last_verified: 2026-06-22
-    structure:
-      value: flexible (brief, argument-first; no rigid IMRAD)
-      confidence: secondary
-      source_url: https://conbio.org/publications/conservation-letters/
-      last_verified: 2026-06-22
+caps:
+  # For Letters exclude references, display legends and online supporting information. Figure and table counts are combined.
+  Letter:
+    words: {value: 3000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    figs_tables: {value: 6, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    refs: {value: 40, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    abstract: {value: 150, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    structure: {value: "Original findings with a clear conservation application.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
   Review:
-    words:        {value: 5000, excludes: [references, figure_legends, SI], confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    figs_tables:  {value: "no explicit cap stated", confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    refs:         {value: 80, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    abstract:     {value: 250, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-    structure:    {value: "synthetic overview / synthesis of emerging or under-covered topics", confidence: secondary, source_url: "https://conbio.org/publications/conservation-letters/", last_verified: 2026-06-22}
-  Policy Perspective:                   # brief essays on conservation & society for a general audience
-    words:        {value: 3000, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    figs_tables:  {value: 5, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    refs:         {value: "fewer than 30", confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    abstract:     {value: "not confirmed (likely 150 by analogy; verify)", confidence: unknown, source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: 2026-06-22}
-    structure:    {value: "brief essay for a general audience on conservation-and-society issues", confidence: secondary, source_url: "https://conbio.org/publications/conservation-letters/", last_verified: 2026-06-22}
-  Correspondence:                       # substantive concerns re previously published articles
-    words:        {value: 500, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    figs_tables:  {value: "few/none", confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    refs:         {value: 6, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    abstract:     {value: null, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    structure:    {value: "no abstract; short critique of a published article", confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-  Viewpoint:                            # typically invited / Editor-in-Chief, to stimulate debate
-    words:        {value: 1000, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    figs_tables:  {value: "few/none", confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    refs:         {value: "very few / none", confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    abstract:     {value: null, confidence: secondary, source_url: "https://manusights.com/blog/conservation-letters-submission-guide", last_verified: 2026-06-22}
-    structure:    {value: "no abstract; typically single-authored and invited (Editor-in-Chief) to stimulate debate", confidence: secondary, source_url: "https://conbio.org/publications/conservation-letters/", last_verified: 2026-06-22}
+    words: {value: 5000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    refs: {value: 80, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    abstract: {value: 200, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    structure: {value: "Synthesize emerging evidence for conservation decisions.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+  Policy Perspective:
+    words: {value: 3000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    figs_tables: {value: 5, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    refs: {value: "fewer than 30", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    abstract: {value: 200, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    structure: {value: "Forward-looking policy argument accessible beyond the specialty.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+  Correspondence:
+    words: {value: 500, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    refs: {value: 6, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    figs_tables: {value: 0, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    structure: {value: "Respond within six months. Put any displays in supporting information.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+  Viewpoint:
+    words: {value: 1000, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    abstract: {value: null, confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
+    structure: {value: "Usually invited. Check with the editor first.", confidence: "official", source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html", last_verified: "2026-12-14"}
 
 desk_reject_triggers:
-  - "Over the 3000-word Letter cap or >8 display items → trim to the format BEFORE submitting."
-  - "Local/descriptive result with no transferable policy or management implication → reframe the 'so what for conservation'."
-  - "No data-availability statement / data not in a public repository → stage the deposit (Dryad/Zenodo) now."
-  - "Author identity not anonymized when submitting → a secondary guide flags this as a delay/return cause; prepare an anonymized version (review model unconfirmed — assume anonymization may be required)."
-  - "Sensitive species localities exposed → mask/coarsen and state that you did."
+  - "The study lacks a transferable conservation management or policy implication."
+  - "A Letter exceeds its word, abstract, reference or combined display limit."
+  - "A Correspondence is late or addresses an issue too narrow for the journal's readers."
+  - "Check author eligibility, research permissions and data sharing constraints before submitting."
 
 reporting:
   data_availability_statement:
@@ -194,12 +159,12 @@ submission:
     source_url: https://manusights.com/blog/conservation-letters-submission-guide
     last_verified: 2026-06-22
   pack:
-    value: [manuscript (2500–3000 words for a Letter), ≤8 display items, abstract (~200), data-availability statement, AI-disclosure block, ORCID, cover letter, suggested reviewers, possibly an anonymized version, free-format references (any consistent style at initial submission — NOT mandated APA)]
-    confidence: secondary
-    source_url: https://manusights.com/blog/conservation-letters-submission-guide
-    last_verified: 2026-06-22
+    value: ["Suggest a handling editor.", "Prepare editable text and a title page with authors, affiliations, contact details and counts.", "For a Letter check 3000 words, 150 abstract words, 40 references and six main displays in total.", "Provide clear figures at 300 dpi or higher. Check the portal for separate files.", "If applicable, request a discretionary waiver at initial submission before review."]
+    confidence: "official"
+    source_url: "https://conbio.onlinelibrary.wiley.com/hub/journal/1755263x/homepage/forauthors.html"
+    last_verified: "2026-12-14"
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

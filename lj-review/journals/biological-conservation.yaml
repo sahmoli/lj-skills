@@ -7,12 +7,9 @@ society:
   source_url: https://www.sciencedirect.com/journal/biological-conservation/publish/guide-for-authors
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db / Scopus SJR", last_verified: 2026-06-22}
-  impact_factor: {value: 5.1,  confidence: secondary, source_url: "https://www.resurchify.com/impact/details/17244 (JCR 2024, updated Jun 2026); journal_db OLD=4.4", last_verified: 2026-06-22}
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
+  impact_factor: {value: 5.1,  confidence: secondary, source_url: "https://www.resurchify.com/impact/details/17244 (JCR 2024, updated Jun 2026); historical catalog OLD=4.4", last_verified: 2026-06-22}
   cite_score:    {value: 9.9,  confidence: secondary, source_url: "https://journalsearches.com/journal.php?title=biological+conservation (one secondary listing says 8.9 — minor conflict)", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: hybrid (subscription journal with optional gold OA; NOT in DOAJ, is_oa=false)
   confidence: secondary
@@ -20,13 +17,13 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: 3570
-  note: "OpenAlex + journal_db agree on $3,570 (EUR 3,260 / GBP 2,860). Charged only if author elects the gold-OA option."
+  note: "OpenAlex + historical catalog agree on $3,570 (EUR 3,260 / GBP 2,860). Charged only if author elects the gold-OA option."
   confidence: secondary
   source_url: https://api.openalex.org/sources/S80660208
   last_verified: 2026-06-22
 
 review_model:
-  value: double_anonymized            # ★ OVERRIDES Elsevier publisher default (single_anonymized). Juan's OLD note said Single-blind — WRONG.
+  value: double_anonymized            # ★ OVERRIDES Elsevier publisher default (single_anonymized). A legacy note said Single-blind — WRONG.
   note: >
     Read verbatim on guide: "This journal follows a double anonymized review process, meaning author
     identities are concealed from reviewers and vice versa." Title page (with author details) and the
@@ -154,7 +151,7 @@ caps:                                   # ★ Distinctive: word count INCLUDES t
       last_verified: 2026-06-22
     abstract:    {value: 250, confidence: secondary, source_url: "general ≤250 abstract rule", last_verified: 2026-06-22}
     structure:   {value: "Accessible style; real-world examples and/or referenced evidence", confidence: official, source_url: https://www.sciencedirect.com/journal/biological-conservation/publish/guide-for-authors, last_verified: 2026-06-22}
-  Correspondence:                       # "Letters to the Editor" — Juan's OLD 'Letter = 4,000 words' was WRONG (that figure belongs to Short Comm)
+  Correspondence:                       # "Letters to the Editor" — A legacy 'Letter = 4,000 words' was WRONG (that figure belongs to Short Comm)
     words:
       value: 800
       excludes: []
@@ -229,7 +226,7 @@ ai_disclosure:
 
 submission:
   portal:
-    value: "Elsevier Editorial Manager — reach it via the ScienceDirect journal page 'Submit your article' button (journal_db lists https://www.editorialmanager.com/bioc/ — exact slug unconfirmed this run)"
+    value: "Elsevier Editorial Manager — reach it via the ScienceDirect journal page 'Submit your article' button (historical catalog lists https://www.editorialmanager.com/bioc/ — exact slug unconfirmed this run)"
     confidence: secondary
     source_url: https://www.sciencedirect.com/journal/biological-conservation/publish/guide-for-authors
     last_verified: 2026-06-22
@@ -239,7 +236,7 @@ submission:
     source_url: https://www.sciencedirect.com/journal/biological-conservation/publish/guide-for-authors
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

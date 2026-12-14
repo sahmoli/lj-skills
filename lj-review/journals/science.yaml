@@ -3,11 +3,6 @@ journal: Science
 publisher: aaas
 doi_prefixes: {value: [10.1126/science], confidence: official, source_url: "https://www.science.org/journal/science", last_verified: 2026-08-15}
 society: {value: "American Association for the Advancement of Science (AAAS)", confidence: official, source_url: "https://www.science.org/", last_verified: 2026-08-15}
-metrics:
-  quartile: {value: unknown, confidence: unknown, source_url: null, last_verified: 2026-08-15}
-  impact_factor: {value: unknown, confidence: unknown, source_url: null, last_verified: 2026-08-15}
-  cite_score: {value: unknown, confidence: unknown, source_url: null, last_verified: 2026-08-15}
-  is_top: {value: 是, confidence: official, source_url: "Juan", last_verified: 2026-08-15}
 open_access: {value: hybrid, confidence: official, source_url: "https://www.science.org/content/page/open-access-aaas", last_verified: 2026-08-15}
 apc_usd: {value: unknown, confidence: unknown, source_url: "https://www.science.org/content/page/open-access-aaas", last_verified: 2026-08-15}
 review_model: {value: single-anonymized, confidence: official, source_url: "https://www.science.org/content/page/science-information-reviewers", last_verified: 2026-08-15}
@@ -56,7 +51,7 @@ ai_disclosure:
 submission:
   portal: {value: "Science submission system", confidence: official, source_url: "https://www.science.org/content/page/science-information-authors", last_verified: 2026-08-15}
   pack: {value: [manuscript, separate figures, captions, reporting statements, data and code availability], confidence: official, source_url: "https://www.science.org/content/page/science-information-authors", last_verified: 2026-08-15}
-my_notes:
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   reader_profile:
   writing_style:
   figure_preference:

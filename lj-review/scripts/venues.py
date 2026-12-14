@@ -20,7 +20,7 @@ SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BRIEF = "id name_en name_zh issn track"
 DETAIL = ("publisher_en homepage guidelines_url rules_source rules_verified article_types_list "
           "review_model review_note_zh oa_mode zero_fee_path apc_display_zh fee_caveat_zh "
-          "fit_zh mismatch_zh desk_rejects_zh caps_zh data_policy_zh jif_val jif_year")
+          "fit_zh mismatch_zh desk_rejects_zh caps_zh data_policy_zh jif_val jif_year jcr_q cas_short_zh")
 
 
 def pick(row, fields):
@@ -99,6 +99,46 @@ def read_catalog(path):
     return venues, calls, info
 
 
+def card_details(slug, article_type):
+    path = CARDS / (slug + ".yaml")
+    raw = path.read_bytes()
+    result = {"sha256": hashlib.sha256(raw).hexdigest()}
+    try:
+        import yaml
+    except ImportError:
+        if article_type:
+            raise ValueError("article filters need PyYAML. Read the card directly instead.") from None
+        return {**result, "status": "read_card_directly"}
+    try:
+        card = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        raise ValueError("invalid journal YAML") from None
+    if not isinstance(card, dict) or card.get("slug") != slug:
+        raise ValueError("card identity mismatch")
+    # Never emit local notes or merge different evidence into one undated rule.
+    def dated(row):
+        if not isinstance(row, dict):
+            return None
+        result = pick(row, "value confidence last_verified source_url enforced_at excludes note conflict_note")
+        if result.get("last_verified") is not None:
+            result["last_verified"] = iso(str(result["last_verified"])).isoformat()
+        return result
+
+    result.update({key: dated(card.get(key)) for key in ("open_access", "apc_usd", "review_model")})
+    caps = card.get("caps") or {}
+    if not isinstance(caps, dict):
+        raise ValueError("invalid card article types")
+    result["article_types"] = list(caps)
+    if article_type:
+        chosen = [name for name in caps if str(name).casefold() == article_type.casefold()]
+        if len(chosen) != 1 or not isinstance(caps[chosen[0]], dict):
+            raise ValueError("unknown or ambiguous article type. List the journal first.")
+        result["article_type"] = chosen[0]
+        result["limits"] = {key: dated(item) for key, item in caps[chosen[0]].items()
+                            if key in ("words", "figs_tables", "refs", "abstract", "structure")}
+    return result
+
+
 def lookup(args):
     venues, calls, info = read_catalog(args.catalog)
     cards = {p.stem for p in CARDS.glob("*.yaml") if SLUG.fullmatch(p.stem)
@@ -110,6 +150,8 @@ def lookup(args):
             raise ValueError("catalog postdates the requested as-of date")
     if args.journal and args.journal not in cards | venues.keys():
         raise ValueError("unknown journal id")
+    if args.article_type and (not args.journal or args.journal not in cards or args.calls):
+        raise ValueError("--article-type requires a single journal with a card")
     if args.include_closed and not (args.journal or args.calls):
         raise ValueError("--include-closed requires --calls or --journal")
     query = (args.query or "").casefold().strip()
@@ -126,6 +168,8 @@ def lookup(args):
                 record = pick(venue, BRIEF + " " + DETAIL if args.journal else BRIEF)
                 record["card"] = f"journals/{slug}.yaml" if slug in cards else None
                 if args.journal:
+                    if slug in cards:
+                        record["card_observations"] = card_details(slug, args.article_type)
                     crossref = venue.get("live_crossref")
                     if isinstance(crossref, dict):
                         record["crossref_observed_at"] = crossref.get("observed_at")
@@ -154,6 +198,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, default=os.getenv("LJ_JOURNAL_CATALOG") or None)
     parser.add_argument("--journal", help="exact id for dated details and attached calls")
+    parser.add_argument("--article-type", help="one exact type from the card, ignoring case (PyYAML)")
     parser.add_argument("--query", help="text filter (use --calls for topic search)")
     parser.add_argument("--calls", action="store_true", help="show calls only, including unlinked collections")
     parser.add_argument("--include-closed", action="store_true")
@@ -170,7 +215,12 @@ def main(argv=None):
         print(json.dumps({"error": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}),
               file=sys.stderr)
         return 2
-    print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+    try:
+        encoded = json.dumps(result, ensure_ascii=True, allow_nan=False)
+    except (TypeError, ValueError, OverflowError):
+        print('{"error": "invalid venue value"}', file=sys.stderr)
+        return 2
+    print(encoded)
     return 0
 
 

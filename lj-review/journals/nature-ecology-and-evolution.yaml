@@ -7,12 +7,6 @@ society:
   source_url: https://www.nature.com/natecolevol/
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,    confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 15.46, confidence: secondary, source_url: "journal_db (Clarivate JCR paywalled; OpenAlex 2-yr mean citedness=10.23 is a different metric)", last_verified: 2026-06-22}
-  cite_score:    {value: 24.9,  confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  is_top:        {value: 是,     confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: hybrid (Traditional subscription OR Gold Open Access; non-primary types — Review/Perspective/Comment/etc. — are subscription-only and NOT OA-eligible)
   confidence: official
@@ -20,7 +14,7 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: "12850 (Gold OA; live page lists £9,390.00 / $12,850.00 / €10,850.00)"
-  conflict_note: "Juan's journal_db & OpenAlex cache: $11,690 — OUTDATED. Live publishing-options page on 2026-06-22: $12,850."
+  conflict_note: "the historical catalog & OpenAlex cache: $11,690 — OUTDATED. Live publishing-options page on 2026-06-22: $12,850."
   confidence: official
   source_url: https://www.nature.com/natecolevol/submission-guidelines/publishing-options
   last_verified: 2026-06-22
@@ -105,7 +99,7 @@ caps:                                         # MAP keyed by article_type (NEE h
       confidence: official
       source_url: https://www.nature.com/natecolevol/content
       last_verified: 2026-06-22
-  Brief Communication:                        # NEE's short research format (≈ what Juan called "Letter")
+  Brief Communication:                        # NEE's short research format (≈ what a legacy note called "Letter")
     words:
       value: "1000-1500"
       excludes: [abstract, references, figure_legends]
@@ -270,7 +264,7 @@ submission:
     source_url: https://www.nature.com/natecolevol/submission-guidelines/preparing-your-submission
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

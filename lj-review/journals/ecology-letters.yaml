@@ -3,15 +3,9 @@ journal: Ecology Letters
 publisher: wiley                       # Wiley on behalf of CNRS (French National Centre for Scientific Research). NOT a BES journal → not double-anon.
 society:
   value: French National Centre for Scientific Research (CNRS) — published by Wiley on behalf of CNRS
-  confidence: secondary                # journal_db omitted this; OpenAlex source record lists CNRS as society
+  confidence: secondary                # historical catalog omitted this; OpenAlex source record lists CNRS as society
   source_url: https://api.openalex.org/sources/issn:1461-0248
   last_verified: 2026-06-22
-
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db + JCR 2024 (rank 7/173 Ecology)", last_verified: 2026-06-22}
-  impact_factor: {value: 7.9,  confidence: secondary, source_url: "Clarivate JCR 2024 (via journalmetrics.org / OOIR); journal_db agrees", last_verified: 2026-06-22}
-  cite_score:    {value: 13.2, confidence: secondary, source_url: "journal_db (Scopus CiteScore)", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
 
 open_access:
   value: hybrid (subscription journal with Wiley OnlineOpen gold-OA option; not in DOAJ)
@@ -20,7 +14,7 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: "5050 USD (OnlineOpen, hybrid)"
-  conflict_note: "journal_db: $5,050 AND OpenAlex APC record: $5,050 (also £3,350 / €4,230) — agree. One secondary aggregator (manusights) lists $4,180 — treat as stale/incorrect."
+  conflict_note: "historical catalog: $5,050 AND OpenAlex APC record: $5,050 (also £3,350 / €4,230) — agree. One secondary aggregator (manusights) lists $4,180 — treat as stale/incorrect."
   confidence: secondary
   source_url: https://api.openalex.org/sources/issn:1461-0248
   last_verified: 2026-06-22
@@ -122,13 +116,13 @@ caps:                                  # MAP keyed by article_type. Caps from th
     words:       {value: 7500, excludes: [title_page, abstract, acknowledgements, references, figure_legends, table_legends, box_legends], confidence: secondary, source_url: "https://manusights.com/blog/ecology-letters-submission-guide", last_verified: 2026-06-22}
     figs_tables: {value: 10, confidence: secondary, source_url: "https://manusights.com/blog/ecology-letters-submission-guide", last_verified: 2026-06-22}
     refs:        {value: "no strict cap (high)", confidence: unknown, source_url: "https://onlinelibrary.wiley.com/page/journal/14610248/homepage/forauthors.html", last_verified: 2026-06-22}
-    abstract:    {value: 250, confidence: secondary, source_url: "journal_db (review_abstract_limit) corroborated by prior guidelines", last_verified: 2026-06-22}
+    abstract:    {value: 250, confidence: unknown, source_url: "historical catalog (review_abstract_limit) corroborated by prior guidelines", last_verified: 2026-06-22}
     structure:   {value: "flexible (thematic); 300-word pre-submission proposal required before full submission", confidence: secondary, source_url: "https://manusights.com/blog/ecology-letters-submission-guide", last_verified: 2026-06-22}
   Ideas and Perspectives:              # forward-looking conceptual/opinion piece (Ecology Letters' "Perspective"; requires pre-submission 300-word proposal)
     words:       {value: 7500, excludes: [title_page, abstract, acknowledgements, references, figure_legends, table_legends, box_legends], confidence: secondary, source_url: "https://manusights.com/blog/ecology-letters-submission-guide", last_verified: 2026-06-22}
     figs_tables: {value: 10, confidence: secondary, source_url: "https://manusights.com/blog/ecology-letters-submission-guide", last_verified: 2026-06-22}
     refs:        {value: "no strict cap (high)", confidence: unknown, source_url: "https://onlinelibrary.wiley.com/page/journal/14610248/homepage/forauthors.html", last_verified: 2026-06-22}
-    abstract:    {value: 250, confidence: unknown, source_url: "journal_db (perspective_abstract_limit) — VERIFY", last_verified: 2026-06-22}
+    abstract:    {value: 250, confidence: unknown, source_url: "historical catalog (perspective_abstract_limit) — VERIFY", last_verified: 2026-06-22}
     structure:   {value: "flexible; 300-word pre-submission proposal required before full submission", confidence: secondary, source_url: "https://manusights.com/blog/ecology-letters-submission-guide", last_verified: 2026-06-22}
   Viewpoint:                           # short opinion / commentary
     words:       {value: 2000, excludes: [title_page, abstract, acknowledgements, references, figure_legends, table_legends, box_legends], confidence: secondary, source_url: "https://onlinelibrary.wiley.com/pb-assets/Author%20Guidelines%20-%20ecology%20letters-1579534025187.pdf", last_verified: 2026-06-22}
@@ -136,7 +130,7 @@ caps:                                  # MAP keyed by article_type. Caps from th
     refs:        {value: "unspecified", confidence: unknown, source_url: "https://onlinelibrary.wiley.com/page/journal/14610248/homepage/forauthors.html", last_verified: 2026-06-22}
     abstract:    {value: null, confidence: unknown, source_url: "https://onlinelibrary.wiley.com/page/journal/14610248/homepage/forauthors.html", last_verified: 2026-06-22}
     structure:   {value: "unstructured", confidence: secondary, source_url: "https://onlinelibrary.wiley.com/pb-assets/Author%20Guidelines%20-%20ecology%20letters-1579534025187.pdf", last_verified: 2026-06-22}
-  Technical Comment:                   # critique/re-analysis of a paper published in Ecology Letters in the LAST 6 MONTHS (this is what journal_db mislabeled as "Letter / Short Comms")
+  Technical Comment:                   # critique/re-analysis of a paper published in Ecology Letters in the LAST 6 MONTHS (this is what historical catalog mislabeled as "Letter / Short Comms")
     words:       {value: 800, excludes: [title_page, abstract, acknowledgements, references, figure_legends, table_legends, box_legends], confidence: secondary, source_url: "https://onlinelibrary.wiley.com/pb-assets/Author%20Guidelines%20-%20ecology%20letters-1579534025187.pdf", last_verified: 2026-06-22}
     figs_tables: {value: 2, confidence: secondary, source_url: "https://onlinelibrary.wiley.com/pb-assets/Author%20Guidelines%20-%20ecology%20letters-1579534025187.pdf", last_verified: 2026-06-22}
     refs:        {value: 15, confidence: secondary, source_url: "https://onlinelibrary.wiley.com/pb-assets/Author%20Guidelines%20-%20ecology%20letters-1579534025187.pdf", last_verified: 2026-06-22}
@@ -207,7 +201,7 @@ submission:
     source_url: https://onlinelibrary.wiley.com/page/journal/14610248/homepage/forauthors.html
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

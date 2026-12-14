@@ -7,12 +7,9 @@ society:
   source_url: https://api.openalex.org/sources/S74970393
   last_verified: 2026-06-22
 
-metrics:
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
   quartile:      {value: Q1,   confidence: secondary, source_url: "https://www.journalmetrics.org/journal/global-change-biology", last_verified: 2026-06-22}
   impact_factor: {value: 12.0, confidence: secondary, source_url: "https://www.journalmetrics.org/journal/global-change-biology", last_verified: 2026-06-22}   # JCR 2024/2025 dataset; OpenAlex 2yr-mean-citedness=9.4 (different metric)
-  cite_score:    {value: 20.5, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: hybrid (subscription, no charge; OR Wiley OnlineOpen gold-OA option)
   confidence: secondary
@@ -20,7 +17,7 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: "≈4120–4550 (OnlineOpen option only; subscription route is free)"
-  conflict_note: "OpenAlex: 4120 USD; secondary submission guides: 4550 USD. Juan's journal_db said 'N/A' — WRONG, it is hybrid with an OA APC."
+  conflict_note: "OpenAlex: 4120 USD; secondary submission guides: 4550 USD. the historical catalog said 'N/A' — WRONG, it is hybrid with an OA APC."
   confidence: secondary
   source_url: https://api.openalex.org/sources/S74970393
   last_verified: 2026-06-22
@@ -40,7 +37,7 @@ scope:
     modeling, analytical, experimental, observational, or historical — and should be exploratory rather
     than confirmatory. Publishes Research Articles, Technical Advances, Reviews, Opinions, Perspectives,
     Letters and Commentaries.
-  confidence: secondary                 # quoted from journal aims&scope via journal_db; live Wiley page 403 this run
+  confidence: secondary                 # quoted from journal aims&scope via historical catalog; live Wiley page 403 this run
   source_url: https://onlinelibrary.wiley.com/journal/13652486
   last_verified: 2026-06-22
 # what THIS journal rewards + audience. AUTHORITATIVE sources only (official/editorial/society); null = no reliable source found, left blank by design.
@@ -229,7 +226,7 @@ submission:
     source_url: https://onlinelibrary.wiley.com/pb-assets/assets/13652486/docs/GCB-initial-submission-checklist-February-2024-1709282929637.pdf
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

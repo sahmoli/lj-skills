@@ -7,14 +7,11 @@ society:
   source_url: https://www.britishecologicalsociety.org/publications/journals/journal-of-animal-ecology/
   last_verified: 2026-06-22
 
-metrics:                                 # No journal_db card existed for JAE — metrics seeded fresh from OpenAlex this run.
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
   quartile:      {value: "Q1 (Ecology) — not re-verified against current JCR/Scopus this run", confidence: secondary, source_url: "https://openalex.org/S33456383", last_verified: 2026-06-22}
   impact_factor: {value: "~4 (recent JCR; NOT re-verified this run). OpenAlex 2-yr mean citedness = 2.55 (a different metric, not the JCR IF)", confidence: unknown, source_url: "https://openalex.org/S33456383", last_verified: 2026-06-22}
   cite_score:    {value: "not verified this run (OpenAlex 2-yr mean citedness = 2.55 as a verifiable proxy)", confidence: unknown, source_url: "https://openalex.org/S33456383", last_verified: 2026-06-22}
   h_index:       {value: 314, confidence: secondary, source_url: "https://openalex.org/S33456383", last_verified: 2026-06-22}
-  is_top:        {value: "(待人工填) — Juan's own 是/否 flag; no journal_db card exists yet", confidence: unknown, source_url: "Juan (pending)", last_verified: 2026-06-22}
-  # OpenAlex (this run): h-index 314, 2yr mean citedness 2.546, works_count 9364, cited_by 706009, is_oa false.
-
 open_access:
   value: hybrid (subscription Transformative Journal; gold OA optional, not fully OA)
   confidence: secondary
@@ -234,7 +231,7 @@ submission:
     source_url: https://besjournals.onlinelibrary.wiley.com/hub/journal/13652656/author-guidelines
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

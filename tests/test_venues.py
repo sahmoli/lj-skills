@@ -1,5 +1,6 @@
 import hashlib
 import json
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -96,3 +97,46 @@ class VenueTests(unittest.TestCase):
         self.cli("--as-of", "2026-12-10", error=True)
         self.data["items"].append(self.data["items"][0])
         self.cli("--calls", error=True)
+
+    @unittest.skipUnless(importlib.util.find_spec("yaml"), "structured card view requires PyYAML")
+    def test_selected_card_distinguishes_catalog_and_article_type(self):
+        # Use a synthetic card so publisher policy changes do not break the contract.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("venues", CLI)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.CARDS = self.catalog.parent
+        sample = mod.CARDS / "demo.yaml"
+        sample.write_text(
+            "slug: demo\nmy_notes: {reader_profile: PERSONAL_CANARY}\n"
+            "review_model: {value: single, confidence: official, last_verified: 2026-11-23}\n"
+            "caps:\n  Letter:\n    words: {value: 1000, last_verified: 2026-11-24, excludes: [references]}\n"
+            "  Article:\n    words: {value: 7000}\n", encoding="utf-8")
+        detail = mod.card_details("demo", "letter")
+        self.assertNotIn("PERSONAL_CANARY", json.dumps(detail))
+        self.assertEqual(detail["review_model"]["last_verified"], "2026-11-23")
+        self.assertEqual(detail["limits"]["words"]["last_verified"], "2026-11-24")
+        self.assertEqual(detail["limits"]["words"]["value"], 1000)
+        self.assertEqual(detail["limits"]["words"]["excludes"], ["references"])
+        self.assertEqual(detail["sha256"], hashlib.sha256(sample.read_bytes()).hexdigest())
+        with self.assertRaises(ValueError):
+            mod.card_details("demo", "Let")
+        sample.write_text("slug: wrong\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            mod.card_details("demo", None)
+
+    @unittest.skipUnless(importlib.util.find_spec("yaml"), "journal templates require PyYAML")
+    def test_card_template_and_distribution_privacy(self):
+        import yaml
+        sys.path.insert(0, str(ROOT / "lint"))
+        self.addCleanup(sys.path.pop, 0)
+        from lint_journal import lint_journal
+
+        template = yaml.safe_load((ROOT / "lj-review/journals/_schema.yaml").read_bytes())
+        self.assertIn("vector_formats", template["artwork"])
+        sample = self.catalog.parent / "demo.yaml"
+        sample.write_text("slug: demo\nmetrics: {is_top: true}\nmy_notes: {cautions: personal}\n",
+                          encoding="utf-8")
+        self.assertEqual(lint_journal(sample), [])
+        codes = {v.code for v in lint_journal(sample, distribution=True)}
+        self.assertEqual(codes, {"journal.private_notes", "journal.personal_rank"})

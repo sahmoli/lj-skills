@@ -12,13 +12,11 @@ society:
   source_url: https://www.cell.com/current-biology/information-for-authors/article-types
   last_verified: 2026-06-22
 
-metrics:
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
   quartile:      {value: "Q1 (Biology; ~5/107)", confidence: secondary, source_url: "https://manusights.com/blog/current-biology-impact-factor", last_verified: 2026-06-22}
   impact_factor: {value: "7.5 (2024 JCR JIF); 5-yr JIF 9.3. NOTE: not re-verified at JCR primary this run; OpenAlex 2-yr mean-citedness = 5.64 (a DIFFERENT metric).", confidence: secondary, source_url: "https://www.bioxbio.com/journal/CURR-BIOL", last_verified: 2026-06-22}
   cite_score:    {value: "not verified this run (Scopus CiteScore not retrieved); OpenAlex 2-yr mean-citedness = 5.64 as a proxy-only figure", confidence: unknown, source_url: "https://openalex.org/S128425624", last_verified: 2026-06-22}
   h_index:       {value: 453, confidence: secondary, source_url: "https://openalex.org/S128425624", last_verified: 2026-06-22}
-  is_top:        {value: "(待人工填 — Juan has no journal_db card for this journal yet)", confidence: unknown, source_url: "Juan (no journal_db card)", last_verified: 2026-06-22}
-
 open_access:
   value: "hybrid (subscription journal with an open-access option; OA articles under CC BY or CC BY-NC-ND). OpenAlex: is_oa=false, is_in_doaj=false → confirms hybrid/subscription."
   confidence: secondary
@@ -244,7 +242,7 @@ submission:
     source_url: https://www.cell.com/current-biology/information-for-authors/revise-manuscript
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

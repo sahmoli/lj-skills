@@ -7,12 +7,6 @@ society:
   source_url: https://onlinelibrary.wiley.com/page/journal/14724642/homepage/fundedaccess.html
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 4.6,  confidence: secondary, source_url: "journal_db (JCR); OpenAlex 2yr-mean-citedness 2.96)", last_verified: 2026-06-22}
-  cite_score:    {value: 8.2,  confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: gold (fully open access; indexed in DOAJ; converted to full OA in 2019)
   confidence: secondary                # OpenAlex is_oa=true & in DOAJ; full-OA-since-2019 from secondary aggregator — VERIFY year on Wiley page
@@ -20,14 +14,14 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: "3770 (also GBP 2870 / EUR 3210); IBS members -20%; Editorials/Perspectives/Commentaries exempt"
-  conflict_note: "journal_db body said $3,430 (outdated) and frontmatter apc:N/A (wrong); OpenAlex lists stale $2,200. Multiple 2025/26 secondary sources agree $3,770 — VERIFY on Wiley OA page."
+  conflict_note: "historical catalog body said $3,430 (outdated) and frontmatter apc:N/A (wrong); OpenAlex lists stale $2,200. Multiple 2025/26 secondary sources agree $3,770 — VERIFY on Wiley OA page."
   confidence: secondary
   source_url: https://onlinelibrary.wiley.com/page/journal/14724642/homepage/fundedaccess.html
   last_verified: 2026-06-22
 
 review_model:
   value: double_anonymized            # OVERRIDES Wiley single-anon default. Authors anonymize manuscript + use separate title page; anonymize deposited data too.
-  conflict_note: "journal_db claimed 'Single-blind' — contradicted by multiple current secondary sources stating double-anonymous. VERIFY on official forauthors page."
+  conflict_note: "historical catalog claimed 'Single-blind' — contradicted by multiple current secondary sources stating double-anonymous. VERIFY on official forauthors page."
   confidence: secondary
   source_url: https://onlinelibrary.wiley.com/page/journal/14724642/homepage/forauthors.html
   last_verified: 2026-06-22
@@ -103,7 +97,7 @@ caps:
     abstract:
       value: 300
       structured: "Aim, Location, Methods, Results, Main conclusions + up to 6 keywords (alphabetical)"
-      conflict_note: "journal_db and manusights aggregator say 250; two sources quoting the official text say 300 structured. Treating 300 as current best — VERIFY."
+      conflict_note: "historical catalog and manusights aggregator say 250; two sources quoting the official text say 300 structured. Treating 300 as current best — VERIFY."
       confidence: secondary
       source_url: https://onlinelibrary.wiley.com/page/journal/14724642/homepage/forauthors.html
       last_verified: 2026-06-22
@@ -221,7 +215,7 @@ submission:
     source_url: https://onlinelibrary.wiley.com/page/journal/14724642/homepage/forauthors.html
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

@@ -7,12 +7,6 @@ society:
   source_url: https://besjournals.onlinelibrary.wiley.com/hub/journal/2041210x/author-guidelines
   last_verified: 2026-06-22             # corroborated by OpenAlex societies=[British Ecological Society]
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 6.6,  confidence: secondary, source_url: "journal_db; web ~6.64 (JCR 2024)", last_verified: 2026-06-22}
-  cite_score:    {value: 13.6, confidence: secondary, source_url: "web (CiteScore 2024); journal_db had 12.6 — outdated", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: gold (fully OA; submissions from 6 Jul 2022 OA on publication, all back-content free from 1 Jan 2023; CC BY / CC BY-NC / CC BY-NC-ND)
   confidence: secondary
@@ -22,10 +16,10 @@ apc_usd:
   value: "3500 (non-members; ~20% Society-Member discount). Reduced APC ~2600 for Application/Workflow/Practical Tools/Perspective. Forum & Guest Editorial = no APC."
   confidence: secondary
   source_url: https://besjournals.onlinelibrary.wiley.com/hub/journal/2041210X/about/apc
-  last_verified: 2026-06-22             # $3500 corroborated by OpenAlex apc_usd=3500 and journal_db
+  last_verified: 2026-06-22             # $3500 corroborated by OpenAlex apc_usd=3500 and historical catalog
 
 review_model:
-  value: double_anonymized             # AND transparent (Publons-linked reports). OVERRIDES nothing — matches wiley_bes default. journal_db said "Single-blind" = WRONG.
+  value: double_anonymized             # AND transparent (Publons-linked reports). OVERRIDES nothing — matches wiley_bes default. historical catalog said "Single-blind" = WRONG.
   confidence: secondary
   source_url: https://besjournals.onlinelibrary.wiley.com/hub/journal/2041210x/author-guidelines
   last_verified: 2026-06-22
@@ -323,7 +317,7 @@ submission:
     source_url: https://besjournals.onlinelibrary.wiley.com/hub/journal/2041210x/author-guidelines
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

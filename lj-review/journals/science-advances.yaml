@@ -7,13 +7,11 @@ society:
   source_url: https://www.science.org/journal/sciadv
   last_verified: 2026-06-22
 
-metrics:                                # NOTE: science.org pages 403 to automated fetch; metrics are from OpenAlex (aggregator) = secondary
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
   quartile:      {value: "Q1 (Multidisciplinary Sciences)", confidence: secondary, source_url: "https://openalex.org/S2737427234", last_verified: 2026-06-22}
   impact_factor: {value: "~11.7 (OpenAlex 2yr mean citedness = 11.73; JCR JIF in a similar 11–13.6 range, year-dependent — verify on Clarivate/JCR)", confidence: secondary, source_url: "https://openalex.org/S2737427234", last_verified: 2026-06-22}
   cite_score:    {value: "not separately verified (OpenAlex 2yr-mean-citedness = 11.73 is a different metric; Scopus CiteScore not pulled this run)", confidence: unknown, source_url: "https://openalex.org/S2737427234", last_verified: 2026-06-22}
   h_index:       {value: 371, confidence: secondary, source_url: "https://openalex.org/S2737427234", last_verified: 2026-06-22}
-  is_top:        {value: "(待人工填) — no journal_db card; Juan's own 是/否 flag not set", confidence: unknown, source_url: "pending-not-in-journal_db", last_verified: 2026-06-22}
-
 open_access:
   value: gold (fully open access, online-only; CC BY-NC default, CC BY available on request; immediate OA, indexed in DOAJ)
   confidence: secondary                 # OpenAlex is_oa=true + in DOAJ; licensing page 403'd, verify on page
@@ -209,7 +207,7 @@ submission:
     source_url: https://www.science.org/content/page/science-advances-information-authors
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

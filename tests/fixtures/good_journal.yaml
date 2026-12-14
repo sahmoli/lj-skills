@@ -3,8 +3,6 @@ journal: Good Fixture Journal
 publisher: nature_portfolio
 society: {value: null, confidence: official, source_url: "https://example.org/about", last_verified: 2026-06-23}
 
-metrics:
-  is_top: {value: "是", confidence: official, source_url: "https://example.org/metrics", last_verified: 2026-06-23}
 open_access: {value: hybrid, confidence: official, source_url: "https://example.org/oa", last_verified: 2026-06-23}
 
 scope: {value: "A one-paragraph remit.", confidence: official, source_url: "https://example.org/scope", last_verified: 2026-06-23}

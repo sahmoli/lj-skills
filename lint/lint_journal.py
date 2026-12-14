@@ -68,7 +68,7 @@ def _walk(node, path=""):
             yield from _walk(v, f"{path}[{i}]")
 
 
-def lint_journal(path):
+def lint_journal(path, *, distribution=False):
     out = []
     name = os.path.basename(path)
     with open(path, encoding="utf-8") as fh:
@@ -94,6 +94,15 @@ def lint_journal(path):
     for k in data:
         if k not in ALLOWED_TOP:
             out.append(Finding(FAIL, "journal.schema", name, f"unknown top-level key '{k}' (not in schema allowlist)"))
+
+    # Local cards may legitimately carry personal notes. Distributed cards must not.
+    if distribution:
+        notes = data.get("my_notes")
+        if notes is not None and (not isinstance(notes, dict) or any(not _empty(v) for v in notes.values())):
+            out.append(Finding(FAIL, "journal.private_notes", name, "keep reader notes outside the distribution"))
+        metrics = data.get("metrics")
+        if isinstance(metrics, dict) and "is_top" in metrics:
+            out.append(Finding(FAIL, "journal.personal_rank", name, "personal rankings do not belong in public metrics"))
 
     stem = os.path.splitext(name)[0]
     if data.get("slug") != stem:

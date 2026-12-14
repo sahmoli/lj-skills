@@ -7,13 +7,11 @@ society:
   source_url: https://api.openalex.org/sources/S138151673
   last_verified: 2026-06-22
 
-metrics:
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
   quartile:      {value: "Q1 (Ecology; Geography, Physical)", confidence: secondary, source_url: "https://wos-journal.info/journalid/13448", last_verified: 2026-06-22}
   impact_factor: {value: "~3.6-3.9 (2024 JCR; resurchify 3.87, alt 3.484, journalmetrics 2025 3.6). OpenAlex 2yr mean-citedness = 2.14 (a different metric).", confidence: secondary, source_url: "https://www.resurchify.com/impact/details/29269", last_verified: 2026-06-22}
-  cite_score:    {value: "not re-verified this run (no journal_db card). OpenAlex 2yr mean-citedness = 2.14.", confidence: unknown, source_url: "https://api.openalex.org/sources/S138151673", last_verified: 2026-06-22}
+  cite_score:    {value: "not re-verified this run (no historical catalog card). OpenAlex 2yr mean-citedness = 2.14.", confidence: unknown, source_url: "https://api.openalex.org/sources/S138151673", last_verified: 2026-06-22}
   h_index:       {value: 228, confidence: secondary, source_url: "https://openalex.org/S138151673", last_verified: 2026-06-22}
-  is_top:        {value: "(待人工填 — no journal_db card; Juan's 是/否 top-tier flag unset)", confidence: unknown, source_url: "n/a — pending Juan", last_verified: 2026-06-22}
-
 open_access:
   value: hybrid (subscription journal with Wiley OnlineOpen gold-OA option; is_oa=false, not in DOAJ)
   confidence: secondary
@@ -222,7 +220,7 @@ submission:
     source_url: https://manusights.com/blog/journal-of-biogeography-submission-guide
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

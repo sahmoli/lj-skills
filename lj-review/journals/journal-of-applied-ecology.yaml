@@ -7,13 +7,6 @@ society:
   source_url: https://www.britishecologicalsociety.org/content/journal-of-applied-ecology/
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 4.8,  confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  cite_score:    {value: 10.7, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-  # OpenAlex (this run): h-index 316, 2yr mean citedness 4.03, works 9279. Juan's journal_db h_index=181 is a
-  # different database (likely Scopus); both can be "right" — methodology differs, so not a hard error.
 open_access:
   value: hybrid (subscription Transformative Journal; gold OA optional)
   confidence: secondary
@@ -21,7 +14,7 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: 3400
-  note: "OpenAlex confirms $3,400 USD ( = £2,270 / €2,830 ); matches Juan's journal_db. Subscription/hybrid — APC only if gold-OA chosen."
+  note: "OpenAlex confirms $3,400 USD ( = £2,270 / €2,830 ); matches the historical catalog. Subscription/hybrid — APC only if gold-OA chosen."
   confidence: secondary
   source_url: https://openalex.org/S82098733
   last_verified: 2026-06-22
@@ -195,7 +188,7 @@ ai_disclosure:
 submission:
   portal:
     value: Wiley ScholarOne — https://mc.manuscriptcentral.com/jae
-    note: "Verified site path is /jae (manusights + secondary). Juan's old note said /jappl — appears wrong/outdated."
+    note: "Verified site path is /jae (manusights + secondary). A legacy note said /jappl — appears wrong/outdated."
     confidence: secondary
     source_url: https://manusights.com/blog/journal-of-applied-ecology-submission-guide
     last_verified: 2026-06-22
@@ -205,7 +198,7 @@ submission:
     source_url: https://besjournals.onlinelibrary.wiley.com/hub/journal/13652664/about/author-guidelines
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

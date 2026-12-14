@@ -7,13 +7,8 @@ society:
   source_url: https://www.ecography.org/about-journal/journal-information
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 5.8,  confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  cite_score:    {value: 11.9, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  h_index:       {value: 198,  confidence: secondary, source_url: "https://openalex.org/S25093289 (OpenAlex check_venue_quality)", last_verified: 2026-06-22}   # journal_db said 120 — stale
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
+metrics:  # Historical observations only. Compare the metric edition in the current catalog.
+  h_index:       {value: 198,  confidence: secondary, source_url: "https://openalex.org/S25093289 (OpenAlex check_venue_quality)", last_verified: 2026-06-22}   # historical catalog said 120 — stale
 open_access:
   value: gold (FULL Gold Open Access since Jan 2021; all accepted papers CC-BY; no subscription/hybrid option)
   confidence: official
@@ -26,7 +21,7 @@ apc_usd:
   last_verified: 2026-06-22
 
 review_model:
-  value: double_anonymized            # journal_db frontmatter said double-blind (correct) but its own "Key Metrics" line said Single-blind (WRONG). Confirmed double-blind on official guidelines.
+  value: double_anonymized            # historical catalog frontmatter said double-blind (correct) but its own "Key Metrics" line said Single-blind (WRONG). Confirmed double-blind on official guidelines.
   confidence: official
   source_url: https://www.ecography.org/authors/author-guidelines
   last_verified: 2026-06-22
@@ -91,7 +86,7 @@ caps:                                 # MAP keyed by article_type
       source_url: https://www.ecography.org/authors/author-guidelines
       last_verified: 2026-06-22
     figs_tables:
-      value: 6                        # figures, tables OR boxes combined; journal_db said "No strict limit" — WRONG
+      value: 6                        # figures, tables OR boxes combined; historical catalog said "No strict limit" — WRONG
       confidence: official
       source_url: https://www.ecography.org/authors/author-guidelines
       last_verified: 2026-06-22
@@ -101,7 +96,7 @@ caps:                                 # MAP keyed by article_type
       source_url: https://www.ecography.org/authors/author-guidelines
       last_verified: 2026-06-22
     abstract:
-      value: 300                      # journal_db said 250 — WRONG
+      value: 300                      # historical catalog said 250 — WRONG
       confidence: official
       source_url: https://www.ecography.org/authors/author-guidelines
       last_verified: 2026-06-22
@@ -117,7 +112,7 @@ caps:                                 # MAP keyed by article_type
     structure:    {value: "flexible (concept-first; not rigid IMRAD)", confidence: secondary, source_url: https://www.ecography.org/authors/author-guidelines, last_verified: 2026-06-22}
   Review and Synthesis:               # mostly solicited; unsolicited considered
     words:        {value: 7500, excludes: [references, figure_legends, abstract], confidence: official, source_url: https://www.ecography.org/authors/author-guidelines, last_verified: 2026-06-22}
-    figs_tables:  {value: 10, confidence: official, source_url: https://www.ecography.org/authors/author-guidelines, last_verified: 2026-06-22}   # journal_db said "No strict limit" — WRONG
+    figs_tables:  {value: 10, confidence: official, source_url: https://www.ecography.org/authors/author-guidelines, last_verified: 2026-06-22}   # historical catalog said "No strict limit" — WRONG
     abstract:     {value: 300, confidence: secondary, source_url: https://www.ecography.org/authors/author-guidelines, last_verified: 2026-06-22}
     structure:    {value: "flexible synthesis; critical assessment of literature on a current topic", confidence: official, source_url: https://www.ecography.org/authors/author-guidelines, last_verified: 2026-06-22}
   Brevia:                             # very short note; 50% APC waiver
@@ -201,7 +196,7 @@ submission:
     source_url: https://www.ecography.org/authors/author-guidelines
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

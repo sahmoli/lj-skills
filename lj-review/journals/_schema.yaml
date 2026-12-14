@@ -1,11 +1,11 @@
-# lj-journal per-journal card schema.
+# lj-review per-journal card template. Keep volatile catalog metrics in the external feed.
 # RULE 1: every fact-bearing field is an object {value, confidence, source_url, last_verified, enforced_at?}.
 #         confidence ∈ {official_pdf, official, secondary, inferred, unknown}.
 #         enforced_at ∈ {initial_submission, revision_only, acceptance} (optional stage disambiguator).
 # RULE 2: `caps` is a MAP keyed by article_type. NEVER a scalar. Each cap leaf is its own {value,...} object.
 # RULE 3: `ai_disclosure.placement: inherit` → resolve from publisher_profiles[publisher]. Override only with evidence.
-# RULE 4: `my_notes` is Juan's FIRST-HAND layer only (what he observed submitting/reviewing). NEVER AI-fabricate it.
-#         Leave blank until Juan fills it. Sourced editorial-priority/audience info goes in `taste` (with source_url), not here.
+# RULE 4: my_notes belongs to the researcher. Keep personal notes and rankings outside distributed cards.
+#         Leave blank in public distributions. Sourced editorial-priority/audience info goes in `taste` (with source_url), not here.
 
 slug: <kebab-case-id>
 journal: <display name>
@@ -13,11 +13,10 @@ publisher: <key into publisher_profiles.yaml>   # wiley | wiley_bes | elsevier |
 doi_prefixes: {value: [], confidence: , source_url: , last_verified: }   # DOI stem(s) e.g. "10.1111/cobi"; the sibling-guard checks these FIRST — beats name-matching and works even when the publisher 403s the bot
 society: {value: , confidence: , source_url: , last_verified: }      # null if none
 
-metrics:                                          # for venue choice; seeded from Juan's journal_db frontmatter
+metrics:                                          # optional, dated observations with public sources
   quartile:      {value: , confidence: , source_url: , last_verified: }
   impact_factor: {value: , confidence: , source_url: , last_verified: }
   cite_score:    {value: , confidence: , source_url: , last_verified: }
-  is_top:        {value: , confidence: , source_url: , last_verified: }   # Juan's own flag: 是/否
 open_access:     {value: , confidence: , source_url: , last_verified: }   # gold / hybrid / subscription
 apc_usd:         {value: , confidence: , source_url: , last_verified: }
 
@@ -34,14 +33,14 @@ caps:                                             # MAP keyed by article_type
     abstract:    {value: , confidence: , source_url: , last_verified: }    # null if type has no abstract
     structure:   {value: , confidence: , source_url: , last_verified: }    # IMRAD / unstructured / flexible
 
-artwork:                                          # OPTIONAL; live production contract owned by lj-journal
+artwork:                                          # OPTIONAL; live production contract owned by lj-review
   widths:        {value: , confidence: , source_url: , last_verified: }    # final physical widths/heights
   font:          {value: , confidence: , source_url: , last_verified: }
   line_weight:   {value: , confidence: , source_url: , last_verified: }
   panel_labels:  {value: , confidence: , source_url: , last_verified: }
   raster_dpi:    {value: , confidence: , source_url: , last_verified: }
-  vector_formats:{value: , confidence: , source_url: , last_verified: }
-  raster_formats:{value: , confidence: , source_url: , last_verified: }
+  vector_formats: {value: , confidence: , source_url: , last_verified: }
+  raster_formats: {value: , confidence: , source_url: , last_verified: }
   colour_mode:   {value: , confidence: , source_url: , last_verified: }
   legend_limit:  {value: , confidence: , source_url: , last_verified: }
 
@@ -52,7 +51,7 @@ reporting:
   data_availability_statement: {required: , confidence: , source_url: , last_verified: }
   data_repository:    {value: , confidence: , source_url: , last_verified: }   # e.g. Dryad/Zenodo
   code_sharing:       {value: , confidence: , source_url: , last_verified: }
-  reporting_guideline:{value: , confidence: , source_url: , last_verified: }   # PRISMA-EcoEvo/ODMAP/STRANGE/null
+  reporting_guideline: {value: , confidence: , source_url: , last_verified: }   # PRISMA-EcoEvo/ODMAP/STRANGE/null
   sensitive_locality: {value: , confidence: , source_url: , last_verified: }
   orcid:              {value: , confidence: , source_url: , last_verified: }
 
@@ -64,7 +63,7 @@ submission:
   portal: {value: , confidence: , source_url: , last_verified: }
   pack:   {value: [], confidence: , source_url: , last_verified: }
 
-my_notes:                                         # ★ Juan's uniquely-his layer (Chinese ok); verbatim
+my_notes:                                         # Local, human-authored only
   reader_profile:     # 读者画像
   writing_style:      # 写作风格
   figure_preference:  # 图表偏好

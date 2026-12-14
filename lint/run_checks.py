@@ -93,7 +93,7 @@ def lint_content(concepts_dir):
     for card in sorted(glob.glob(os.path.join(SUITE, "lj-review", "journals", "*.yaml"))):
         if os.path.basename(card) == "_schema.yaml":
             continue
-        out.extend(lint_journal(card))
+        out.extend(lint_journal(card, distribution=True))
     if concepts_dir:
         for path in sorted(pathlib.Path(concepts_dir).glob("*.md")):
             out.extend(lint_concept(str(path)))

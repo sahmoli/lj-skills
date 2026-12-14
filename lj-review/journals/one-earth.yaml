@@ -7,12 +7,6 @@ society:
   source_url: https://www.cell.com/one-earth/information-for-authors
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,   confidence: secondary, source_url: "journal_db; SCImago", last_verified: 2026-06-22}
-  impact_factor: {value: "15.3 (journal_db); current 2024 JCR JIF reported ~15.5", confidence: secondary, source_url: "journal_db; aggregators (resurchify/JCR June-2025 release)", last_verified: 2026-06-22}
-  cite_score:    {value: 18.7, confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  is_top:        {value: 是,    confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: "hybrid (subscription journal with a gold OA option; OpenAlex is_oa=false, not in DOAJ)"
   confidence: secondary
@@ -20,7 +14,7 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: "≈8,900–9,170 for the gold OA option (NOT free). OpenAlex: 8,900; Cell Press 2026 standard listing: ~9,170 (discounted ~6,878 before Jul-2026); one third-party guide: 4,800."
-  conflict_note: "Juan's journal_db said APC 'N/A' — WRONG. There IS a substantial OA fee; exact figure varies by source (4,800 vs 8,900 vs 9,170)."
+  conflict_note: "the historical catalog said APC 'N/A' — WRONG. There IS a substantial OA fee; exact figure varies by source (4,800 vs 8,900 vs 9,170)."
   confidence: secondary
   source_url: https://www.cell.com/open-access
   last_verified: 2026-06-22
@@ -100,7 +94,7 @@ caps:                                   # MAP keyed by article_type — Cell Pre
       last_verified: 2026-06-22
     abstract:
       value: "conventional 'Summary' (Cell Press; no explicit word cap on the article-types page — commonly ~150 words) PLUS a MANDATORY 'Science for Society' box of ≤1,000 characters incl. spaces"
-      conflict_note: "journal_db frontmatter says abstract 300; Juan's own table says 150. Neither is stated on the official article-types page; the ≤1,000-char limit applies to the Science-for-Society box, not the abstract."
+      conflict_note: "historical catalog frontmatter says abstract 300; a historical table says 150. Neither is stated on the official article-types page; the ≤1,000-char limit applies to the Science-for-Society box, not the abstract."
       confidence: secondary
       source_url: https://www.cell.com/one-earth/information-for-authors/article-types
       last_verified: 2026-06-22
@@ -231,7 +225,7 @@ submission:
     source_url: https://www.cell.com/one-earth/information-for-authors
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）

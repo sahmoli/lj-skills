@@ -7,12 +7,6 @@ society:
   source_url: https://www.nature.com/natsustain/
   last_verified: 2026-06-22
 
-metrics:
-  quartile:      {value: Q1,    confidence: secondary, source_url: "journal_db", last_verified: 2026-06-22}
-  impact_factor: {value: 29.2,  confidence: secondary, source_url: "journal_db (JCR; OpenAlex 2yr-mean-citedness ~19.9, h-index 207)", last_verified: 2026-06-22}
-  cite_score:    {value: 42.1,  confidence: secondary, source_url: "journal_db (Scopus CiteScore)", last_verified: 2026-06-22}
-  is_top:        {value: 是,     confidence: official,  source_url: "Juan", last_verified: 2026-06-22}
-
 open_access:
   value: hybrid (subscription OR Gold Open Access for primary research; CC license on OA route; non-primary types are subscription-only)
   confidence: official
@@ -20,14 +14,14 @@ open_access:
   last_verified: 2026-06-22
 apc_usd:
   value: "12850 (Gold OA; also £9,390 / €10,850). Reviewed end-2026 in Nature Portfolio OA transition."
-  conflict_note: "journal_db OLD: $11,690 (also what OpenAlex still lists) — OUTDATED; current official APC is $12,850."
+  conflict_note: "historical catalog OLD: $11,690 (also what OpenAlex still lists) — OUTDATED; current official APC is $12,850."
   confidence: official
   source_url: https://www.nature.com/natsustain/submission-guidelines/publishing-options
   last_verified: 2026-06-22
 
 review_model:
   value: single_anonymized (default) — double-anonymized peer review is OFFERED as an author opt-in; tick the box at submission AND anonymize the manuscript yourself (the editor will NOT check this for you)
-  confidence: official                       # journal_db said only "Single-blind"; the double-anon option is now advertised
+  confidence: official                       # historical catalog said only "Single-blind"; the double-anon option is now advertised
   source_url: https://www.nature.com/natsustain/submission-guidelines/dapr
   last_verified: 2026-06-22
 
@@ -308,7 +302,7 @@ submission:
     source_url: https://www.nature.com/natsustain/content
     last_verified: 2026-06-22
 
-my_notes:                               # ★ Juan 的一手观察层 —— 只填你亲历的（投稿/审稿/读者反馈）。AI 不代填，未填即留空。
+my_notes:  # Local, human-authored only. Never populated in distributed cards.
   # 可靠、带来源的"期刊偏好/读者画像"已放在上方 taste 字段（confidence + source_url）。这里只留给你的一手经验。
   reader_profile:        # 读者画像（你实际接触到的读者/审稿人）
   writing_style:         # 写作风格（你投稿时的体会）
