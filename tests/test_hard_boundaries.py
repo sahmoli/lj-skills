@@ -4,6 +4,8 @@ import io
 import json
 import math
 from pathlib import Path
+import random
+import statistics
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -201,6 +203,30 @@ class HardBoundary(unittest.TestCase):
                     dict(stat_value=True), dict(stat_value=float("nan")), dict(stat_type="r", df=10)):
             self.assertEqual(stats.run_batch([{**check, **bad}])["unverified"], 1)
         self.assertEqual(invoke(stats.main, ["--inline-json", "[]", "--fail-on-discrepancy"]), 11)
+
+    def test_tail_probabilities_against_closed_forms(self):
+        # Independent special cases exercise both branches of the general
+        # continued fractions without installing a second statistics library.
+        rng = random.Random(421)
+        for _ in range(300):
+            x = rng.uniform(-15, 15)
+            for df, upper in ((1, .5 - math.atan(x) / math.pi), (2, .5 - x / (2 * math.sqrt(x*x + 2)))):
+                for tail, p in (("greater", upper), ("less", 1 - upper), ("two-sided", 2 * min(upper, 1 - upper))):
+                    self.assertAlmostEqual(stats.p_from_t(x, df, alternative=tail), p, delta=1e-10)
+            f = 10 ** rng.uniform(-4, 2)
+            for n in (2, 8, 30, 100):
+                self.assertAlmostEqual(stats.p_from_f(f, 2, n), (1 + 2*f/n) ** (-n/2), delta=1e-10)
+                surv = math.exp(-f/2) * math.fsum((f/2)**k / math.factorial(k) for k in range(n//2))
+                self.assertAlmostEqual(stats.p_from_chi2(f, n), surv, delta=1e-10)
+
+    def test_feasible_integer_summaries_are_never_declared_impossible(self):
+        rng = random.Random(7341)
+        for _ in range(1200):
+            values = [rng.randint(-15, 60) for _ in range(rng.randint(2, 79))]
+            digits = rng.randint(2, 6)
+            check = {"n": len(values), "mean_str": f"{statistics.mean(values):.{digits}f}",
+                     "sd_str": f"{statistics.stdev(values):.{digits}f}"}
+            self.assertEqual(stats.check_grim_grimmer(check)["verdict"], "consistent", check)
 
     def test_exact_counts_and_explicit_rounding_have_different_bounds(self):
         check = dict(check="partition_and_scale", parts=[33, 33, 33], reported_total=100,
