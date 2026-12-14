@@ -25,12 +25,12 @@ Never collapse "unread/missing file" and "scientifically flawed" into one label:
 1. **Construct Validity (`Proxy ↔ Target Gap`):**
    - What physical/digital trace was actually recorded (e.g., camera-trap trigger rate, NDVI greenness, COI metabarcoding reads, survey self-report), and what latent theoretical construct does the title claim (e.g., true population density, ecosystem net primary productivity, viable community richness)?
    - Under what observation process (detection probability $p < 1$, taxonomic bias, sensor saturation) does the proxy decouple from the construct?
-2. **Statistical Conclusion Validity (`Zero-Mental-Math via verify_numerics.py`):**
-   - Pipe reported numbers into `scripts/verify_numerics.py`:
-     - `statcheck_p`: $t, F, \chi^2, z, r \leftrightarrow p$ rounding interval check; flag `gross_significance_flip` when exact $p$ crosses $\alpha = 0.05$.
-     - `se_vs_sd_trap`: check `mean ± spread (n, 95% CI or t/p)` for `SE` mislabeled as `SD` ($\approx \sqrt{n}$ precision inflation in downstream meta-analyses).
-     - `df_sample_audit`: compare $N_{\text{enrolled}} \ge N_{\text{analyzed}} \ge \text{df}_{\text{resid}} + k$ to expose silent attrition or pseudoreplicated observation-level degrees of freedom (`Hurlbert 1984`).
-     - `grim_grimmer` & `partition_and_scale`: small-$N$ integer mean granularity, mutually-exclusive subgroup sums, `ln` vs `log10` response-ratio confusion ($2.3026\times$), and $10^k$ unit conversion slips.
+2. **Statistical conclusion validity**
+   - Use [numeric checks](../scripts/verify_numerics.py) on the observed tuple. For `statcheck_p`, report the printed decimals, degrees of freedom, inequality and `alternative`. Use `less` or `greater` for a directed test. An unknown direction on a declared one-sided test requires abstention.
+   - `se_vs_sd_trap` compares the reported interval or two-group contrast with simple SD and SE interpretations. A discrepancy calls for inspection of the scale, estimation model, dependence and source labels. Do not replace the spread automatically.
+   - `df_sample_audit` checks sample accounting under a specified simple design (`two_group_t` for pooled groups, `paired_t`, `anova_f` for one-way designs, `linear_model` with fitted rank). Verify exclusions and cluster handling in the actual model. Fractional or unsupported degrees of freedom cannot establish attrition.
+   - `grim_grimmer` checks necessary integer-score constraints. For `partition_and_scale` confirm mutually exclusive, exhaustive groups on the same observation unit. Counts must sum exactly. Use `is_percentage: true` and the printed precision for rounded percentages. A log base, sign or scale mismatch needs source inspection.
+   - The numeric report uses `lj-verify-numerics/v6`. With `--fail-on-discrepancy`, exit 1 reports a contradiction under the stated assumptions, 11 reports unverified work with no confirmed discrepancy, and 2 rejects malformed input. A clean check concerns the supplied tuple only.
 3. **Internal Validity (`Causal Warrant & Rival Mechanisms`):**
    - Identify unblocked confounders, survivorship/collider conditioning, regression-to-the-mean (`baseline → change` coupling under measurement noise), shared-control covariance, or selective attrition.
    - **Strong Inference (`Chamberlin 1890` / `Platt 1964`):** Articulate at least **1 concrete rival mechanism** generating the *same* observed trace, plus **1 discriminating prediction (`killer contrast`)** that separates author mechanism $M_1$ from rival $M_2$.

@@ -311,13 +311,14 @@ class TestReadV5AndDeepReadWorkbench(unittest.TestCase):
         ]
         rep = run_numeric_batch(checks)
         by_id = {r["id"]: r for r in rep["results"]}
-        self.assertEqual(by_id["se_as_sd_ci"]["verdict"], "confirmed_se_mislabeled_as_sd")
-        self.assertAlmostEqual(by_id["se_as_sd_ci"]["corrected_sd"], 10.0, places=3)
+        self.assertEqual(by_id["se_as_sd_ci"]["verdict"], "review_possible_se_as_sd")
+        self.assertAlmostEqual(by_id["se_as_sd_ci"]["sd_if_se"], 10.0, places=3)
         self.assertEqual(by_id["clean_true_sd"]["verdict"], "consistent")
         self.assertEqual(by_id["gross_flip"]["verdict"], "confirmed_gross_decision_error")
         self.assertTrue(by_id["gross_flip"]["gross_significance_flip"])
         self.assertEqual(by_id["clean_rounding"]["verdict"], "consistent")
-        self.assertEqual(by_id["pseudorep_df"]["verdict"], "confirmed_pseudoreplicated_df_inflation")
+        self.assertEqual(by_id["pseudorep_df"]["verdict"], "review_cluster_dependence")
+        self.assertEqual(by_id["pseudorep_df"]["n_implied_by_df"], 120)
         self.assertEqual(by_id["grim_fail"]["verdict"], "confirmed_grim_impossible_mean")
         self.assertEqual(by_id["log10_as_ln"]["verdict"], "confirmed_log10_mislabeled_as_lnrr")
         self.assertEqual(by_id["unit_10e3"]["verdict"], "confirmed_power_of_10_scaling_error_10e-3")

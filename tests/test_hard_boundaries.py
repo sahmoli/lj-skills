@@ -202,6 +202,31 @@ class HardBoundary(unittest.TestCase):
             self.assertEqual(stats.run_batch([{**check, **bad}])["unverified"], 1)
         self.assertEqual(invoke(stats.main, ["--inline-json", "[]", "--fail-on-discrepancy"]), 11)
 
+    def test_exact_counts_and_explicit_rounding_have_different_bounds(self):
+        check = dict(check="partition_and_scale", parts=[33, 33, 33], reported_total=100,
+                     mutually_exclusive=True, same_observation_unit=True)
+        report = stats.run_batch([check, dict(check, is_percentage=True), dict(check, parts=[1, 99])])
+        self.assertEqual(report["confirmed_discrepancies"], 1)
+        self.assertEqual(report["results"][0]["diff"], -1)
+        self.assertEqual(report["unverified"], 0)
+        for change in (dict(is_percentage="no"), dict(parts=[1.5, 98.5]), dict(parts=[True, 99]),
+                       dict(tolerance=3), dict(mutually_exclusive="false"), dict(parts=[])):
+            self.assertEqual(stats.run_batch([{**check, **change}])["unverified"], 1)
+        self.assertEqual(invoke(stats.main, ["--inline-json", '{"checks":[],"checks":[]}']), 2)
+
+    def test_numerical_diagnoses_require_the_design_and_do_not_prove_a_cause(self):
+        df = dict(check="df_sample_audit", n_declared=100, df_reported=88, design="two_group_t")
+        examples = [df, dict(df, design="welch"), dict(df, df_reported=83.4),
+                    dict(check="se_vs_sd_trap", mean1=1, mean2=2, n1=20, n2=20, spread1=1, spread2=2),
+                    dict(check="statcheck_p", stat_type="z", stat_value=1.23, stat_str="2.00", p_reported=0.2)]
+        report = stats.run_batch(examples)
+        self.assertEqual(report["confirmed_discrepancies"], 0)
+        self.assertEqual(report["unverified"], len(examples))
+        self.assertEqual(report["results"][0]["n_implied_by_df"], 90)
+        self.assertIsNone(report["results"][1]["n_implied_by_df"])
+        self.assertEqual(stats.check_grim_grimmer({"n": 2, "mean_str": "-1.50", "sd_str": "0.71"})["verdict"],
+                         "consistent")
+
     def test_design_rejects_wrong_types_and_versions(self):
         spec = {k: k for k in design.REQUIRED_KEYS}
         spec.update(schema_version="lj-design-spec/v3", stage="confirmatory", forbidden_circular_covariates=[])

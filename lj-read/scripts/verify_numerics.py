@@ -1,28 +1,8 @@
 #!/usr/bin/env python3
-"""Closed-World Statistical, Arithmetic & Estimand Forensic Verifier (`lj-read` v5.0, stdlib only).
+"""Recompute stated numbers under explicit assumptions, using only the standard library.
 
-Enforces the Zero-Mental-Math Law for Statistical Conclusion Validity (Shadish, Cook & Campbell 2002):
-LLMs act strictly as semantic compilers extracting anchored numeric tuples from text, tables,
-supplements, and figures; this deterministic engine executes closed-form mathematical checks
-with explicit rounding-tolerance bounds:
-
-  1. `se_vs_sd_trap`      : Detects SE mislabeled as SD (or vice versa) across two-group comparisons
-                            `(mean1, spread1, n1, mean2, spread2, n2)` + `t`/`F`/`p` or single-group
-                            `(mean, spread, n, ci95_low, ci95_high)`, computing exact meta-analytic
-                            weight inflation (`n`x variance distortion) if left uncorrected.
-  2. `statcheck_p`        : Exact closed-form recomputation of two-tailed/one-tailed p-values for
-                            `t`, `F`, `chi2`, `z`, and Pearson `r` (pure stdlib Lentz continued-fraction
-                            incomplete beta & gamma), accounting for reported decimal rounding bounds
-                            and flagging `gross_decision_error` (significance flip across alpha).
-  3. `df_sample_audit`    : Compares declared total sample `N` or `n_clusters` against `df`-implied
-                            effective sample size (`silent_sample_attrition` vs `pseudoreplicated_df`).
-  4. `grim_grimmer_debit` : Integer-granularity impossibility checks for means (`GRIM`), standard
-                            deviations (`GRIMMER`), and binary proportions (`DEBIT`).
-  5. `partition_and_scale`: Mutually-exclusive subgroup sum/percentage conservation, percentage-change
-                            / fold-change / `ln` vs `log10` response-ratio check, `2x2` Odds Ratio check,
-                            and 10^k unit-conversion error detection (Black Spatula class).
-  6. `transduce_estimand` : Converts verified group summaries into meta-analysis-ready `lnRR` + `V_lnRR`
-                            and `Hedges_g` + `V_g` rows with explicit provenance status.
+Exact arithmetic or a disjoint rounding interval can contradict a supplied
+tuple. Heuristic spread and cluster diagnoses require source review.
 """
 from __future__ import annotations
 
@@ -33,7 +13,28 @@ import sys
 from pathlib import Path
 from typing import Any
 
-VERIFIER_VERSION = "lj-verify-numerics/v5.0"
+VERIFIER_VERSION = "lj-verify-numerics/v6"
+
+
+def _number(value):
+    if isinstance(value, bool) or not math.isfinite(float(value)):
+        raise ValueError("expected a finite number")
+    return float(value)
+
+
+def _count(value, minimum=1):
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or value < minimum:
+        raise ValueError("expected an integer count")
+    return value
+
+
+def _precision(item, number_key, text_key):
+    shown = item.get(text_key, item[number_key])
+    if _number(shown) != _number(item[number_key]):
+        raise ValueError("displayed and numeric values differ")
+    return _half_ulp(shown)
 
 
 # ---------------------------------------------------------------------------
@@ -235,11 +236,12 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
     kind = str(item.get("stat_type", "")).lower().strip()
     raw_stat = item["stat_value"]
     stat = float(raw_stat)
-    half = _half_ulp(item.get("stat_str", raw_stat))
+    half = _precision(item, "stat_value", "stat_str")
     if any(isinstance(item.get(k), bool) for k in ("stat_value", "p_reported", "alpha", "df", "df1", "df2")):
         raise ValueError("boolean supplied as a number")
     if kind in ("f", "chi2", "chisq"):
-        if item.get("two_tailed") not in (None, False) or item.get("alternative") not in (None, "greater", "omnibus"):
+        if ((item.get("two_tailed") is not None and item["two_tailed"] is not False)
+                or item.get("alternative") not in (None, "greater", "omnibus")):
             raise ValueError("omnibus test requires the upper tail")
         tail = "greater"
     elif item.get("two_tailed") is False and item.get("alternative") is None:
@@ -250,7 +252,7 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
     alpha = float(item.get("alpha", 0.05))
     p_rep = float(item["p_reported"])
     p_op = str(item.get("p_operator", "=")).strip()  # "=", "<", ">"
-    p_half = _half_ulp(item.get("p_str", item["p_reported"]))
+    p_half = _precision(item, "p_reported", "p_str")
 
     if (not all(math.isfinite(v) for v in (stat, p_rep, alpha, half, p_half))
             or not 0 <= p_rep <= 1 or not 0 < alpha < 1 or p_op not in ("=", "<", ">")
@@ -272,8 +274,9 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
             return p_from_z(s, alternative=tail)
         if kind == "r":
             df = float(item["df"])
-            r_clamped = max(-0.9999999, min(0.9999999, s))
-            t_eq = r_clamped * math.sqrt(df / max(1e-15, 1.0 - r_clamped * r_clamped))
+            if abs(s) >= 1:
+                return float((s > 0 and tail == "less") or (s < 0 and tail == "greater"))
+            t_eq = s * math.sqrt(df / (1.0 - s * s))
             return p_from_t(t_eq, df, alternative=tail)
         raise ValueError(f"Unsupported stat_type: {kind!r}")
 
@@ -281,7 +284,7 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
     s_lo = stat - half if kind in ("t", "z", "r") else max(0.0, stat - half)
     s_hi = stat + half
     if kind == "r":
-        s_lo, s_hi = max(-0.999999, s_lo), min(0.999999, s_hi)
+        s_lo, s_hi = max(-1.0, s_lo), min(1.0, s_hi)
     candidates = [_eval(s_lo), p_exact, _eval(s_hi)]
     if s_lo <= 0.0 <= s_hi and kind in ("t", "z", "r"):
         candidates.append(_eval(0.0))
@@ -309,25 +312,30 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
         "verdict": verdict,
         "alternative": tail,
         "p_recomputed": p_exact if 0 < p_exact < 0.000001 else round(p_exact, 6),
-        "p_rounding_interval": [round(p_min, 6), round(p_max, 6)],
+        "p_rounding_interval": [p_min, p_max],
         "p_reported": f"{p_op} {p_rep}",
         "gross_significance_flip": gross_flip,
     }
 
 
 def check_se_vs_sd(item: dict[str, Any]) -> dict[str, Any]:
-    """Detect SE mislabeled as SD (or SD mislabeled as SE) via CI or two-group t/p cross-check."""
+    """Screen for conflicting SD/SE labels under simple interval and group models."""
     label = str(item.get("reported_spread_label", "SD")).upper().strip()
     loc = item.get("locator", "")
     cid = item.get("id", "")
 
+    if label not in ("SD", "SE"):
+        raise ValueError("unknown spread label")
+
     # Case A: Single-group Mean + Spread + n + 95% CI
     if "ci95_low" in item and "ci95_high" in item and "mean" in item:
-        mean = float(item["mean"])
-        spread = float(item["spread"])
-        n = int(item["n"])
-        ci_low, ci_high = float(item["ci95_low"]), float(item["ci95_high"])
-        ci_half = 0.5 * abs(ci_high - ci_low)
+        mean = _number(item["mean"])
+        spread = _number(item["spread"])
+        n = _count(item["n"], 2)
+        ci_low, ci_high = _number(item["ci95_low"]), _number(item["ci95_high"])
+        if spread <= 0 or ci_low >= ci_high:
+            raise ValueError("invalid interval or spread")
+        ci_half = 0.5 * (ci_high - ci_low)
         ci_mid = 0.5 * (ci_low + ci_high)
         if ci_half > 0 and abs(ci_mid - mean) / ci_half > 0.25:
             return {
@@ -347,28 +355,32 @@ def check_se_vs_sd(item: dict[str, Any]) -> dict[str, Any]:
                 "check": "se_vs_sd_trap",
                 "id": cid,
                 "locator": loc,
-                "verdict": "confirmed_se_mislabeled_as_sd",
-                "meta_weight_inflation_if_uncorrected": f"{n}x variance underestimate",
+                "verdict": "review_possible_se_as_sd",
+                "variance_ratio_if_se": n,
                 "detail": (
                     f"Reported '{label}'={spread} (n={n}) yields 95% CI half-width {tc * spread / math.sqrt(n):.4g} if SD, "
                     f"but {tc * spread:.4g} if SE vs reported CI half-width {ci_half:.4g}."
                 ),
-                "corrected_sd": round(spread * math.sqrt(n), 6),
+                "sd_if_se": round(spread * math.sqrt(n), 6),
             }
         if label == "SE" and err_if_sd < 0.08 and err_if_se > 0.30 and n >= 2:
             return {
                 "check": "se_vs_sd_trap",
                 "id": cid,
                 "locator": loc,
-                "verdict": "confirmed_sd_mislabeled_as_se",
+                "verdict": "review_possible_sd_as_se",
                 "detail": f"Reported 'SE'={spread} matches 95% CI half-width {ci_half:.4g} only when divided by sqrt({n}).",
-                "corrected_se": round(spread / math.sqrt(n), 6),
+                "se_if_sd": round(spread / math.sqrt(n), 6),
             }
-        return {"check": "se_vs_sd_trap", "id": cid, "locator": loc, "verdict": "consistent"}
+        error = err_if_sd if label == "SD" else err_if_se
+        return {"check": "se_vs_sd_trap", "id": cid, "locator": loc,
+                "verdict": "consistent" if error < 0.08 else "review_unexplained_interval"}
 
     # Case B: Two-group comparison (mean1, spread1, n1, mean2, spread2, n2) + reported t or p
-    m1, s1, n1 = float(item["mean1"]), float(item["spread1"]), int(item["n1"])
-    m2, s2, n2 = float(item["mean2"]), float(item["spread2"]), int(item["n2"])
+    m1, s1, n1 = _number(item["mean1"]), _number(item["spread1"]), _count(item["n1"], 2)
+    m2, s2, n2 = _number(item["mean2"]), _number(item["spread2"]), _count(item["n2"], 2)
+    if min(s1, s2) < 0 or max(s1, s2) == 0:
+        raise ValueError("invalid spread")
     diff = abs(m1 - m2)
     df_pool = max(1, n1 + n2 - 2)
 
@@ -401,28 +413,34 @@ def check_se_vs_sd(item: dict[str, Any]) -> dict[str, Any]:
     p_if_sd = p_cand_sd[0]
     p_if_se = p_cand_se[0]
 
-    verdict = "consistent"
+    verdict = "abstain_missing_comparison"
     detail = ""
     if "t_reported" in item and item["t_reported"] is not None:
-        t_rep = abs(float(item["t_reported"]))
+        t_rep = abs(_number(item["t_reported"]))
         rel_sd = min(abs(t_if_sd - t_rep), abs(t_pooled_sd - t_rep)) / max(t_rep, 0.1)
         rel_se = min(abs(t_if_se - t_rep), abs(t_pooled_se - t_rep)) / max(t_rep, 0.1)
+        verdict = "consistent" if (rel_sd if label == "SD" else rel_se) < 0.12 else "review_unexplained_spread"
         if label == "SD" and rel_se < 0.12 and rel_sd > 0.45:
-            verdict = "confirmed_se_mislabeled_as_sd"
+            verdict = "review_possible_se_as_sd"
             detail = f"Table labels spread as SD, giving |t|={t_if_sd:.3f} (pooled {t_pooled_sd:.3f}), whereas treating spread as SE gives |t|={t_if_se:.3f}, matching reported |t|={t_rep:.3f}."
         elif label == "SE" and rel_sd < 0.12 and rel_se > 0.45:
-            verdict = "confirmed_sd_mislabeled_as_se"
+            verdict = "review_possible_sd_as_se"
             detail = f"Table labels spread as SE, giving |t|={t_if_se:.3f} (pooled {t_pooled_se:.3f}), whereas treating spread as SD gives |t|={t_if_sd:.3f}, matching reported |t|={t_rep:.3f}."
     elif "p_reported" in item and item["p_reported"] is not None:
-        p_rep = float(item["p_reported"])
+        p_rep = _number(item["p_reported"])
+        if not 0 < p_rep <= 1 or item.get("p_operator", "=") != "=":
+            raise ValueError("requires an exact, positive p-value")
+        if _tail(item.get("two_tailed"), item.get("alternative")) != "two-sided":
+            raise ValueError("spread screen does not infer a one-sided group order")
         lp_rep = math.log10(max(p_rep, 1e-12))
         dist_sd = min(abs(math.log10(max(pc, 1e-12)) - lp_rep) for pc in p_cand_sd)
         dist_se = min(abs(math.log10(max(pc, 1e-12)) - lp_rep) for pc in p_cand_se)
+        verdict = "consistent" if (dist_sd if label == "SD" else dist_se) < 0.30 else "review_unexplained_spread"
         if label == "SD" and dist_se < 0.30 and dist_sd > 1.25:
-            verdict = "confirmed_se_mislabeled_as_sd"
+            verdict = "review_possible_se_as_sd"
             detail = f"Under reported 'SD', Welch/pooled p <= {max(p_cand_sd):.2e}, contradicting p={p_rep}; treating spread as SE gives p={p_if_se:.3g}."
         elif label == "SE" and dist_sd < 0.30 and dist_se > 1.25:
-            verdict = "confirmed_sd_mislabeled_as_se"
+            verdict = "review_possible_sd_as_se"
             detail = f"Under reported 'SE', Welch/pooled p >= {min(p_cand_se):.3g}, contradicting p={p_rep}; treating spread as SD gives p={p_if_sd:.3g}."
 
     out: dict[str, Any] = {
@@ -435,10 +453,10 @@ def check_se_vs_sd(item: dict[str, Any]) -> dict[str, Any]:
         "p_if_sd": round(p_if_sd, 6),
         "p_if_se": round(p_if_se, 6),
     }
-    if verdict == "confirmed_se_mislabeled_as_sd":
-        out["corrected_sd1"] = round(s1 * math.sqrt(n1), 6)
-        out["corrected_sd2"] = round(s2 * math.sqrt(n2), 6)
-        out["meta_weight_inflation_if_uncorrected"] = f"~{round(0.5 * (n1 + n2), 1)}x variance underestimate"
+    if verdict == "review_possible_se_as_sd":
+        out["sd_if_se1"] = round(s1 * math.sqrt(n1), 6)
+        out["sd_if_se2"] = round(s2 * math.sqrt(n2), 6)
+        out["variance_ratio_if_se"] = round((v1_se + v2_se) / (v1_sd + v2_sd), 6)
         out["detail"] = detail
     elif detail:
         out["detail"] = detail
@@ -446,35 +464,32 @@ def check_se_vs_sd(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_df_sample(item: dict[str, Any]) -> dict[str, Any]:
-    """Check declared sample N / cluster count against degrees-of-freedom-implied sample size."""
-    design = str(item.get("design", "two_group_t")).lower()
-    df_rep = float(item["df_reported"])
-    k_params = int(item.get("n_parameters", 2))
-    n_implied = df_rep + k_params
-    if design == "paired_t":
-        n_implied = df_rep + 1
-    elif design == "anova_f":
-        df1 = float(item.get("df1", 1))
-        n_implied = df1 + df_rep + 1
-
-    n_decl = item.get("n_declared")
-    n_clusters = item.get("n_independent_clusters")
-    verdict = "consistent"
-    notes: list[str] = []
-
-    if n_clusters is not None and n_implied > float(n_clusters) * 1.25:
-        verdict = "confirmed_pseudoreplicated_df_inflation"
-        notes.append(
-            f"df={df_rep:g} implies n_eff={n_implied:g} observations, exceeding {n_clusters} independent clusters/sites."
-        )
-    elif n_decl is not None and abs(n_implied - float(n_decl)) >= 1.0:
-        if n_implied < float(n_decl):
-            verdict = "confirmed_silent_sample_attrition"
-            dropped = int(round(float(n_decl) - n_implied))
-            notes.append(f"df={df_rep:g} implies analytical n={n_implied:g} vs declared N={n_decl} ({dropped} units silently excluded).")
+    """Compare simple fixed-design residual df. Infer neither cause nor independence."""
+    design = str(item.get("design", "")).lower()
+    df_rep = _number(item["df_reported"])
+    n_decl = _count(item["n_declared"]) if "n_declared" in item else None
+    n_clusters = _count(item["n_independent_clusters"]) if "n_independent_clusters" in item else None
+    n_implied = None
+    notes = []
+    if df_rep <= 0:
+        raise ValueError("degrees of freedom must be positive")
+    if design not in ("two_group_t", "paired_t", "anova_f", "linear_model") or not df_rep.is_integer():
+        verdict = "abstain_unsupported_df_design"
+    else:
+        if design == "anova_f":
+            k = _count(item["df1"]) + 1
+        elif design == "linear_model":
+            k = _count(item["n_parameters"])
         else:
-            verdict = "confirmed_df_exceeds_declared_n"
-            notes.append(f"df={df_rep:g} implies analytical n={n_implied:g} > declared N={n_decl}.")
+            k = 1 if design == "paired_t" else 2
+        n_implied = int(df_rep) + k
+        verdict = "consistent" if n_decl is not None else "abstain_missing_sample_size"
+        if n_clusters is not None and n_implied > n_clusters:
+            verdict = "review_cluster_dependence"
+            notes.append(f"Implied observations ({n_implied}) exceed clusters ({n_clusters}). Check dependence handling.")
+        if n_decl is not None and n_implied != n_decl:
+            verdict = "review_sample_accounting"
+            notes.append(f"Simple residual df imply {n_implied} units versus {n_decl} declared. Check model and exclusions.")
 
     return {
         "check": "df_sample_audit",
@@ -490,11 +505,11 @@ def check_df_sample(item: dict[str, Any]) -> dict[str, Any]:
 
 def check_grim_grimmer(item: dict[str, Any]) -> dict[str, Any]:
     """GRIM & GRIMMER granularity test for integer/count measurements (n <= 10^decimals)."""
-    n = int(item["n"])
-    items_per_score = int(item.get("items", 1))
-    denom = n * max(1, items_per_score)
+    n = _count(item["n"])
+    items_per_score = _count(item.get("items", 1))
+    denom = n * items_per_score
     mean_str = str(item["mean_str"]).strip()
-    mean_val = float(mean_str)
+    mean_val = _number(mean_str)
     d_mean = _infer_decimals(mean_str, default=2)
     loc = item.get("locator", "")
     cid = item.get("id", "")
@@ -512,7 +527,7 @@ def check_grim_grimmer(item: dict[str, Any]) -> dict[str, Any]:
     k_lo = math.floor((mean_val - half_mean) * denom - 1e-9)
     k_hi = math.ceil((mean_val + half_mean) * denom + 1e-9)
     valid_sums = [
-        k for k in range(max(0, k_lo), k_hi + 1)
+        k for k in range(k_lo, k_hi + 1)
         if abs((k / denom) - mean_val) <= half_mean + 1e-12
     ]
     if not valid_sums:
@@ -527,17 +542,21 @@ def check_grim_grimmer(item: dict[str, Any]) -> dict[str, Any]:
     # Optional GRIMMER SD check for single-item integer counts (items_per_score == 1, n <= 500)
     if "sd_str" in item and item["sd_str"] is not None and items_per_score == 1 and n <= 500 and n > 1:
         sd_str = str(item["sd_str"]).strip()
-        sd_val = float(sd_str)
+        sd_val = _number(sd_str)
+        if sd_val < 0:
+            raise ValueError("negative SD")
         d_sd = _infer_decimals(sd_str, default=2)
         sd_lo = max(0.0, sd_val - 0.5 * (10.0 ** (-d_sd)))
-        sd_hi = sd_val + 0.5 * (10.0 ** (-d_sd))
         grimmer_ok = False
         for sum_x in valid_sums:
             # Sample variance s^2 = (sum_x2 - sum_x^2 / n) / (n - 1) => sum_x2 must be an integer
             # Furthermore sum_x2 and sum_x must have the same parity!
             s2_min = (n - 1) * (sd_lo * sd_lo) + (sum_x * sum_x) / n
-            s2_max = (n - 1) * (sd_hi * sd_hi) + (sum_x * sum_x) / n
-            for sum_x2 in range(max(0, math.floor(s2_min) - 1), math.ceil(s2_max) + 2):
+            # Only the first integer at or above the lower bound with the
+            # required parity (and a neighbor for floating-point ties) is needed.
+            first = max(0, math.ceil(s2_min - 1e-9))
+            first += (sum_x - first) % 2
+            for sum_x2 in (first, first + 2):
                 if (sum_x2 - sum_x) % 2 != 0:
                     continue
                 if sum_x2 < (sum_x * sum_x) / n - 1e-9:
@@ -567,7 +586,7 @@ def check_partition_or_ratio(item: dict[str, Any]) -> dict[str, Any]:
     cid = item.get("id", "")
 
     if mode == "partition_sum":
-        if not item.get("mutually_exclusive", False) or not item.get("same_observation_unit", False):
+        if item.get("mutually_exclusive") is not True or item.get("same_observation_unit") is not True:
             return {
                 "check": "partition_and_scale",
                 "id": cid,
@@ -576,12 +595,23 @@ def check_partition_or_ratio(item: dict[str, Any]) -> dict[str, Any]:
                 "detail": "Subgroups must be confirmed mutually exclusive and on identical observation units before sum check.",
             }
         raw_parts = item["parts"]
-        parts = [float(x) for x in raw_parts]
         raw_total = item["reported_total"]
-        total = float(raw_total)
-        default_tol = sum(_half_ulp(x) for x in raw_parts) + _half_ulp(raw_total) + 1e-9
-        tol = float(item["tolerance"]) if "tolerance" in item else default_tol
-        calc = sum(parts)
+        if not isinstance(raw_parts, list) or not raw_parts or type(item.get("is_percentage", False)) is not bool:
+            raise ValueError("supply a nonempty partition and an explicit boolean for a percentage")
+        if item.get("is_percentage"):
+            parts = [_number(x) for x in raw_parts]
+            total = _number(raw_total)
+            if any(not 0 <= x <= 100 for x in [*parts, total]):
+                raise ValueError("percentage outside 0..100")
+            calc = math.fsum(parts)
+            default_tol = math.fsum(_half_ulp(x) for x in raw_parts) + _half_ulp(raw_total) + 1e-10
+        else:
+            calc = sum(_count(x, 0) for x in raw_parts)
+            total = _count(raw_total, 0)
+            default_tol = 0.0
+        tol = _number(item.get("tolerance", default_tol))
+        if not 0 <= tol <= default_tol:
+            raise ValueError("tolerance exceeds the rounding interval")
         verdict = "consistent" if abs(calc - total) <= tol else "confirmed_partition_sum_mismatch"
         return {
             "check": "partition_and_scale",
@@ -594,10 +624,13 @@ def check_partition_or_ratio(item: dict[str, Any]) -> dict[str, Any]:
         }
 
     if mode in ("pct_change", "log_response_ratio", "unit_product"):
-        a = float(item["baseline_or_a"])
-        b = float(item["treatment_or_b"])
-        rep = float(item["reported_result"])
-        tol = float(item.get("tolerance", max(_half_ulp(item.get("reported_str", rep)) * 1.5, 0.01)))
+        a = _number(item["baseline_or_a"])
+        b = _number(item["treatment_or_b"])
+        rep = _number(item["reported_result"])
+        upper = _precision(item, "reported_result", "reported_str") + 1e-12
+        tol = _number(item.get("tolerance", upper))
+        if not 0 <= tol <= upper:
+            raise ValueError("tolerance exceeds the rounding interval")
 
         if mode == "pct_change":
             exact = ((b - a) / a) * 100.0
@@ -611,6 +644,8 @@ def check_partition_or_ratio(item: dict[str, Any]) -> dict[str, Any]:
                 "reported_result": rep,
             }
         if mode == "log_response_ratio":
+            if min(a, b) <= 0:
+                raise ValueError("log response ratio needs positive means")
             ln_rr = math.log(b / a)
             log10_rr = math.log10(b / a)
             if abs(ln_rr - rep) <= tol:
@@ -662,9 +697,9 @@ def transduce_estimand(item: dict[str, Any]) -> dict[str, Any]:
     nt, nc = item["n_treatment"], item["n_control"]
     if any(type(n) is not int or n < 2 for n in (nt, nc)):
         raise ValueError("group sizes must be integers >= 2")
-    mt, mc = float(item["mean_treatment"]), float(item["mean_control"])
-    raw_st = float(item.get("sd_treatment", item.get("spread_treatment")))
-    raw_sc = float(item.get("sd_control", item.get("spread_control")))
+    mt, mc = _number(item["mean_treatment"]), _number(item["mean_control"])
+    raw_st = _number(item.get("sd_treatment", item.get("spread_treatment")))
+    raw_sc = _number(item.get("sd_control", item.get("spread_control")))
     if not all(math.isfinite(v) for v in (mt, mc, raw_st, raw_sc)) or min(raw_st, raw_sc) < 0:
         raise ValueError("nonfinite means or invalid spread")
     sdt = raw_st * math.sqrt(nt) if spread_type == "SE" else raw_st
@@ -723,6 +758,7 @@ def run_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         try:
             res = fn(item)
+            json.dumps(res, allow_nan=False)
             results.append(res)
             if str(res.get("verdict", "")).startswith("confirmed_"):
                 discrepancies += 1
@@ -740,6 +776,7 @@ def run_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.store import create_once, report_conflicts
+from _lj.jsonio import loads
 
 
 @report_conflicts
@@ -751,19 +788,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fail-on-discrepancy", action="store_true", help="Exit 1 when >=1 confirmed discrepancy is proven")
     args = ap.parse_args(argv)
 
-    if args.inline_json:
-        payload = json.loads(args.inline_json)
-    elif args.input:
-        raw = sys.stdin.read() if str(args.input) == "-" else args.input.read_text(encoding="utf-8-sig")
-        payload = json.loads(raw)
-    else:
-        ap.error("Provide --input <checks.json|-> or --inline-json '<json>'.")
+    if bool(args.inline_json) == bool(args.input):
+        ap.error("provide one JSON input")
+    try:
+        raw = args.inline_json or (sys.stdin.buffer.read() if str(args.input) == "-" else args.input.read_bytes())
+        payload = loads(raw)
+    except (OSError, ValueError):
+        print("invalid or ambiguous numeric input", file=sys.stderr)
+        return 2
 
     items = payload.get("checks", [payload]) if isinstance(payload, dict) else payload
     if not isinstance(items, list):
         ap.error("expected a list of checks")
     report = run_batch(items)
-    rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    rendered = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         create_once(args.out, rendered)
