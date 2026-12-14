@@ -85,10 +85,12 @@ GUARDRAILS = {
         "distinguish defects from preferences", "smallest honest repair",
         "lj-cite", "lj-write", "multi-model-panel.md",
         "Grant-review material remains strictly out of scope", "validate_report.py",
+        "4-Section Senior Editor Review Contract", "De-Hedger Guard", "Stop-Line",
     ],
     "lj-panel/SKILL.md": [
         "Confidentiality Gate", "Anti-Sycophancy", "run-multi-check.mjs",
-        "majority vote",
+        "majority vote", "Must-Fix Publication Blockers", "Optional Perfectionism",
+        "Stop-Line",
     ],
     "lj-journal/SKILL.md": [
         "my_notes", "⚠待核", "landscape-workflow.md", "biodiversity-entry-map.md",

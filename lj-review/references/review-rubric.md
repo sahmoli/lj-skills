@@ -166,6 +166,30 @@ the Phase-4 optional upgrade. Aggregate minor copy edits unless Juan requests li
 
 ---
 
+## Senior Editor Review Contract & Anti-Over-Hedging Guard (Stop-Line)
+
+When delivering a pre-submission self-review or senior-editor critique, calibrate judgments strictly against
+**comparable papers actually published in the target journal over the past 2 years** — never against an
+idealized perfectionist standard. Structure the editorial memo around four mandatory sections:
+
+### 4-Section Senior Editor Review Contract
+
+1. **Journal Fit & Editorial Verdict** — realistic handling-editor decision (`Desk Reject` / `Major Revision` / `Minor Revision` / `Accept-ready`) with concrete fit rationale against the target journal's recent 2-year scope and publication bar.
+2. **True Publication Blockers (Must-Fix ONLY)** — strictly **2–5** substantive issues (🔴/🟠) that genuinely risk Desk Reject or Major Revision, each paired with its **minimum effective fix** (cut, qualify, re-scope, or clarify existing evidence before requesting new analyses).
+3. **High-Leverage Low-Effort Polish** — narrative arc, Title / Highlights / Abstract sharpening, and literature grounding improvements achievable **without re-running analyses**.
+4. **Stop-Line — What NOT to Over-Engineer** — explicitly name the analyses, models, robustness checks, and scope boundaries that already meet the target journal's 2-year bar and must **stay frozen** (preventing scope creep, decorative sensitivity proliferation, and reviewer-ratchet bloat).
+
+### 4-Point Anti-Over-Hedging Rubric (De-Hedger Guard)
+
+Multi-round AI critique loops systematically push manuscripts toward defensive "legal disclaimers." Enforce all four guards on every critique and revision handoff:
+
+1. **Zero stacked hedging modals:** Ban compound epistemic softeners (e.g., *"might cautiously suggest"*, *"could potentially appear to indicate"*). Use at most one calibrated qualifier matched to uncertainty.
+2. **Zero preemptive disclaimers in headline real estate:** Never close the **Title, Highlights, Abstract, or final takeaway** with definitional caveats or apologetic disclaimers — route boundary conditions cleanly into **Methods** or **Limitations**.
+3. **Match claim strength to verified empirical evidence:** Calibrate verbs and scope directly to what the data and identification design support — neither over-claiming beyond evidence nor retreating into self-deprecating truisms.
+4. **Audit–Rewrite Separation & Stop Criteria:** Extract only locked, substantive revision directives before handing off to `lj-write` (never paste raw reviewer anxiety or unfiltered critique logs straight into the writer prompt). Cap automated critique–rewrite loops at **2–3 rounds** and stop once the manuscript clears the target journal's past-2-year bar.
+
+---
+
 ## Concept-rigor checklist (borrows lj-concept — the flaws referees miss)
 
 Run these four against the manuscript's core reasoning. Each maps to an audited anchor:

@@ -47,6 +47,37 @@ class GuardrailRegression(unittest.TestCase):
         self.assertEqual(fails(run_checks.guardrail_regression()), [],
                          "legacy phrase audit must never become a blocking prose gate")
 
+    def test_review_and_panel_stop_line_contracts(self):
+        def _read(*parts):
+            with open(os.path.join(SUITE, *parts), encoding="utf-8") as fh:
+                return fh.read()
+
+        review_skill = _read("lj-review", "SKILL.md")
+        review_rubric = _read("lj-review", "references", "review-rubric.md")
+        review_panel_ref = _read("lj-review", "references", "multi-model-panel.md")
+        panel_skill = _read("lj-panel", "SKILL.md")
+
+        for text in (review_skill, review_rubric):
+            for required in (
+                "past 2 years",
+                "Journal Fit & Editorial Verdict",
+                "True Publication Blockers",
+                "High-Leverage Low-Effort Polish",
+                "Stop-Line",
+                "De-Hedger Guard",
+                "Audit–Rewrite Separation",
+                "2–3 rounds",
+            ):
+                self.assertIn(required, text)
+
+        for text in (panel_skill, review_panel_ref):
+            for required in (
+                "Must-Fix Publication Blockers",
+                "Optional Perfectionism",
+                "Stop-Line",
+            ):
+                self.assertIn(required, text)
+
 
 class TestYourTest(unittest.TestCase):
     def test_bad_concept_fails(self):
