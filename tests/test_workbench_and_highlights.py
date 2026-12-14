@@ -122,7 +122,16 @@ class TestWorkbenchAndHighlights(unittest.TestCase):
             cards = extract_rcs_from_md(md_file, "compensation moral hazard", workbench_profile="obsidian-hub")
             self.assertEqual(len(cards), 1)
             self.assertIn("Compensation triggered moral hazard", cards[0]["verbatim_quote"])
-            self.assertIn("[[10_raw/papers/demo.pdf#page=2|P2]]", cards[0]["locator"])
+            from urllib.parse import parse_qs
+            locator = cards[0]["locator"]
+            self.assertTrue(locator.startswith("[[") and locator.endswith("]]"))
+            target, sep, label = locator[2:-2].partition("|")
+            document, _, fragment = target.partition("#")
+            self.assertEqual(document, "10_raw/papers/demo.pdf")
+            params = parse_qs(fragment, strict_parsing=True)
+            self.assertEqual(params["page"], ["2"])
+            self.assertEqual(params["search"], [cards[0]["verbatim_quote"]])
+            self.assertTrue(sep and label.endswith("P2"))
 
             draft = (
                 "---\nkind: dossier\nprovenance: ai-draft\nprivacy: lab-internal\nupdated: 2026-11-25\n---\n\n"

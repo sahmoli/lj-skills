@@ -44,7 +44,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     norm = text.replace("\r\n", "\n")
     with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="\n", dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp", delete=False
+        mode="w", encoding="utf-8", newline="\n", dir=str(path.parent), prefix=".lj-", suffix=".tmp", delete=False
     ) as tf:
         tf.write(norm)
         tmp_name = tf.name
@@ -477,7 +477,12 @@ def main(argv: list[str] | None = None) -> int:
         prev = cached_index.get(batch_id) or {}
         prev_digest = prev.get("note_sha256", "") if isinstance(prev, dict) else ""
         safe_digest = prev_digest if re.fullmatch(r"[a-f0-9]{64}", str(prev_digest)) else "missing"
-        note_path = notes_dir / f"{batch_id}-{fp}-{safe_digest}.md"
+        # Full fingerprint stays in the index. The content hash identifies the note.
+        note_path = notes_dir / f"{batch_id}-{safe_digest}.md"
+        if not note_path.is_file() and safe_digest != "missing":
+            legacy = notes_dir / f"{batch_id}-{fp}-{safe_digest}.md"
+            if legacy.is_file():
+                note_path = legacy
         cache_hit = (
             isinstance(prev, dict)
             and not args.no_incremental
@@ -564,8 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             note = (header + res["text"].strip() + "\n").replace("\r\n", "\n")
             digest = hashlib.sha256(note.encode()).hexdigest()
-            fp = item["fingerprint"]
-            npath = notes_dir / f"{bid}-{fp}-{digest}.md"
+            npath = notes_dir / f"{bid}-{digest}.md"
             _atomic_write_text(npath, note)
         return {
             "batch_id": bid,

@@ -39,8 +39,8 @@ Reconstruct and interrogate **one specified primary work** (`100%` offline, zero
 
 ## Atomic Lego Handoffs (Strict Single-Work Boundary)
 - **Missing SI / Paywalled PDF / Data Bundle:** Emit target to `wanted.md` or hand off to `lj-fetch`.
-- **External Pedigree & Post-Publication Battleground (Retractions / Critiques / Calibrations):** Hand off target `--doi` + load-bearing premise/method terms to `lj-search` (`scripts/lineage_focus.py`) → `lj-fetch` → `lj-read`.
-- **Cross-Paper Matrix, Genealogy Dossier & Shared-Dataset Overlap Check:** Feed verified `rcs.jsonl` (`dataset_fingerprint`) into `lj-synthesis` (`scripts/build_matrix.py`).
+- **External Pedigree & Post-Publication Battleground (Retractions / Critiques / Calibrations):** Hand off target `--doi` + load-bearing premise/method terms to `lj-search` (`../lj-search/scripts/lineage_focus.py`) → `lj-fetch` → `lj-read`.
+- **Cross-Paper Matrix, Genealogy Dossier & Shared-Dataset Overlap Check:** Feed verified `rcs.jsonl` (`dataset_fingerprint`) into `lj-synthesis` (`../lj-synthesis/scripts/build_matrix.py`).
 - **Live Code Re-Execution / Parameter-Recovery Stress Test:** Hand off method spec and data/code path to `lj-analyze`.
 
 Follow the [suite honesty and authorization rules](../_shared/honesty-constitution.md), [disk handoff protocol](../_shared/handoff-protocol.md), and [unified Markdown note contract](../_shared/note-output.md). Explicit output paths and read-only/no-save instructions take precedence.

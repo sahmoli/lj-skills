@@ -562,6 +562,8 @@ def _load_incremental_cache(
             obj = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(obj, dict):
+            continue  # disposable cache row, never an evidence promotion
         if (
             obj.get("schema_version") != EXTRACTOR_VERSION
             or obj.get("question") != question
