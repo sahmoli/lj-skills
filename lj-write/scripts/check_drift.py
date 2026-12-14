@@ -120,7 +120,10 @@ def diff_counters(before: Counter, after: Counter) -> dict[str, list[str]]:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
-from evidence_contract import canonical_ledger_hash as _canonical_ledger_hash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.evidence_contract import canonical_ledger_hash as _canonical_ledger_hash
+from _lj.bindings import check_bindings, labelled_swaps
+from _lj.store import sha256_file
 
 
 def _collect_ledger_numbers(ledger: dict) -> set[str]:
@@ -141,20 +144,27 @@ def _collect_ledger_numbers(ledger: dict) -> set[str]:
 
 def _audit_ledger_provenance(ledger: dict, ledger_path: Path | None = None) -> list[str]:
     """Verify live script/data hashes (anti-stale-ledger) and numerator/denominator ratio parity."""
-    import hashlib
     errs: list[str] = []
-    base_dir = ledger_path.parent if ledger_path else Path.cwd()
-    for path_key, hash_key in (("script_path", "script_sha256"), ("data_path", "data_sha256")):
+    base = (ledger_path.parent if ledger_path else Path.cwd()).resolve()
+    for stem in ("script", "data", "design_spec", "environment", "result", "analysis_data"):
+        path_key, hash_key = stem + "_path", stem + "_sha256"
         rel = str(ledger.get(path_key) or "").strip()
         exp = str(ledger.get(hash_key) or "").strip().lower()
-        if rel and exp:
-            p = Path(rel)
-            if not p.is_absolute():
-                p = (base_dir / p).resolve()
-            if p.is_file():
-                actual = hashlib.sha256(p.read_bytes()).hexdigest().lower()
-                if actual != exp:
-                    errs.append(f"stale ledger: {path_key}={rel} sha256={actual[:12]} != recorded {exp[:12]} (rerun analysis)")
+        if not rel:
+            continue
+        if not re.fullmatch(r"[a-f0-9]{64}", exp):
+            errs.append(f"{path_key}: missing or invalid SHA-256")
+            continue
+        try:
+            p = (base / rel).resolve()
+            if not p.is_relative_to(base):
+                errs.append(f"{path_key}: outside ledger directory, supply trusted files to audit_handoff")
+            elif not p.is_file():
+                errs.append(f"{path_key}: missing live parent")
+            elif sha256_file(p) != exp:
+                errs.append(f"stale ledger: {path_key} hash differs (rerun analysis)")
+        except OSError:
+            errs.append(f"{path_key}: cannot read input")
     for m in ledger.get("models") or []:
         for est in m.get("estimates") or []:
             num = est.get("numerator")
@@ -296,6 +306,9 @@ def compare_texts(
         "markdown_table_pipes": {"dropped": [], "added": check_markdown_tables(after_text)},
     }
 
+    moved = labelled_swaps(before_text, after_text, ledger)
+    if moved:
+        report["group_value_swap"] = {"dropped": [], "added": moved}
     if expect_before_sha256:
         actual_before_sha = hashlib.sha256(before_text.encode("utf-8")).hexdigest().lower()
         if actual_before_sha != expect_before_sha256.strip().lower():
@@ -343,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--before", type=Path, default=None, help="Original source Markdown/text file (diff mode)")
     ap.add_argument("--after", type=Path, default=None, help="Revised Markdown/text file (diff mode, or target in standalone mode)")
     ap.add_argument("--ledger", type=Path, default=None, help="Optional results-ledger.json from lj-analyze")
+    ap.add_argument("--bindings", type=Path, help="Check explicit labelled results in --after against a sealed ledger")
     ap.add_argument("--expect-before-sha256", default="", help="Optional expected SHA-256 of --before file to prevent stale concurrent overwrites")
     ap.add_argument("--max-title-words", type=int, default=15, help="Maximum H1 title words in standalone mode (default: 15)")
     ap.add_argument("--allow-term", action="append", default=[], help="Allow specific domain term in Layer 1 (e.g. surveillance in disease papers)")
@@ -353,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
 
     mode = args.mode or ("standalone" if args.standalone is not None else "diff")
 
+    if args.bindings and (not args.ledger or mode != "diff"):
+        ap.error("--bindings requires --ledger and diff mode")
     if mode == "standalone":
         target = args.standalone or args.after
         if target is None or not target.is_file():
@@ -383,13 +399,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL: --ledger file not found: {args.ledger}", file=sys.stderr)
         return 1
     ledger = json.loads(args.ledger.read_text(encoding="utf-8-sig")) if args.ledger else None
+    original, revised = args.before.read_bytes(), args.after.read_bytes()
     res = compare_texts(
-        args.before.read_text(encoding="utf-8", errors="replace"),
-        args.after.read_text(encoding="utf-8", errors="replace"),
+        original.decode("utf-8"),
+        revised.decode("utf-8"),
         ledger=ledger,
         ledger_path=args.ledger,
         expect_before_sha256=args.expect_before_sha256,
     )
+    if args.bindings:
+        try:
+            res["checked_bindings"] = check_bindings(revised, ledger, json.loads(args.bindings.read_bytes()))
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, AttributeError):
+            res["binding_error"] = {"dropped": [], "added": ["Invalid or mismatched labelled results"]}
+            res["ok"] = False
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
@@ -398,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("DRIFT DETECTED — verify every item below was intentionally authorized:")
             for cat in (
-                "draft_version_conflict", "numbers", "denominators", "p_operators", "units", "locators", "citations",
+                "draft_version_conflict", "group_value_swap", "binding_error", "numbers", "denominators", "p_operators", "units", "locators", "citations",
                 "causal_inflation", "ledger_integrity_error", "ledger_causal_violation",
                 "unbacked_by_ledger", "markdown_table_pipes", "ai_slop",
             ):

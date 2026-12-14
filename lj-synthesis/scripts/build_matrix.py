@@ -22,7 +22,9 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
 from corpus_schema import compute_work_cluster_id, utc_now_iso  # noqa: E402
-from evidence_contract import checks  # noqa: E402
+sys.path.insert(0, str(SCRIPT_DIR.parent.parent))
+from _lj.evidence_contract import checks
+from _lj.store import atomic_write, digest_or_missing, write_revision
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
 _REPO_DOI_RX = re.compile(
@@ -80,9 +82,35 @@ def _extract_row_datasets(row: dict[str, Any]) -> tuple[set[str], set[str], set[
     return repo_dois, accessions, named_dbs
 
 
-def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: str = "plain") -> dict[str, Any]:
+def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
+    """Only operator-authorized sources can upgrade a candidate to an exact match."""
+    anchor = row.get("anchor")
+    quote = row.get("verbatim_quote") or row.get("verbatim_excerpt") or ""
+    if root is None or not anchor:
+        return quote, None
+    from _lj.anchors import replay
+    try:
+        path = (root / row["md_file"]).resolve()
+        if not path.is_relative_to(root.resolve()) or path.suffix.lower() != ".md":
+            return "", False
+        proof = replay(path.read_bytes(), anchor)["anchor"]
+        if (row.get("md_sha256") != proof["snapshot"]["sha256"]
+                or proof["source_id"] != row.get("work_cluster_id")
+                or row.get("claim_id") != proof["claim_id"]
+                or quote.replace("\\r\\n", "\\n") != proof["selector"]["exact"]):
+            return "", False
+        return proof["selector"]["exact"], True
+    except (OSError, KeyError, ValueError, TypeError, RuntimeError, AttributeError):
+        return "", False
+
+
+def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: str = "plain",
+                 source_root: Path | None = None) -> dict[str, Any]:
     clusters: dict[str, dict[str, Any]] = {}
     raw_count = 0
+    study_roles = {}
+    missing_ids = 0
+    failed_replays = 0
 
     for p in rcs_paths:
         for line in p.read_text(encoding="utf-8-sig", errors="replace").splitlines():
@@ -93,6 +121,14 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
             if int(row.get("relevance_score", 0)) < min_score:
                 continue
             cid = row.get("work_cluster_id") or compute_work_cluster_id(row)
+            excerpt, matched = _passage(row, source_root)
+            if matched is False:
+                failed_replays += 1
+            sid = row.get("study_cluster_id")
+            if isinstance(sid, str) and sid.strip() and sid.lower().strip() not in ("unknown", "na", "n/a", "tbd"):
+                study_roles.setdefault(sid.strip().lower(), set()).add(str(row.get("role") or "unknown").strip().lower())
+            else:
+                missing_ids += 1
             entry = clusters.get(cid)
             if entry is None:
                 entry = {
@@ -135,16 +171,17 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
             for q in row.get("quantitative_cues") or []:
                 if q not in entry["quantitative_cues"]:
                     entry["quantitative_cues"].append(q)
-            if len(entry["evidence_passages"]) < 3:
-                entry["evidence_passages"].append({
+            entry["evidence_passages"].append({
                     "locator": loc,
                     "score": row.get("relevance_score"),
-                    "excerpt": row.get("verbatim_quote") or row.get("verbatim_excerpt") or "",
+                    "excerpt": excerpt,
+                    "anchor": row.get("anchor"),
+                    "study_cluster_id": sid,
+                    "role": row.get("role") or "unknown",
                     "source_sha256": row.get("md_sha256"),
                     "claim_summary": row.get("claim_summary") or "",
                     "checks": checks(
-                        quote_matched=True if row.get("verification_mode") == "quote_matched"
-                        and (row.get("checks") or {}).get("quote_matched") is True else None,
+                        quote_matched=matched,
                         interpretation="pending_review",
                         flags=(row.get("checks") or {}).get("flags") or [],
                     ),
@@ -196,7 +233,12 @@ def build_matrix(rcs_paths: list[Path], min_score: int = 3, workbench_profile: s
             })
 
     return {
-        "schema_version": "lj-evidence-matrix/v3",
+        "schema_version": "lj-evidence-matrix/v4",
+        "study_clusters_declared": len(study_roles),
+        "study_roles": {k: sorted(v) for k, v in sorted(study_roles.items())},
+        "cards_without_study_id": missing_ids,
+        "failed_replays": failed_replays,
+        "independent_studies": None,
         "generated_at": utc_now_iso(),
         "raw_rcs_cards_read": raw_count,
         "unique_work_clusters": len(studies),
@@ -210,14 +252,16 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         "# Deduplicated Empirical Evidence Matrix (`lj-synthesis`)",
         "",
         f"- **Generated**: `{matrix['generated_at']}`",
-        f"- **Unique studies (`work_cluster_id` deduplicated)**: `{matrix['unique_work_clusters']}` (from `{matrix['raw_rcs_cards_read']}` RCS cards)",
+        f"- **Distinct works**: `{matrix['unique_work_clusters']}` (from `{matrix['raw_rcs_cards_read']}` RCS cards)",
     ]
+    lines.append(f"- Declared study clusters {matrix['study_clusters_declared']}. "
+                 f"Unassigned cards {matrix['cards_without_study_id']}. Independence requires review.")
     warnings = matrix.get("dataset_overlap_warnings") or []
     if warnings:
         lines.append(f"- **Shared-Dataset Non-Independence Alerts**: `{len(warnings)}`")
     lines.extend([
         "",
-        "| Study & Venue | Score | Sample / Quant Cues | Anchored Primary Evidence Excerpt | Exact Locator(s) |",
+        "| Work & Venue | Score | Sample / Quant Cues | Excerpt / match status | Exact Locator(s) |",
         "| :--- | ---: | :--- | :--- | :--- |",
     ])
     for s in matrix["studies"]:
@@ -227,7 +271,10 @@ def render_markdown(matrix: dict[str, Any]) -> str:
         if s["venue"]:
             study_col += f" ({venue})"
         quant_col = ", ".join(f"`{q}`" for q in s["quantitative_cues"][:4]) or "`⚠待核 (inspect PDF)`"
-        top_ex = (s["evidence_passages"][0]["excerpt"] if s["evidence_passages"] else "").replace("|", "\\|")
+        passages = s["evidence_passages"]
+        top = next((p for p in passages if p["checks"]["quote_matched"] is True), passages[0])
+        label = {True: "matched", None: "candidate", False: "stale"}[top["checks"]["quote_matched"]]
+        top_ex = ("[" + label + "] " + top["excerpt"]).replace("|", "\\|").replace("\n", " ")
         loc_col = ", ".join(s["locators"][:4]) or "`unanchored`"
         lines.append(f"| {study_col} | {s['max_score']} | {quant_col} | {top_ex[:260]} | {loc_col} |")
     lines.append("")
@@ -245,7 +292,7 @@ def render_markdown(matrix: dict[str, Any]) -> str:
                 else "curated database shared — verify taxonomic/spatial/temporal subset overlap before treating as independent $N_{\\text{eff}}$."
             )
             lines.append(
-                f"- **`{w['shared_dataset']}`** (`{w['kind']}` · `{w.get('severity', 'candidate')}`) across `{w['study_count']}` distinct studies: "
+                f"- **`{w['shared_dataset']}`** (`{w['kind']}` · `{w.get('severity', 'candidate')}`) across `{w['study_count']}` distinct works: "
                 f"{', '.join(f'**{st}**' for st in w['studies'])} — {action_note}"
             )
         lines.append("")
@@ -256,25 +303,31 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Build deduplicated ScholarQA-style Evidence Matrix from rcs.jsonl files.")
     ap.add_argument("rcs", nargs="+", type=Path, help="Input rcs.jsonl file(s) from lj-read/scripts/extract_rcs.py")
     ap.add_argument("--min-score", type=int, default=3, help="Minimum RCS score (0-10) to include (default: 3)")
+    ap.add_argument("--expect-md-sha256", default="missing", help="Reviewed SHA-256 for a generated matrix replacement")
+    ap.add_argument("--source-root", type=Path, help="Replay frozen anchors inside this trusted Markdown corpus")
     ap.add_argument("--json-out", type=Path, help="Optional JSON matrix output path")
     ap.add_argument("--md-out", type=Path, help="Optional Markdown table output path")
     ap.add_argument("--workbench", choices=VALID_PROFILES, default="auto", help="Workbench profile (auto|plain|obsidian-hub)")
     ap.add_argument("--hub-root", type=Path, default=None, help="Explicit Hub/Obsidian vault root")
     args = ap.parse_args(argv)
 
+    expected = digest_or_missing(args.json_out) if args.json_out else None
+    if args.md_out and digest_or_missing(args.md_out) != args.expect_md_sha256:
+        print("409: choose a new output or supply the reviewed matrix digest", file=sys.stderr)
+        return 49
     wb = detect_workbench(args.md_out or args.rcs[0], profile=args.workbench, hub_root=args.hub_root)
-    matrix = build_matrix(args.rcs, min_score=args.min_score, workbench_profile=wb["profile"])
+    matrix = build_matrix(args.rcs, min_score=args.min_score, workbench_profile=wb["profile"], source_root=args.source_root)
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write(args.json_out, json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", expected)
     md = render_markdown(matrix)
     if args.md_out:
         args.md_out.parent.mkdir(parents=True, exist_ok=True)
-        args.md_out.write_text(md, encoding="utf-8")
-        print(f"Wrote evidence matrix ({matrix['unique_work_clusters']} unique studies) -> {args.md_out}")
+        write_revision(args.md_out, md, args.expect_md_sha256)
+        print(f"Wrote evidence matrix ({matrix['unique_work_clusters']} distinct works) -> {args.md_out}")
     else:
         print(md)
-    return 0
+    return 11 if matrix["failed_replays"] else 0
 
 
 if __name__ == "__main__":

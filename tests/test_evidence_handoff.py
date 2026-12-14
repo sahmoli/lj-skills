@@ -100,6 +100,18 @@ class EvidenceIntake(unittest.TestCase):
         self.assertEqual(base["raw"]["rows"],120)
         self.assertEqual(base["checks"]["reproduction"],"not_run")
         self.assertFalse(base["executed_student_code"])
+        # Counts and the number of sites still agree when a visit or a whole
+        # site is replaced. Compare identifiers inside the intake, never emit them.
+        for substituted in (files["data"].replace("s0,1", "s0,91"), files["data"].replace("s1,", "other,")):
+            (self.root/"analysis.csv").write_text(substituted, encoding="utf-8")
+            ledger["analysis_data_sha256"] = sha256_file(self.root/"analysis.csv")
+            seal()
+            result = run("--analysis-data", "analysis.csv")
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("not present" in e for e in result["errors"]))
+            self.assertNotIn("s0,91", json.dumps(result))
+        del ledger["analysis_data_sha256"]
+        seal()
         other = copy.deepcopy(model)
         (self.root/"other").write_text(json.dumps(other))
         matched = run("--rerun","other")

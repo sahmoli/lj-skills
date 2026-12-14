@@ -25,7 +25,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +33,10 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
-from extract_rcs import _count_words_or_cjk, _norm_for_match, _pdf_page_norm_variants, _split_anchored_chunks  # noqa: E402
+import io
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.anchors import locate
+from _lj.store import atomic_write, digest_or_missing, snapshot, write_revision
 from search_local_corpus import parse_frontmatter  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
@@ -469,32 +471,13 @@ def crystallize_margin_pin(
         if resolved_parts[i : i + 2] in (("20_wiki", "notes"), ("wiki", "sources")):
             raise ValueError("Refusing to write automated reading pins directly into clean-room `20_wiki/notes/`.")
 
-    quote_clean = re.sub(r"\s+", " ", verbatim_quote).strip()
-    if _count_words_or_cjk(quote_clean) < 5:
-        raise ValueError("Margin pin requires a verbatim evidentiary clause of >= 5 words to prevent misfiring.")
-
-    raw = md_path.read_text(encoding="utf-8", errors="replace")
-    meta, body = parse_frontmatter(raw)
+    data = md_path.read_bytes()
+    meta, _ = parse_frontmatter(data.decode("utf-8-sig"))
     slug = str(meta.get("slug") or md_path.stem)
     pdf_file = str(meta.get("pdf_file") or "")
-
-    chunks = _split_anchored_chunks(body)
-    page_text_map: dict[int, str] = {}
-    for ch in chunks:
-        if ch.get("page") is not None:
-            pno = int(ch["page"])
-            page_text_map[pno] = page_text_map.get(pno, "") + " " + _norm_for_match(ch.get("text", ""))
-
-    q_norm = _norm_for_match(quote_clean)
-    if page_text_map:
-        if page not in page_text_map or (
-            q_norm not in page_text_map[page]
-            and not any(q_norm in v for v in _pdf_page_norm_variants(md_path, pdf_file, page))
-        ):
-            raise ValueError(f"Verbatim quote not found on page {page} of {md_path.name}.")
-    elif q_norm not in _norm_for_match(body):
-        raise ValueError(f"Verbatim quote not found in {md_path.name}.")
-
+    anchor = locate(data, source_id=slug, exact=verbatim_quote, scope={"page": page})
+    q_norm = anchor["selector"]["exact"]
+    quote_clean = q_norm.replace("\n", "\n> > ")
     wb = detect_workbench(pin_file, profile=workbench_profile, hub_root=hub_root)
     callout_type, color, badge = PIN_KIND_META.get(kind, PIN_KIND_META["judgment"])
     locator = (
@@ -512,27 +495,33 @@ def crystallize_margin_pin(
         f"> - **结晶判断**：{note.strip()}\n"
     )
 
-    if pin_file.is_file():
-        actual_sha = hashlib.sha256(pin_file.read_bytes()).hexdigest()
-        if expected_sha256 and actual_sha != expected_sha256:
-            raise RuntimeError(f"409 CAS conflict on {pin_file}: expected {expected_sha256}, actual {actual_sha}")
-        existing = pin_file.read_text(encoding="utf-8")
+    existing, expected = snapshot(pin_file, expected=expected_sha256)
+    if expected != "missing":
+        if not existing.replace("\r\n", "\n").startswith("---\ntype: pdf-margin-pins\n"):
+            raise RuntimeError("409: refusing to edit a human document")
         if f"<!-- lj-pin:{pin_id} -->" in existing:
-            return {"status": "already_present", "pin_id": pin_id, "pin_file": str(pin_file), "locator": locator}
-        existing_refreshed = re.sub(r"(?m)^updated:\s*\S+\s*$", f"updated: {date_str}", existing, count=1)
-        updated = existing_refreshed.rstrip() + "\n\n" + pin_block
+            return {"status": "already_present", "pin_id": pin_id, "pin_file": str(pin_file),
+                    "locator": locator, "anchor": anchor}
+        updated = existing + "\n\n" + pin_block
     else:
         updated = (
             f"---\ntype: pdf-margin-pins\nsource_slug: \"{slug}\"\nupdated: {date_str}\n---\n\n"
             f"# 非破坏性页边结晶钉 (`{slug}`)\n\n" + pin_block
         )
 
-    pin_file.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(pin_file.parent), delete=False, suffix=".tmp") as tf:
-        tf.write(updated)
-        tmp_name = tf.name
-    os.replace(tmp_name, pin_file)
-    return {"status": "pinned", "pin_id": pin_id, "pin_file": str(pin_file), "locator": locator}
+    write_revision(pin_file, updated, expected)
+    return {"status": "pinned", "pin_id": pin_id, "pin_file": str(pin_file),
+            "locator": locator, "anchor": anchor}
+
+
+def _row_md(row: dict) -> str:
+    lines = ["---", "type: reading-harvest-row"]
+    for k, v in row.items():
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", k) or k == "type":
+            raise ValueError("invalid row field")
+        lines.append(f"{k}: {json.dumps(v, ensure_ascii=False, allow_nan=False)}")
+    lines.extend(["---", "", f"- **Source**: `{row['slug']}` · {row['locator']}", ""])
+    return "\n".join(lines)
 
 
 def upsert_verified_row(
@@ -549,20 +538,27 @@ def upsert_verified_row(
     row_id = str(row.get("row_id") or hashlib.sha256(
         f"{row.get('slug')}::{row.get('estimand_or_method', '')}::{row.get('locator')}".encode("utf-8")
     ).hexdigest()[:12])
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", row_id):
+        raise ValueError("invalid row_id")
     enriched = {
+        **row,
         "schema_version": SURFACES_VERSION,
         "row_id": row_id,
         "updated": dt.date.today().isoformat(),
-        **row,
     }
 
     existing_rows: list[dict[str, Any]] = []
     replaced = False
-    if jsonl_path.is_file():
-        for ln in jsonl_path.read_text(encoding="utf-8").splitlines():
+    previous_rows = {}
+    payload_in, expected = snapshot(jsonl_path)
+    if payload_in:
+        for ln in payload_in.splitlines():
             if not ln.strip():
                 continue
             obj = json.loads(ln)
+            if obj["row_id"] in previous_rows:
+                raise ValueError("duplicate row_id")
+            previous_rows[obj["row_id"]] = obj
             if obj.get("row_id") == row_id:
                 existing_rows.append(enriched)
                 replaced = True
@@ -571,12 +567,29 @@ def upsert_verified_row(
     if not replaced:
         existing_rows.append(enriched)
 
-    jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = "\n".join(json.dumps(r, ensure_ascii=False) for r in existing_rows) + "\n"
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(jsonl_path.parent), delete=False, suffix=".tmp") as tf:
-        tf.write(payload)
-        tmp_name = tf.name
-    os.replace(tmp_name, jsonl_path)
+    projections = []
+    if base_out is not None:
+        rows_dir = base_out.resolve().parent / "rows"
+        if rows_dir.is_symlink() or rows_dir.resolve().parent != base_out.resolve().parent:
+            raise ValueError("redirected row directory")
+        for item in existing_rows:
+            rid = item["row_id"]
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", rid):
+                raise ValueError("invalid row_id")
+            path = rows_dir / f"{rid}.md"
+            old, digest = snapshot(path)
+            rendered = _row_md(item)
+            if old == rendered:
+                continue
+            if digest != "missing" and (rid not in previous_rows or old != _row_md(previous_rows[rid])):
+                raise RuntimeError("409: edited projection; review a diff before replacing it")
+            projections.append((path, rendered, digest))
+    csv_expected = digest_or_missing(csv_out) if csv_out else None
+    base_expected = digest_or_missing(base_out) if base_out else None
+    payload = "\n".join(json.dumps(r, ensure_ascii=False, allow_nan=False) for r in existing_rows) + "\n"
+    atomic_write(jsonl_path, payload, expected)
+    for projection in projections:
+        write_revision(*projection)
 
     if csv_out is not None:
         cols: list[str] = []
@@ -585,30 +598,15 @@ def upsert_verified_row(
                 if k not in cols:
                     cols.append(k)
         csv_out.parent.mkdir(parents=True, exist_ok=True)
-        with csv_out.open("w", encoding="utf-8-sig", newline="") as cf:
+        with io.StringIO(newline="") as cf:
             writer = csv.DictWriter(cf, fieldnames=cols)
             writer.writeheader()
             for r in existing_rows:
                 flat = {k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v) for k, v in r.items()}
                 writer.writerow(flat)
+            atomic_write(csv_out, cf.getvalue().encode("utf-8-sig"), csv_expected)
 
     if base_out is not None:
-        rows_dir = base_out.resolve().parent / "rows"
-        rows_dir.mkdir(parents=True, exist_ok=True)
-        for r in existing_rows:
-            rid = str(r.get("row_id") or "row")
-            fm_lines = ["---", "type: reading-harvest-row"]
-            for k, v in r.items():
-                if isinstance(v, (dict, list)):
-                    fm_lines.append(f"{k}: {json.dumps(v, ensure_ascii=False)}")
-                elif isinstance(v, (int, float, bool)):
-                    fm_lines.append(f"{k}: {v}")
-                else:
-                    safe_v = str(v).replace('"', '\\"')
-                    fm_lines.append(f'{k}: "{safe_v}"')
-            fm_lines.extend(["---", "", f"- **Source**: `{r.get('slug', '')}` · {r.get('locator', '')}", ""])
-            (rows_dir / f"{rid}.md").write_text("\n".join(fm_lines), encoding="utf-8")
-
         resolved_rows_dir = rows_dir
         folder_rel = (base_out.parent / "rows").as_posix()
         for anc in [resolved_rows_dir] + list(resolved_rows_dir.parents):
@@ -632,7 +630,7 @@ def upsert_verified_row(
             "      - support_verdict\n"
         )
         base_out.parent.mkdir(parents=True, exist_ok=True)
-        base_out.write_text(base_yaml, encoding="utf-8")
+        atomic_write(base_out, base_yaml, base_expected)
 
     return {
         "status": "replaced" if replaced else "inserted",
@@ -675,7 +673,7 @@ def main(argv: list[str] | None = None) -> int:
         spec = json.loads(args.spec.read_text(encoding="utf-8-sig"))
         canvas = build_reading_canvas(spec, workbench_profile=args.workbench)
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(canvas, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write(args.out, json.dumps(canvas, ensure_ascii=False, indent=2) + "\n", "missing")
         print(f"Wrote validated JSON Canvas ({len(canvas['nodes'])} nodes, {len(canvas['edges'])} edges) -> {args.out}")
         return 0
 

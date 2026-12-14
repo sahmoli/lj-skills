@@ -3,7 +3,7 @@
 
 Serves two orthogonal roles without pretending regex keyword scoring is comprehension:
   1. **Primary Mode (`--verify-claims <claims.json>`) — LLM-Extract + Code-Verify Anchor Compiler:**
-     Verifies that every LLM-extracted `verbatim_quote` (>= 5 words) genuinely exists on the cited
+     Verifies that every LLM-extracted `verbatim_quote` genuinely exists on the cited
      page/section of `<slug.md>`, enforces the 2D Epistemic Matrix (`material_state` x `support_verdict`)
      plus 3-Way Discourse Ownership (`prior_work` | `author_measured` | `author_inference`), attaches
      `dataset_fingerprint`, and compiles exact `PDF++` / Markdown jump locators into `rcs.jsonl`.
@@ -19,7 +19,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +32,12 @@ from preflight_work import extract_dataset_fingerprint  # noqa: E402
 from search_local_corpus import parse_frontmatter, split_sections, tokenize_query  # noqa: E402
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
-from evidence_contract import checks, read_checks  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.evidence_contract import checks, read_checks
+from _lj.anchors import locate
+from _lj.store import atomic_write, digest_or_missing
 
-EXTRACTOR_VERSION = "lj-rcs/v5.1"
+EXTRACTOR_VERSION = "lj-rcs/v6"
 VALID_GENRES = ("auto", "paper", "book", "archive", "transcript")
 VALID_MATERIAL_STATES = ("inspected", "missing_si_or_code", "unocred_or_truncated")
 VALID_SUPPORT_VERDICTS = ("verified", "conditional", "underdetermined", "contradicted", "abstain")
@@ -87,18 +89,6 @@ ROLE_COLORS = {
 }
 
 
-def _norm_for_match(text: str) -> str:
-    t = text.replace("\u00ad", "").replace("ﬁ", "fi").replace("ﬂ", "fl")
-    t = re.sub(r"-\s*\n\s*", "", t)
-    return re.sub(r"\s+", " ", t).strip().lower()
-
-
-def _count_words_or_cjk(quote: str) -> int:
-    cjk = len(re.findall(r"[\u4e00-\u9fff]", quote))
-    latin_words = len(re.findall(r"[A-Za-z0-9]+", quote))
-    return latin_words + ((cjk + 1) // 2)
-
-
 _LEGACY_PAGE_HEADING_RE = re.compile(r"(?m)^##\s+Page\s+(\d+)\b[^\n]*")
 
 
@@ -146,36 +136,6 @@ def _infer_discourse_owner(text: str, section: str = "") -> str:
     return "author_measured"
 
 
-def _pdf_page_norm_variants(md_path: Path, pdf_file: str, pno: int) -> tuple[str, ...]:
-    """Fallback block-ordered PDF page texts (checked separately without cross-order concatenation)."""
-    candidates = [md_path.with_suffix(".pdf")]
-    if pdf_file:
-        candidates.append(md_path.parent / Path(pdf_file).name)
-        for anc in md_path.resolve().parents:
-            cand = anc / pdf_file
-            if cand.is_file():
-                candidates.insert(0, cand)
-                break
-    pdf_path = next((c for c in candidates if c.is_file()), None)
-    if pdf_path is None:
-        return ()
-    try:
-        try:
-            import pymupdf as fitz  # type: ignore
-        except ImportError:
-            import fitz  # type: ignore
-        with fitz.open(str(pdf_path)) as doc:
-            if pno < 1 or pno > len(doc):
-                return ()
-            pg = doc[pno - 1]
-            blocks = [b for b in pg.get_text("blocks") if len(b) >= 5 and isinstance(b[4], str)]
-            col_sorted = " ".join(b[4] for b in sorted(blocks, key=lambda b: (int(b[0] // 140), b[1])))
-            raw_txt = pg.get_text("text")
-            return (_norm_for_match(col_sorted), _norm_for_match(raw_txt))
-    except Exception:
-        return ()
-
-
 def verify_and_pack_llm_claims(
     md_path: Path,
     claims: list[dict[str, Any]],
@@ -187,7 +147,7 @@ def verify_and_pack_llm_claims(
     """Deterministically verify LLM-extracted verbatim quotes against primary Markdown pages."""
     buf = md_path.read_bytes()
     digest = sha256_bytes(buf)
-    raw = buf.decode("utf-8", errors="replace")
+    raw = buf.decode("utf-8-sig")
     meta, body = parse_frontmatter(raw)
     slug = meta.get("slug") or md_path.stem
     doi = clean_doi(meta.get("doi"))
@@ -201,14 +161,7 @@ def verify_and_pack_llm_claims(
     })
     ds_fp = extract_dataset_fingerprint(body, meta)
 
-    chunks = _split_anchored_chunks(body)
-    page_norm_map: dict[int, str] = {}
-    for ch in chunks:
-        pno = ch.get("page")
-        if pno is not None:
-            page_norm_map[int(pno)] = page_norm_map.get(int(pno), "") + " " + _norm_for_match(ch.get("text", ""))
-    full_norm = _norm_for_match(body)
-
+    seen_ids = set()
     packed: list[dict[str, Any]] = []
     errors: list[str] = []
 
@@ -216,42 +169,25 @@ def verify_and_pack_llm_claims(
         if not isinstance(cl, dict):
             errors.append(f"claim #{idx}: expected an object")
             continue
-        quote = re.sub(r"\s+", " ", str(cl.get("verbatim_quote") or "")).strip()
-        if _count_words_or_cjk(quote) < 5:
-            errors.append(f"claim #{idx}: verbatim_quote must be >= 5 words (got {quote!r})")
-            continue
-        q_norm = _norm_for_match(quote)
+        quote = cl.get("verbatim_quote")
         page = cl.get("page")
-        if page is not None:
-            if not re.fullmatch(r"[1-9]\d{0,6}", str(page)):
-                errors.append(f"claim #{idx}: invalid page number")
-                continue
-            pno = int(page)
-            pdf_variants = _pdf_page_norm_variants(md_path, pdf_file, pno)
-            if page_norm_map:
-                if pno not in page_norm_map:
-                    errors.append(
-                        f"claim #{idx}: cited page {pno} does not exist in primary text "
-                        f"(anchored pages: {min(page_norm_map)}..{max(page_norm_map)})"
-                    )
-                    continue
-                if q_norm not in page_norm_map[pno] and not any(q_norm in v for v in pdf_variants):
-                    if q_norm in full_norm:
-                        errors.append(f"claim #{idx}: verbatim_quote exists in work but NOT on cited page {pno}: {quote[:80]!r}")
-                    else:
-                        errors.append(f"claim #{idx}: verbatim_quote not found on page {pno} or anywhere in primary text: {quote[:80]!r}")
-                    continue
-            else:
-                if not pdf_variants:
-                    errors.append(
-                        f"claim #{idx}: source lacks PDF page anchors and no readable PDF exists to verify page {pno}; omit `page` or supply anchored Markdown"
-                    )
-                    continue
-                if not any(q_norm in v for v in pdf_variants):
-                    errors.append(f"claim #{idx}: verbatim_quote not found on physical PDF page {pno}: {quote[:80]!r}")
-                    continue
-        elif q_norm not in full_norm:
-            errors.append(f"claim #{idx}: verbatim_quote not found in primary text: {quote[:80]!r}")
+        if isinstance(page, str) and re.fullmatch(r"[1-9]\d{0,6}", page):
+            page = int(page)
+        scope = {k: v for k, v in [("page", page), ("time", cl.get("audio_timecode")),
+                                    ("section", cl.get("section") if page is None and not cl.get("audio_timecode") else None)]
+                 if v is not None and v != ""}
+        if page is not None and type(page) is not int:
+            errors.append(f"claim #{idx}: invalid page number")
+            continue
+        try:
+            anchor = locate(buf, source_id=str(cid), claim_id=cl.get("claim_id"), exact=quote,
+                            prefix=cl.get("prefix", ""), suffix=cl.get("suffix", ""), scope=scope,
+                            expected_sha256=cl.get("md_sha256"))
+        except (ValueError, RuntimeError) as error:
+            reason = str(error)
+            if page and "not found" in reason:
+                reason = f"verbatim_quote NOT on cited page {page}"
+            errors.append(f"claim #{idx}: {reason}")
             continue
 
         mat_state = str(cl.get("material_state") or "").strip()
@@ -281,7 +217,7 @@ def verify_and_pack_llm_claims(
         role_label = ROLE_LABELS[role]
         color = ROLE_COLORS[role]
 
-        loc_type = "pdf-page" if page is not None else "section"
+        loc_type = "pdf-page" if page is not None else "audio-time" if "time" in scope else "section"
         locator = ""
         if page is not None:
             pno = int(page)
@@ -298,7 +234,7 @@ def verify_and_pack_llm_claims(
                 else f"{md_path.name}#page={pno}"
             )
         else:
-            locator = f"{md_path.name}#{cl.get('section') or 'body'}"
+            locator = f"{md_path.name}#{scope.get('time') or scope.get('section') or 'body'}"
 
         denom = str(cl.get("denominator_and_unit") or "unreported_in_source")
         qual = str(cl.get("scope_qualifier") or "unreported_in_chunk")
@@ -318,7 +254,15 @@ def verify_and_pack_llm_claims(
             }
         )
 
+        if anchor["claim_id"] in seen_ids:
+            errors.append(f"claim #{idx}: duplicate claim_id")
+            continue
+        seen_ids.add(anchor["claim_id"])
         packed.append({
+            "anchor": anchor,
+            "claim_id": anchor["claim_id"],
+            "study_cluster_id": cl.get("study_cluster_id"),
+            "role": cl.get("role") or "unknown",
             "schema_version": EXTRACTOR_VERSION,
             "verification_mode": "quote_matched",
             "checks": read_checks(quote, cl),
@@ -425,7 +369,7 @@ def extract_rcs_from_md(
 ) -> list[dict[str, Any]]:
     buf = raw_bytes if raw_bytes is not None else md_path.read_bytes()
     digest = sha256_bytes(buf)
-    raw = buf.decode("utf-8", errors="replace")
+    raw = buf.decode("utf-8-sig")
     meta, body = parse_frontmatter(raw)
     slug = meta.get("slug") or md_path.stem
     doi = clean_doi(meta.get("doi"))
@@ -606,6 +550,9 @@ def main(argv: list[str] | None = None) -> int:
     if not paths:
         ap.error("Provide at least one --md file or --dir directory.")
 
+    expected = digest_or_missing(Path(args.out)) if args.out else "missing"
+    if args.out and Path(args.out).resolve() in {p.resolve() for p in paths + ([args.verify_claims] if args.verify_claims else [])}:
+        ap.error("a source cannot be used as the card output")
     wb = detect_workbench(paths[0], profile=args.workbench, hub_root=args.hub_root)
     profile = wb["profile"]
 
@@ -614,6 +561,8 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--verify-claims requires exactly one valid --md primary file.")
         payload = json.loads(args.verify_claims.read_text(encoding="utf-8"))
         claims_list = payload if isinstance(payload, list) else payload.get("claims", [payload])
+        if not isinstance(claims_list, list) or not claims_list:
+            ap.error("an explicit nonempty list of claims is required")
         all_cards, errs = verify_and_pack_llm_claims(
             paths[0],
             claims_list,
@@ -667,12 +616,9 @@ def main(argv: list[str] | None = None) -> int:
     payload_str = ("\n".join(lines) + "\n") if lines else ""
     if args.out:
         out_p = Path(args.out)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(out_p.parent), delete=False, suffix=".tmp") as tf:
-            tf.write(payload_str)
-            tmp_name = tf.name
-        os.replace(tmp_name, out_p)
-        print(f"Wrote {len(all_cards)} verified evidence card(s) (profile={profile}) -> {out_p}")
+        atomic_write(out_p, payload_str, expected)
+        kind = "quote-matched" if args.verify_claims else "candidate"
+        print(f"Wrote {len(all_cards)} {kind} card(s) (profile={profile}) -> {out_p}")
     else:
         sys.stdout.write(payload_str)
     return 0

@@ -65,6 +65,9 @@ class HardBoundary(unittest.TestCase):
         raw = b"\xef\xbb\xbfTitle\r\n- [ ] " + bytes([96]) + b"item.pdf" + bytes([96]) + b"\r\n  doi:10.9999/a\nEnd"
         doc.write_bytes(raw)
 
+        self.assertFalse(corpus_schema.atomic_check_off_wanted(doc, "item", ""))
+        self.assertEqual(doc.read_bytes(), raw)
+
         def intervening_write(path, data, digest):
             doc.write_bytes(raw + b"\nHuman")
             return store.atomic_write(path, data, digest)

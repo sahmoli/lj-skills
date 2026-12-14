@@ -388,6 +388,8 @@ def atomic_check_off_wanted(note_path: Path, slug: str, doi: str) -> bool:
     lines = raw.splitlines(keepends=True)
     changed = False
     target_doi = clean_doi(doi).lower()
+    if not re.fullmatch(r"10\.\d{4,9}/\S+", target_doi):
+        return False  # A filename alone does not establish identity.
     doi_pat = re.compile(rf"(?<![0-9A-Za-z.-]){re.escape(target_doi)}(?![0-9A-Za-z._/-])", re.I) if target_doi else None
 
     for i, line in enumerate(lines):
@@ -399,7 +401,7 @@ def atomic_check_off_wanted(note_path: Path, slug: str, doi: str) -> bool:
         block = "\n".join(lines[i:end])
         slug_hit = bool(slug and (f"`{slug.lower()}.pdf`" in line.lower() or f"`{slug.lower()}`" in line.lower() or f"**{slug.lower()}.pdf**" in line.lower()))
         doi_hit = bool(doi_pat and doi_pat.search(block))
-        if (doi_hit and (slug_hit or not slug)) or (not target_doi and slug_hit):
+        if doi_hit and (slug_hit or not slug):
             lines[i] = re.sub(r"^(\s*-\s*)\[\s*\]", r"\1[x]", line, count=1)
             changed = True
             break

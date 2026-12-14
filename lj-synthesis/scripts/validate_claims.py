@@ -7,7 +7,7 @@ Checks enforced on every claim packet:
      - Computes unique cluster count when a cluster list or per-source `evidence` mapping is given,
        and FAILS if `n_eff` exceeds unique independent clusters (catching same-cluster multi-carrier laundering).
      - FAILS if a single scalar `study_cluster_id` is paired with `n_eff > 1` (without distinct cluster IDs).
-     - FAILS if `n_eff` exceeds `doc_count` / `len(work_id)`.
+     - Checks study roles separately from document totals.
   2. Counterexample search boundary gate:
      - Requires non-empty, non-placeholder `counterexample_search_bound` (or legacy `counter_search_scope`).
   3. Status enum gate:
@@ -295,13 +295,13 @@ def validate_claim_file(
         for item in evidence_items:
             if isinstance(item, dict):
                 cid = str(item.get("study_cluster_id") or "").strip()
-                role = str(item.get("role") or "confirmatory").strip().lower()
+                role = str(item.get("role") or "unknown").strip().lower()
                 is_exploratory = role in ("hypothesis-generating", "exploratory", "seed", "night-mode")
                 if is_exploratory:
                     exploratory_seed_count += 1
                 if cid:
                     evidence_clusters.append(cid)
-                    if not is_exploratory:
+                    if role in ("confirmatory", "test", "replication"):
                         confirmatory_evidence_clusters.append(cid)
 
     if explicit_cluster_field is None and not evidence_clusters and not legacy_dataset_cluster:
@@ -328,6 +328,13 @@ def validate_claim_file(
     elif isinstance(legacy_dataset_cluster, list):
         declared_clusters = [str(x).strip() for x in legacy_dataset_cluster if str(x).strip()]
 
+    if evidence_items and n_eff and status in ("supported", "contested"):
+        excluded = {str(i.get("study_cluster_id")).strip().lower() for i in evidence_items
+                    if isinstance(i, dict) and str(i.get("role") or "unknown").strip().lower()
+                    not in ("confirmatory", "test", "replication")}
+        eligible = {x.lower() for x in confirmatory_evidence_clusters} - excluded
+        if n_eff > len(eligible):
+            errors.append("n_eff counts unknown, overlapping or exploratory evidence as confirmatory.")
     # Cross-station double-dipping guard: hypothesis-generating seeds cannot count toward confirmatory n_eff
     if exploratory_seed_count > 0 and status in ("supported", "contested") and n_eff is not None:
         if confirmatory_evidence_clusters:
@@ -384,15 +391,18 @@ def validate_claim_file(
                 f"in `evidence`/`sources` ({unique_ev} unique out of {len(evidence_clusters)} records)."
             )
 
-    # Check doc_count / work_id consistency with n_eff
+    # A report may contain several studies, and reports may reuse one sample.
     work_ids = meta.get("work_id") or meta.get("work_ids")
     doc_count = _parse_int(meta.get("doc_count"))
-    if isinstance(work_ids, list) and doc_count is None:
-        doc_count = len(work_ids)
-    if doc_count is not None and n_eff is not None and n_eff > doc_count:
-        errors.append(
-            f"Impossible independent count: `n_eff={n_eff}` exceeds `doc_count={doc_count}`."
-        )
+    if isinstance(work_ids, list):
+        distinct = len(set(str(w).strip() for w in work_ids))
+        if doc_count is not None and doc_count != distinct:
+            errors.append("doc_count disagrees with distinct work IDs")
+        doc_count = distinct
+    if doc_count is not None and doc_count < 0:
+        errors.append("negative doc_count")
+    if n_eff and not evidence_items:
+        warnings.append("Cluster counts are declared only. Verify roles and shared samples before confirmation.")
     if used_legacy_cluster_count and explicit_cluster_field is None and not evidence_clusters:
         warnings.append(
             "Using legacy pilot keys (`dataset_cluster`/`cluster_count`); prefer canonical v4.0 "
