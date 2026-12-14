@@ -1,6 +1,6 @@
 ---
 name: lj-review
-description: "Review a manuscript, decision or venue. 审稿、修回、选刊与投稿规则（原 lj-journal）。"
+description: "Review manuscripts, decisions, venues and calls for papers. 审稿、修回、选刊、投稿规则与专刊征稿 CFP（原 lj-journal）。"
 ---
 
 # What decision could this review change?
@@ -11,4 +11,4 @@ For self-review or an authorized critique, reconstruct the central claim in its 
 
 For revision, map each comment to a decision, evidence and change location. Defend sound choices. Bring the author unresolved trade-offs before promising new work. [Check linked review records](scripts/validate_report.py) only for the legacy report format.
 
-For venue fit, distinguish audience, editorial fit and binding rules. [Journal cards](journals/) are dated leads. Verify the official instructions for the article type and submission stage when permitted. [PDF provenance](scripts/check_guideline_pdf.py) checks an authorized acquisition digest. It cannot certify current rules. Use [the rubric](references/review-rubric.md) for deeper review. Return the decision and evidence still needed.
+For venue fit, ask who would use the result and what the editor could reasonably reject. Compare regular submission with any [special issue](references/venues.md). Query the [offline catalog](scripts/venues.py) and the selected [card](journals/) as dated leads. Keep deadlines, metrics and rule dates separate. When permitted, verify the official call, fees and instructions for this article type and submission stage. [PDF provenance](scripts/check_guideline_pdf.py) checks the acquisition digest. Use [the rubric](references/review-rubric.md) for deeper review. Return the decision and unresolved evidence.

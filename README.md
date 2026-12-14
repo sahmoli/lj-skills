@@ -41,7 +41,7 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 | [lj-analyze](lj-analyze/SKILL.md) | 估计、底账、样本与独立复算核对 |
 | [lj-write](lj-write/SKILL.md) | 稿件、回复信、关键结果绑定与改稿差异 |
 | [lj-cite](lj-cite/SKILL.md) | 引文身份、更新或撤稿、原文支撑与证据上限 |
-| [lj-review](lj-review/SKILL.md) | 自审、获准审稿、修回决策和期刊要求 |
+| [lj-review](lj-review/SKILL.md) | 自审、获准审稿、修回、选刊与[专刊征稿](lj-review/references/venues.md) |
 | [lj-panel](lj-panel/SKILL.md) | 可共享材料的独立交叉核查与证据裁决 |
 | [lj-figure](lj-figure/SKILL.md) | 可选 · 期刊静态图与实际导出检查 |
 | [lj-web](lj-web/SKILL.md) | 可选 · 图解、网页、概念卡和海报 |
@@ -55,6 +55,8 @@ python lj-search/scripts/fetch_audio.py --offline --audio-file talk.mp4 --model 
 python lj-read/scripts/verify_numerics.py --input checks.json --fail-on-discrepancy
 python lj-cite/scripts/verify_claims.py refs.json --confidential --corpus-dir papers --out citations.json
 ```
+
+选刊可离线查询。运行 `python lj-review/scripts/venues.py --journal nature` 定位随包深度卡。另接[本地目录](lj-review/references/venues.md)后，`--catalog venues.json --calls` 可查专刊、跨刊合集及日期。工具不上传稿件，不改写卡片。
 
 ## Workflows
 
