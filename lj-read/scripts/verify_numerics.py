@@ -136,17 +136,39 @@ def gammaincc_reg(a: float, x: float) -> float:
     raise RuntimeError(f"gammaincc continued fraction failed to converge for a={a}, x={x}")
 
 
-def p_from_z(z: float, two_tailed: bool = True) -> float:
-    p_one = 0.5 * math.erfc(abs(z) / math.sqrt(2.0))
-    return min(1.0, 2.0 * p_one) if two_tailed else p_one
+def _tail(two_tailed: bool | None, alternative: str | None) -> str:
+    if two_tailed is not None and type(two_tailed) is not bool:
+        raise ValueError("two_tailed must be boolean")
+    if alternative is None:
+        if two_tailed is False:
+            raise ValueError("a one-sided test requires less or greater")
+        return "two-sided"
+    if alternative not in ("less", "greater", "two-sided"):
+        raise ValueError("unsupported alternative")
+    if two_tailed is not None and two_tailed != (alternative == "two-sided"):
+        raise ValueError("conflicting tail declarations")
+    return alternative
 
 
-def p_from_t(t_val: float, df: float, two_tailed: bool = True) -> float:
-    if df <= 0:
-        raise ValueError("df must be > 0")
+def p_from_z(z: float, two_tailed: bool | None = None, *, alternative: str | None = None) -> float:
+    tail = _tail(two_tailed, alternative)
+    if not math.isfinite(z):
+        raise ValueError("nonfinite statistic")
+    if tail == "two-sided":
+        return math.erfc(abs(z) / math.sqrt(2.0))
+    return 0.5 * math.erfc((z if tail == "greater" else -z) / math.sqrt(2.0))
+
+
+def p_from_t(t_val: float, df: float, two_tailed: bool | None = None, *, alternative: str | None = None) -> float:
+    tail = _tail(two_tailed, alternative)
+    if not math.isfinite(df) or not math.isfinite(t_val) or df <= 0:
+        raise ValueError("require finite t and positive df")
     x = df / (df + t_val * t_val)
-    p_two = betainc_reg(0.5 * df, 0.5, x)
-    return p_two if two_tailed else 0.5 * p_two
+    both = betainc_reg(0.5 * df, 0.5, x)
+    if tail == "two-sided":
+        return both
+    small = 0.5 * both
+    return small if (t_val >= 0) == (tail == "greater") else 1.0 - small
 
 
 def p_from_f(f_val: float, df1: float, df2: float) -> float:
@@ -214,26 +236,45 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
     raw_stat = item["stat_value"]
     stat = float(raw_stat)
     half = _half_ulp(item.get("stat_str", raw_stat))
-    two_tailed = bool(item.get("two_tailed", True))
+    if any(isinstance(item.get(k), bool) for k in ("stat_value", "p_reported", "alpha", "df", "df1", "df2")):
+        raise ValueError("boolean supplied as a number")
+    if kind in ("f", "chi2", "chisq"):
+        if item.get("two_tailed") not in (None, False) or item.get("alternative") not in (None, "greater", "omnibus"):
+            raise ValueError("omnibus test requires the upper tail")
+        tail = "greater"
+    elif item.get("two_tailed") is False and item.get("alternative") is None:
+        return {"check": "statcheck_p", "id": item.get("id", ""), "locator": item.get("locator", ""),
+                "verdict": "abstain_missing_alternative", "gross_significance_flip": None}
+    else:
+        tail = _tail(item.get("two_tailed"), item.get("alternative"))
     alpha = float(item.get("alpha", 0.05))
     p_rep = float(item["p_reported"])
     p_op = str(item.get("p_operator", "=")).strip()  # "=", "<", ">"
     p_half = _half_ulp(item.get("p_str", item["p_reported"]))
 
+    if (not all(math.isfinite(v) for v in (stat, p_rep, alpha, half, p_half))
+            or not 0 <= p_rep <= 1 or not 0 < alpha < 1 or p_op not in ("=", "<", ">")
+            or (kind == "r" and abs(stat) > 1)
+            or (kind in ("f", "chi2", "chisq") and stat < 0)):
+        raise ValueError("invalid statistic, p-value, operator or alpha")
+    for k in ("df", "df1", "df2"):
+        if k in item and (not math.isfinite(float(item[k])) or float(item[k]) <= 0):
+            raise ValueError("invalid degrees of freedom")
+
     def _eval(s: float) -> float:
         if kind == "t":
-            return p_from_t(s, float(item["df"]), two_tailed=two_tailed)
+            return p_from_t(s, float(item["df"]), alternative=tail)
         if kind == "f":
             return p_from_f(max(0.0, s), float(item["df1"]), float(item["df2"]))
         if kind in ("chi2", "chisq"):
             return p_from_chi2(max(0.0, s), float(item["df"]))
         if kind == "z":
-            return p_from_z(s, two_tailed=two_tailed)
+            return p_from_z(s, alternative=tail)
         if kind == "r":
             df = float(item["df"])
             r_clamped = max(-0.9999999, min(0.9999999, s))
             t_eq = r_clamped * math.sqrt(df / max(1e-15, 1.0 - r_clamped * r_clamped))
-            return p_from_t(t_eq, df, two_tailed=two_tailed)
+            return p_from_t(t_eq, df, alternative=tail)
         raise ValueError(f"Unsupported stat_type: {kind!r}")
 
     p_exact = _eval(stat)
@@ -243,7 +284,7 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
         s_lo, s_hi = max(-0.999999, s_lo), min(0.999999, s_hi)
     candidates = [_eval(s_lo), p_exact, _eval(s_hi)]
     if s_lo <= 0.0 <= s_hi and kind in ("t", "z", "r"):
-        candidates.append(1.0)
+        candidates.append(_eval(0.0))
     p_min, p_max = min(candidates), max(candidates)
 
     if p_op == "<":
@@ -255,7 +296,7 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
 
     rep_claims_sig = (p_op == "<" and p_rep <= alpha + 1e-12) or (p_op == "=" and p_rep < alpha - 1e-12)
     rep_claims_nonsig = (p_op == ">" and p_rep >= alpha - 1e-12) or (p_op == "=" and p_rep >= alpha - 1e-12)
-    gross_flip = (rep_claims_sig and p_min >= alpha) or (rep_claims_nonsig and p_max < alpha)
+    gross_flip = not consistent and ((rep_claims_sig and p_min >= alpha) or (rep_claims_nonsig and p_max < alpha))
 
     verdict = "consistent"
     if not consistent:
@@ -266,7 +307,8 @@ def check_stat(item: dict[str, Any]) -> dict[str, Any]:
         "id": item.get("id", ""),
         "locator": item.get("locator", ""),
         "verdict": verdict,
-        "p_recomputed": round(p_exact, 6),
+        "alternative": tail,
+        "p_recomputed": p_exact if 0 < p_exact < 0.000001 else round(p_exact, 6),
         "p_rounding_interval": [round(p_min, 6), round(p_max, 6)],
         "p_reported": f"{p_op} {p_rep}",
         "gross_significance_flip": gross_flip,
@@ -617,10 +659,14 @@ def transduce_estimand(item: dict[str, Any]) -> dict[str, Any]:
     spread_type = str(item.get("spread_type", "SD")).upper().strip()
     if spread_type not in ("SD", "SE"):
         raise ValueError(f"spread_type must be 'SD' or 'SE' (got {spread_type!r})")
-    nt, nc = int(item["n_treatment"]), int(item["n_control"])
+    nt, nc = item["n_treatment"], item["n_control"]
+    if any(type(n) is not int or n < 2 for n in (nt, nc)):
+        raise ValueError("group sizes must be integers >= 2")
     mt, mc = float(item["mean_treatment"]), float(item["mean_control"])
     raw_st = float(item.get("sd_treatment", item.get("spread_treatment")))
     raw_sc = float(item.get("sd_control", item.get("spread_control")))
+    if not all(math.isfinite(v) for v in (mt, mc, raw_st, raw_sc)) or min(raw_st, raw_sc) < 0:
+        raise ValueError("nonfinite means or invalid spread")
     sdt = raw_st * math.sqrt(nt) if spread_type == "SE" else raw_st
     sdc = raw_sc * math.sqrt(nc) if spread_type == "SE" else raw_sc
     df = nt + nc - 2
@@ -639,6 +685,7 @@ def transduce_estimand(item: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "check": "transduce_estimand",
+        "verdict": "computed" if hedges_g is not None or ln_rr is not None else "abstain_undefined",
         "id": item.get("id", ""),
         "estimand": item.get("estimand", ""),
         "cluster_unit": item.get("cluster_unit", "unverified_unit"),
@@ -669,7 +716,7 @@ def run_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     discrepancies = 0
     for idx, item in enumerate(items):
-        kind = str(item.get("check", "")).strip()
+        kind = str(item.get("check", "")).strip() if isinstance(item, dict) else ""
         fn = DISPATCH.get(kind)
         if fn is None:
             results.append({"index": idx, "check": kind, "verdict": "error_unknown_check"})
@@ -684,6 +731,8 @@ def run_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "schema_version": VERIFIER_VERSION,
         "total_checks": len(results),
+        "unverified": sum(r.get("verdict") not in ("consistent", "computed")
+                          and not str(r.get("verdict")).startswith("confirmed_") for r in results),
         "confirmed_discrepancies": discrepancies,
         "results": results,
     }
@@ -705,7 +754,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         ap.error("Provide --input <checks.json|-> or --inline-json '<json>'.")
 
-    items = payload if isinstance(payload, list) else payload.get("checks", [payload])
+    items = payload.get("checks", [payload]) if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        ap.error("expected a list of checks")
     report = run_batch(items)
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.out:
@@ -714,6 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     print(rendered, end="")
     if args.fail_on_discrepancy and report["confirmed_discrepancies"] > 0:
         return 1
+    if args.fail_on_discrepancy and (report["unverified"] or not items):
+        return 11
     return 0
 
 

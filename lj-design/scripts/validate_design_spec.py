@@ -21,15 +21,20 @@ REQUIRED_KEYS = (
 
 def validate_spec(data: dict) -> list[str]:
     errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["design must be a JSON object"]
+    if data.get("schema_version") != "lj-design-spec/v3":
+        errors.append("unsupported schema_version (expected lj-design-spec/v3)")
     for k in REQUIRED_KEYS:
         if k not in data:
             errors.append(f"missing required key `{k}`")
     if data.get("stage") not in ("exploratory", "confirmatory"):
         errors.append("`stage` must be 'exploratory' or 'confirmatory'")
     for sk in ("estimand", "cluster_unit", "hypothesis_primary", "hypothesis_rival", "decisive_contrast"):
-        if not str(data.get(sk) or "").strip():
+        if not isinstance(data.get(sk), str) or not data[sk].strip():
             errors.append(f"`{sk}` must be non-empty")
-    if not isinstance(data.get("forbidden_circular_covariates"), list):
+    forbidden = data.get("forbidden_circular_covariates")
+    if not isinstance(forbidden, list) or any(not isinstance(v, str) or not v.strip() for v in forbidden):
         errors.append("`forbidden_circular_covariates` must be a list of strings (empty list allowed if none)")
     return errors
 

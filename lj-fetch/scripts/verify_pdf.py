@@ -27,6 +27,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -165,6 +166,7 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
         if n_pages > 4:
             info["tail_top"] = (doc[-1].get_text("text") or "")[:600]
         head = "\n".join(chunks)
+        info["metadata_dois"] = [clean_doi(m.group()) for m in DOI_RE.finditer(meta_doi_str)]
         extracted_chars = len(re.sub(r"\s+", "", head))
         # Fast 1-2 page local RapidOCR probe for scanned classic PDFs with 0 embedded text
         if extracted_chars < 80 and n_pages >= 2:
@@ -273,6 +275,11 @@ def validate(
         return result
 
     head_info = extract_pdf_head_info(pdf)
+    # A previous stream receipt does not authenticate a later file at that path.
+    with pdf.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != facts.sha256:
+            result["reason"] = "pdf-changed-after-scan"
+            return result
     if head_info["error"]:
         result["reason"] = head_info["error"]
         return result
@@ -323,11 +330,13 @@ def validate(
 
     hn = normalize_text(head_raw + " " + head_info["pdf_title_meta"])
     target_doi = clean_doi(doi)
-    if target_doi:
-        det_lower = {d.lower() for d in head_info["detected_dois"]}
-        dehyph = re.sub(r"-\s*\n\s*", "-", head_raw + " " + head_info["pdf_title_meta"])
-        exact_pat = re.compile(rf"(?<![0-9A-Za-z./-]){re.escape(target_doi)}(?![0-9A-Za-z._/-])", re.I)
-        result["doi_found"] = (target_doi.lower() in det_lower) or bool(exact_pat.search(dehyph))
+    # Never use a bibliography or a title-overlap score as DOI identity.
+    header = re.split(r"(?im)^\s*(?:references|bibliography|literature cited)\b", first_top, 1)[0]
+    header = re.sub(r"-\s*\n\s*", "-", header)
+    primary = {clean_doi(m.group()).lower() for m in DOI_RE.finditer(header)}
+    primary.update(d.lower() for d in head_info.get("metadata_dois", ()) if d)
+    result["primary_dois"] = sorted(primary)
+    result["doi_found"] = bool(target_doi and target_doi.lower() in primary)
 
     toks = title_tokens(title)
     coverage: float | None = None
@@ -349,31 +358,20 @@ def validate(
         result["reason"] = "possible-correction-notice (correction/erratum header detected on page 1)"
         return result
 
-    has_expectations = bool(target_doi or toks or surname)
-    if not has_expectations:
-        role = classify_role(first_top, head_raw, head_info["tail_top"], pages, title)
-        result["role"] = role
-        if role == "peer_review":
-            result["ok"] = False
-            result["status"] = "verified-review"
-            result["reason"] = "standalone-peer-review (no metadata supplied)"
-            return result
-        result["ok"] = role != "supplement"
-        result["status"] = "verified-si" if role == "supplement" else "verified"
-        result["reason"] = "standalone-supplement (no metadata supplied)" if role == "supplement" else "ok (structure-only; no metadata supplied)"
+    role = classify_role(first_top, head_raw, head_info["tail_top"], pages, title)
+    result["role"] = role
+    if not (target_doi or toks or surname):
+        result.update(status="needs-review", reason="structure-only (no independent identity supplied)")
         return result
+    if target_doi and primary != {target_doi.lower()}:
+        result.update(status="needs-review" if not primary or result["doi_found"] else "rejected",
+                      reason="missing or conflicting primary DOI")
+        return result
+    doi_pass = result["doi_found"] and (coverage is None or coverage >= 0.55)
+    metadata_pass = (not target_doi and not primary and coverage is not None and coverage >= 0.90
+                     and result["author_found"] and result["year_found"] and len(toks) >= 3)
 
-    doi_pass = result["doi_found"] and (coverage is None or coverage >= 0.35)
-    title_pass = coverage is not None and coverage >= 0.55
-    author_year_pass = (
-        result["author_found"]
-        and result["year_found"]
-        and (coverage is None or coverage >= 0.35)
-    )
-
-    if doi_pass or title_pass or author_year_pass:
-        role = classify_role(first_top, head_raw, head_info["tail_top"], pages, title)
-        result["role"] = role
+    if doi_pass or metadata_pass:
         if role == "peer_review":
             result["ok"] = False
             result["status"] = "verified-review"

@@ -42,7 +42,7 @@ class Correctness(unittest.TestCase):
             root = Path(temp)
             md = root / "source.md"
             md.write_text("A version", encoding="utf8")
-            args = ["--md", str(md), "--out-dir", str(root / "out"), "--question", "which?"]
+            args = ["--allow-agent", "--privacy", "published", "--map-model", "fixture", "--md", str(md), "--out-dir", str(root / "out"), "--question", "which?"]
             response = dict(ok=True, status="ok", text="a map", error="", elapsed_sec=0)
             with patch.object(batch, "run_agy_prompt", return_value=response):
                 self.assertEqual(batch.main(args), 0)

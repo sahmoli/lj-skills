@@ -68,12 +68,7 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from file_cas import atomic_write, sha256_file  # noqa: E402
 
 
 def clean_doi(doi: str | None) -> str:
@@ -387,8 +382,10 @@ def atomic_check_off_wanted(note_path: Path, slug: str, doi: str) -> bool:
     """Atomically mark `- [ ]` -> `- [x]` for an exact verified DOI/slug match."""
     if not note_path.is_file():
         return False
-    raw = note_path.read_text(encoding="utf-8-sig", errors="replace")
-    lines = raw.splitlines()
+    original = note_path.read_bytes()
+    expected = hashlib.sha256(original).hexdigest()
+    raw = original.decode("utf-8-sig")
+    lines = raw.splitlines(keepends=True)
     changed = False
     target_doi = clean_doi(doi).lower()
     doi_pat = re.compile(rf"(?<![0-9A-Za-z.-]){re.escape(target_doi)}(?![0-9A-Za-z._/-])", re.I) if target_doi else None
@@ -410,9 +407,8 @@ def atomic_check_off_wanted(note_path: Path, slug: str, doi: str) -> bool:
     if not changed:
         return False
 
-    tmp = note_path.with_suffix(note_path.suffix + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(tmp, note_path)
+    prefix = b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b""
+    atomic_write(note_path, prefix + "".join(lines).encode("utf-8"), expected)
     return True
 
 

@@ -31,7 +31,8 @@ PUBMED = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 ARXIV = "https://export.arxiv.org/api/query"
 DATACITE = "https://api.datacite.org/dois"
 
-from corpus_schema import extract_arxiv_id
+from corpus_schema import clean_doi, extract_arxiv_id
+from file_cas import atomic_write, digest_or_missing
 
 
 def _now() -> str:
@@ -52,16 +53,28 @@ def _load_cache(cache_dir: Path | None, service: str, url: str):
     path = _cache_path(cache_dir, service, url)
     if not path.is_file():
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        cached = json.loads(path.read_bytes())
+    except (ValueError, OSError):
+        return None
+    if (not isinstance(cached, dict) or cached.get("service") != service
+            or cached.get("url", url) != url or cached.get("http_status") != 200
+            or cached.get("body") is None or cached.get("error")):
+        return None
+    return cached
 
 
 def _save_cache(cache_dir: Path | None, service: str, url: str, payload: dict) -> None:
     if cache_dir is None:
         return
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    _cache_path(cache_dir, service, url).write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    if payload.get("error") or payload.get("http_status") != 200:
+        return
+    target = _cache_path(cache_dir, service, url)
+    public = {k: v for k, v in payload.items() if k != "url"}
+    try:
+        atomic_write(target, json.dumps(public, ensure_ascii=False), digest_or_missing(target))
+    except RuntimeError:
+        pass  # Cache races cannot change this invocation's evidence.
 
 
 def _fetch(url: str, timeout: float = 20.0, expect_xml: bool = False) -> tuple[int | None, dict | str | None, str | None]:
@@ -248,10 +261,9 @@ def _match_from_openalex(item: dict) -> dict:
     integ = _openalex_integrity(item)
     oa = item.get("open_access") or {}
     ids = item.get("ids") or {}
-    has_indep = bool(ids.get("pmid") or ids.get("pmcid") or oa.get("oa_url"))
     return {
         "service": "openalex",
-        "registry_lineage": "openalex+pubmed/oa" if has_indep else "openalex(crossref-derived)",
+        "registry_lineage": "openalex(aggregator)",
         "doi": (item.get("doi") or "").replace("https://doi.org/", "") or None,
         "openalex_id": item.get("id"),
         "pmid": (ids.get("pmid") or "").replace("https://pubmed.ncbi.nlm.nih.gov/", "") or None,
@@ -298,7 +310,7 @@ def _arxiv_items(body) -> list[dict]:
         items.append({
             "service": "arxiv",
             "registry_lineage": "arxiv",
-            "doi": pub_doi or (f"10.48550/arXiv.{clean_aid}" if clean_aid else None),
+            "doi": f"10.48550/arXiv.{clean_aid}" if clean_aid else None,
             "arxiv_id": aid,
             "title": title,
             "authors": [a for a in authors if a],
@@ -306,7 +318,7 @@ def _arxiv_items(body) -> list[dict]:
             "venue": journal_ref or "arXiv",
             "oa_url": f"https://arxiv.org/pdf/{aid}.pdf" if aid else None,
             "is_retracted": False,
-            "work_type": "preprint" if not pub_doi else "journal-article",
+            "work_type": "preprint",
             "published_doi": pub_doi,
             "integrity_signals": signals,
         })
@@ -383,11 +395,63 @@ def _openalex_items(body):
     return list(body.get("results") or [])
 
 
-def _pubmed_items(body):
-    if not isinstance(body, dict):
-        return []
-    result = body.get("esearchresult") or {}
-    return [{"pmid": pmid} for pmid in result.get("idlist") or []]
+def _pubmed_items(body, requested):
+    """An ESearch hit is a lead. Only metadata returned for that UID counts."""
+    result = body.get("result") if isinstance(body, dict) else None
+    if not isinstance(result, dict):
+        return
+    for uid in requested:
+        row = result.get(uid)
+        if not isinstance(row, dict) or str(row.get("uid")) != uid or not row.get("title"):
+            continue
+        dois = {clean_doi(a.get("value")).lower() for a in row.get("articleids") or []
+                if a.get("idtype") == "doi" and a.get("value")}
+        if len(dois) > 1:
+            continue
+        types = {_norm(kind) for kind in row.get("pubtype", [])}
+        yield {
+            "service": "pubmed", "registry_lineage": "pubmed", "pmid": uid,
+            "doi": next(iter(dois), None), "title": row["title"],
+            "authors": [a["name"] for a in row.get("authors") or [] if a.get("name")],
+            "year": str(row.get("pubdate") or "")[:4], "venue": row.get("source"),
+            "is_retracted": "retracted publication" in types, "integrity_signals": [],
+        }
+
+
+def _doi(row):
+    value = clean_doi(row.get("doi")).lower()
+    return value if re.fullmatch(r"10\.\d{4,9}/\S+", value) else ""
+
+
+def _identity(ref, record):
+    """Only exact identifiers resolve automatically. Titles rank candidates."""
+    doi, aid = _doi(ref), _norm(ref.get("arxiv_id"))
+    if ref.get("doi") and (not doi or doi != _doi(record)):
+        return False
+    if aid:
+        observed = _norm(record.get("arxiv_id"))
+        if not re.search(r"v\d+$", aid):
+            observed = re.sub(r"v\d+$", "", observed)
+        if observed != aid:
+            return False
+    if not record.get("title") or not (doi or aid):
+        return False
+    title = _norm(ref.get("title")).rstrip(".")
+    actual = _norm(record["title"]).rstrip(".")
+    if title and title != actual:
+        return False
+    return True
+
+
+def _same_record(best, row):
+    if best is row:
+        return True
+    for key in ("doi", "arxiv_id", "pmid"):
+        a, b = (_doi(best), _doi(row)) if key == "doi" else (_norm(best.get(key)), _norm(row.get(key)))
+        if a and b and a != b:
+            return False
+    return bool((_doi(best) and _doi(best) == _doi(row)) or
+                any(best.get(k) and best.get(k) == row.get(k) for k in ("pmid", "arxiv_id")))
 
 
 def parse_text_refs(text: str) -> list[dict]:
@@ -412,7 +476,7 @@ def parse_text_refs(text: str) -> list[dict]:
             "arxiv_id": arxiv_id,
             "author": author,
             "year": year,
-            "title": line,
+            "title": None if doi or arxiv_id else line,
         })
     return refs
 
@@ -427,8 +491,6 @@ def _summarize_integrity(candidates: list[dict], best: dict | None) -> dict:
             "registry_agreement": "none",
             "signals": [],
         }
-    best_doi = _norm(best.get("doi"))
-    best_title = _norm(best.get("title"))
     is_retracted = bool(best.get("is_retracted"))
     signals: list[str] = list(best.get("integrity_signals") or [])
     published_doi = best.get("published_doi")
@@ -436,21 +498,10 @@ def _summarize_integrity(candidates: list[dict], best: dict | None) -> dict:
     indep_roots: set[str] = set()
 
     for c in candidates:
-        same_doi = best_doi and _norm(c.get("doi")) == best_doi
-        same_title = best_title and _norm(c.get("title")) == best_title
-        same_pmid = c.get("service") == "pubmed" and c.get("pmid")
-        if same_doi or same_title or same_pmid:
+        if _same_record(best, c):
             svc = c.get("service")
-            lin = c.get("registry_lineage") or svc
             if svc in ("crossref", "pubmed", "arxiv", "datacite"):
                 indep_roots.add(svc)
-            elif svc == "openalex":
-                if c.get("pmid"):
-                    indep_roots.add("pubmed")
-                if not indep_roots:
-                    indep_roots.add("openalex")
-                elif "crossref" in indep_roots and lin == "openalex+pubmed/oa":
-                    indep_roots.add("openalex_oa")
             if c.get("is_retracted"):
                 is_retracted = True
             for sig in c.get("integrity_signals") or []:
@@ -459,6 +510,8 @@ def _summarize_integrity(candidates: list[dict], best: dict | None) -> dict:
             if not published_doi and c.get("published_doi"):
                 published_doi = c["published_doi"]
 
+    if not indep_roots and best.get("service") == "openalex":
+        indep_roots.add("openalex")
     if is_retracted:
         status = "retracted"
     elif any("update-to" in s or "is-updated-by" in s or "correction" in s or "concern" in s for s in signals):
@@ -490,8 +543,8 @@ def resolve_one(
     min_interval: float,
     last_request: list[float],
 ) -> dict:
-    doi = (ref.get("doi") or "").replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
-    arxiv_id = ref.get("arxiv_id") or extract_arxiv_id(doi) or extract_arxiv_id(ref.get("title"))
+    doi = clean_doi(ref.get("doi"))
+    arxiv_id = ref.get("arxiv_id") or extract_arxiv_id(doi) or (not doi and extract_arxiv_id(ref.get("title")))
     if arxiv_id and not ref.get("arxiv_id"):
         ref = {**ref, "arxiv_id": arxiv_id}
     bibliographic = " ".join(str(ref.get(key) or "") for key in ("author", "year", "title")).strip()
@@ -502,9 +555,10 @@ def resolve_one(
         result = query_service(service, url, cache_dir, cache_only, min_interval, last_request, expect_xml=expect_xml)
         queries.append({
             "service": service,
-            "url": url,
             "http_status": result.get("http_status"),
-            "error": result.get("error"),
+            "error": "unavailable" if result.get("error") else None,
+            "cached": bool(result.get("from_cache")),
+            "fetched_at": result.get("fetched_at"),
         })
         if result.get("http_status") == 200:
             for item in extractor(result.get("body")):
@@ -512,23 +566,11 @@ def resolve_one(
                     match = _match_from_crossref(item)
                 elif service == "openalex":
                     match = _match_from_openalex(item)
-                elif service in ("arxiv", "datacite"):
-                    match = item
                 else:
-                    match = {
-                        "service": "pubmed",
-                        "registry_lineage": "pubmed",
-                        "doi": doi or None,
-                        "title": ref.get("title"),
-                        "authors": [ref.get("author")] if ref.get("author") else [],
-                        "year": ref.get("year"),
-                        "venue": None,
-                        "pmid": item.get("pmid"),
-                        "is_retracted": False,
-                        "integrity_signals": [],
-                    }
+                    match = item
                 match["match_score"] = _score(ref, match)
                 candidates.append(match)
+            return result.get("body")
 
     params = {"mailto": mailto} if mailto else {}
     if "crossref" in services:
@@ -553,10 +595,19 @@ def resolve_one(
         if mailto:
             query["email"] = mailto
             query["tool"] = "lj-skills"
-        add("pubmed", f"{PUBMED}/esearch.fcgi?{urllib.parse.urlencode(query)}", _pubmed_items)
+        hits = add("pubmed", f"{PUBMED}/esearch.fcgi?{urllib.parse.urlencode(query)}", lambda _: ())
+        found = hits.get("esearchresult") if isinstance(hits, dict) else None
+        if isinstance(found, dict) and isinstance(found.get("idlist"), list):
+            ids = [str(i) for i in found["idlist"] if re.fullmatch(r"[1-9][0-9]{0,9}", str(i))][:3]
+            if ids:
+                lookup = {"db": "pubmed", "id": ",".join(ids), "retmode": "json"}
+                if mailto:
+                    lookup.update(email=mailto, tool="lj-skills")
+                add("pubmed", f"{PUBMED}/esummary.fcgi?{urllib.parse.urlencode(lookup)}",
+                    lambda body: _pubmed_items(body, ids))
     if "arxiv" in services and (arxiv_id or (not doi and ref.get("title"))):
         if arxiv_id:
-            clean_aid = re.sub(r"v\d+$", "", arxiv_id)
+            clean_aid = arxiv_id
             add("arxiv", f"{ARXIV}?id_list={urllib.parse.quote(clean_aid)}", _arxiv_items, expect_xml=True)
         else:
             q = urllib.parse.quote(f'ti:"{ref.get("title", "")[:120]}"')
@@ -564,24 +615,27 @@ def resolve_one(
     if "datacite" in services and doi:
         add("datacite", f"{DATACITE}/{urllib.parse.quote(doi, safe='')}", _datacite_items)
 
-    best = max(candidates, key=lambda item: item.get("match_score", 0), default=None)
+    eligible = [item for item in candidates if _identity(ref, item)]
+    best = max(eligible or candidates, key=lambda item: item.get("match_score", 0), default=None)
     reachable = [row for row in queries if row["http_status"] is not None]
     ok_empty = [row for row in reachable if row["http_status"] in (200, 404)]
     unreachable = [row for row in queries if row["http_status"] is None or (row["http_status"] >= 500)]
-    if best and best.get("match_score", 0) >= 0.2:
+    if eligible:
         verdict = "resolved"
-    elif unreachable and not (best and best.get("match_score", 0) >= 0.2):
+    elif best:
+        verdict = "identity-conflict" if doi or arxiv_id else "candidate"
+    elif unreachable:
         verdict = "api-unreachable"
     elif ok_empty:
         verdict = "no-match"
     else:
         verdict = "api-unreachable"
 
-    integrity = _summarize_integrity(candidates, best)
+    integrity = _summarize_integrity(candidates, best if eligible else None)
 
     return {
         "id": ref.get("id"),
-        "input": {key: ref.get(key) for key in ("doi", "arxiv_id", "author", "year", "title", "claim")},
+        "input": {key: ref.get(key) for key in ("doi", "arxiv_id", "author", "year", "title")},
         "queries": queries,
         "best_match": best,
         "integrity": integrity,
@@ -612,7 +666,7 @@ def render_bibtex(ledger: list[dict]) -> str:
 
         wtype = (m.get("work_type") or "").lower()
         bib_type = "misc" if "preprint" in wtype or "dataset" in wtype else ("book" if "book" in wtype else "article")
-        doi = integ.get("published_doi") or m.get("doi") or ""
+        doi = m.get("doi") or ""
         fields = [
             ("title", m.get("title") or ""),
             ("author", " and ".join(authors)),
@@ -644,7 +698,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache")
     parser.add_argument("--mailto")
     parser.add_argument("--services", default="crossref,openalex,pubmed,arxiv")
-    parser.add_argument("--from-cache-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--from-cache-only", action="store_true")
+    mode.add_argument("--online", action="store_true", help="Explicit public registry access (offline by default)")
     parser.add_argument("--min-interval", type=float, default=1.0)
     args = parser.parse_args(argv)
 
@@ -657,20 +713,30 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("provide refs.json or --from-text")
 
+    if any(not isinstance(r, dict) for r in refs):
+        parser.error("each reference must be an object")
+    if args.online and any(r.get("privacy", "published") not in ("published", "public-candidate")
+                           or r.get("confidential") for r in refs):
+        return 13
+    outputs = [Path(args.out)] + ([Path(args.bibtex_out)] if args.bibtex_out else [])
+    if (len({o.resolve() for o in outputs}) != len(outputs)
+            or Path(args.from_text or args.refs).resolve() in {o.resolve() for o in outputs}):
+        parser.error("input and output files must be distinct")
+    expected = {o: digest_or_missing(o) for o in outputs}
     services = [name.strip() for name in args.services.split(",") if name.strip()]
     cache_dir = Path(args.cache) if args.cache else None
     last_request = [0.0]
     ledger = [
-        resolve_one(ref, services, args.mailto, cache_dir, args.from_cache_only, args.min_interval, last_request)
+        resolve_one(ref, services, args.mailto, cache_dir, not args.online, args.min_interval, last_request)
         for ref in refs
     ]
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(ledger, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write(out_p, json.dumps(ledger, ensure_ascii=False, indent=2) + "\n", expected[out_p])
     if args.bibtex_out:
         bib_p = Path(args.bibtex_out)
         bib_p.parent.mkdir(parents=True, exist_ok=True)
-        bib_p.write_text(render_bibtex(ledger), encoding="utf-8")
+        atomic_write(bib_p, render_bibtex(ledger), expected[bib_p])
     retracted = sum(1 for r in ledger if r.get("integrity", {}).get("is_retracted"))
     print(f"wrote {len(ledger)} records to {args.out} (retracted={retracted})")
     return 0

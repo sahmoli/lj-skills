@@ -182,9 +182,10 @@ class FetchV4RegressionTests(unittest.TestCase):
                 },
             ]), encoding="utf-8")
 
+            # Recovery must verify the repository copy's identity independently.
             persson_pdf = make_pdf_bytes([
                 "Paying for an Endangered Predator Leads to Population Recovery\n"
-                "Jens Persson, Geir Rune Rauset, Guillaume Chapron (2015)\n"
+                "Jens Persson, Geir Rune Rauset, Guillaume Chapron (2015)\nDOI: 10.1111/conl.12171\n"
                 "Abstract\nConservation performance payments increased wolverine reproductions."
             ])
             khoro_rev_pdf = make_pdf_bytes([

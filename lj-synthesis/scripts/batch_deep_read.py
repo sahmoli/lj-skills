@@ -30,6 +30,7 @@ for _p in (str(SHARED_DIR), str(SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from file_cas import atomic_write, render_revision
 from cli_runner import log_stage_telemetry, run_agy_prompt  # noqa: E402
 from verify_synthesis import extract_lock_section, splice_lock_section  # noqa: E402
@@ -150,12 +151,15 @@ def collect_source_files(
     dir_path: Path | None = None,
     manifest_path: Path | None = None,
     raw_root: Path | None = None,
+    for_agent: bool = False,
 ) -> list[Path]:
     """Resolve deduplicated source `.md` files from explicit paths, directory scan, and/or manifest."""
     found: list[Path] = []
     seen: set[str] = set()
 
-    def _add(p: Path) -> None:
+    def _add(p: Path, within: Path | None = None) -> None:
+        if for_agent and (p.is_symlink() or (within and not p.resolve().is_relative_to(within.resolve()))):
+            raise PermissionError("source outside approved scope")
         if not p.is_file():
             return
         rp = p.resolve()
@@ -172,11 +176,23 @@ def collect_source_files(
             nm = cand.name.lower()
             if nm.startswith("_") or nm.startswith(SKIP_PREFIXES) or SKIP_SEED_RE.match(nm):
                 continue
-            _add(cand)
+            _add(cand, dir_path)
 
     if manifest_path and manifest_path.is_file():
         data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         items = data.get("items", data) if isinstance(data, dict) else data
+        if for_agent:
+            from _lj.policy import check_agent_source
+            if not isinstance(items, list):
+                raise PermissionError("invalid manifest")
+            for row in ([data] if isinstance(data, dict) else []) + items:
+                if not isinstance(row, dict):
+                    raise PermissionError("invalid source")
+                fields = ("privacy", "processor", "permitted_processor", "allowed_processor", "processing",
+                          "local_only", "confidential", "allow_external", "tdm_scope")
+                header = [f"{k}: {v}" for k, v in row.items() if k.lower().replace("-", "_") in fields]
+                if header:
+                    check_agent_source("---\n" + "\n".join(header) + "\n---")
         search_roots: list[Path] = []
         base_root = raw_root.resolve() if raw_root else manifest_path.resolve().parent
         for cand_root in (base_root, base_root / "papers", base_root / "books", base_root / "media", base_root / "transcripts"):
@@ -190,21 +206,24 @@ def collect_source_files(
                     val = it.get(key)
                     if isinstance(val, str) and val.strip():
                         vp = Path(val.strip())
-                        _add(vp if vp.is_absolute() else base_root / vp)
+                        _add(vp if vp.is_absolute() else base_root / vp, base_root)
                 slug = str(it.get("slug") or "").strip()
                 if slug:
                     for rt in search_roots:
-                        _add(rt / f"{slug}.md")
+                        _add(rt / f"{slug}.md", base_root)
     return found
 
 
-def pack_sources_into_batches(md_files: list[Path], batch_chars: int = 120000) -> list[list[dict[str, Any]]]:
+def pack_sources_into_batches(md_files: list[Path], batch_chars: int = 120000, *, for_agent: bool = False) -> list[list[dict[str, Any]]]:
     """Read each source once, split oversized works cleanly, and pack sequentially up to `batch_chars`."""
     chunks: list[dict[str, Any]] = []
     for path in sorted(md_files, key=lambda p: p.name.lower()):
         raw_bytes = path.read_bytes()
         sha = hashlib.sha256(raw_bytes).hexdigest()
-        text = raw_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        text = raw_bytes.decode("utf-8-sig").replace("\r\n", "\n")
+        if for_agent:
+            from _lj.policy import check_agent_source
+            check_agent_source(text)
         header_prefix = _extract_compact_header(text)
         parts = split_large_source(text, batch_chars, header_prefix=header_prefix)
         total = len(parts)
@@ -243,9 +262,11 @@ def compute_batch_fingerprint(
     scope: str,
     map_model: str,
     prompt_version: str = PROMPT_VERSION,
+    privacy: str = "lab-internal",
 ) -> str:
     payload = {
         "prompt_version": prompt_version,
+        "privacy": privacy,
         "map_model": map_model,
         "question": question,
         "scope": scope,
@@ -264,9 +285,6 @@ def build_map_prompt(batch: list[dict[str, Any]], *, question: str, scope: str, 
     corpus_block = "\n\n".join(src_blocks)
     return (
         "Read-only research extraction task. Output ONLY Markdown notes for this batch.\n"
-        f"Batch ID: {batch_id}\n"
-        f"Core Research Question: {question}\n"
-        f"{scope_line}\n"
         "Strict Methodological Rules (`lj-synthesis` v4.0 First-Principles Spine & Anti-Trivia):\n"
         "1. Read EVERY source chunk carefully. Do NOT blend findings from separate works.\n"
         "2. Tag each work's genre explicitly (`[实证论文]` / `[综述]` / `[专著]` / `[纪实长文]` / `[亲历播客]` / `[预印本]`) AND its ecological validity (`high-validity expert/field/archival` vs `low-validity toy/classroom/widget`).\n"
@@ -276,6 +294,7 @@ def build_map_prompt(batch: list[dict[str, Any]], *, question: str, scope: str, 
         "6. Anchor EVERY specific claim to verbatim page/timecode markers present in the text (e.g., `p.5` from `<!-- pdf-p0005 -->`, `t00:14:22` from `<!-- audio-t00:14:22 -->`, or section heading for JATS). Never invent page numbers or links.\n"
         "7. Plain Clarity (`浅白明晰 · 零黑话`): explain clearly who measured what, where, what surprised them, and where the claim breaks.\n\n"
         "Required Output Structure (Markdown):\n"
+        f"Core Research Question: {question}\n{scope_line}\nBatch ID: {batch_id}\n"
         f"## {batch_id} · 精读摘记\n"
         "For each source chunk in this batch:\n"
         "### <Source Filename & Title> — [体裁标签 | 效度层级]\n"
@@ -431,33 +450,60 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", required=True, type=Path, help="Output directory for batch-notes/, batch-index.json, _telemetry.jsonl")
     ap.add_argument("--reduce-out", type=Path, default=None, help="Optional target dossier.md path to trigger Reduce synthesis")
     ap.add_argument("--batch-chars", type=int, default=120000, help="Max character budget per Map batch (default: 120000)")
-    ap.add_argument("--map-model", default=os.environ.get("LJ_MODEL_FAST", "gemini-2.5-flash"), help="Model ID for Map batches ($LJ_MODEL_FAST)")
-    ap.add_argument("--reduce-model", default=os.environ.get("LJ_MODEL_REASONING", "gemini-2.5-pro"), help="Model ID for Reduce synthesis ($LJ_MODEL_REASONING)")
+    ap.add_argument("--map-model", default=os.environ.get("LJ_MODEL_FAST", ""), help="Model ID for Map batches ($LJ_MODEL_FAST)")
+    ap.add_argument("--reduce-model", default=os.environ.get("LJ_MODEL_REASONING", ""), help="Model ID for Reduce synthesis ($LJ_MODEL_REASONING)")
     ap.add_argument("--workers", type=int, default=3, help="Max concurrent Map workers (default: 3)")
     ap.add_argument("--timeout", type=int, default=240, help="Per-call timeout in seconds (default: 240)")
     ap.add_argument("--no-incremental", action="store_true", help="Ignore cached batch-index.json and re-read all batches")
     ap.add_argument("--privacy", choices=["private", "lab-internal", "public-candidate", "published"], default="lab-internal")
+    ap.add_argument("--allow-agent", action="store_true",
+                    help="Authorize the configured agent for this public input and question only")
+    ap.add_argument("--expect-reduce-sha256", help="Required to replace an existing reviewed dossier")
     ap.add_argument("--dry-run", action="store_true", help="Pack batches and report cache plan without calling external agent CLI")
     ap.add_argument("--json", action="store_true", help="Emit JSON summary on stdout")
     args = ap.parse_args(argv)
 
-    if args.reduce_out is not None:
+    if not args.dry_run and (not args.allow_agent or args.privacy not in {"public-candidate", "published"}):
+        print("denied: agent execution requires public input and explicit permission", file=sys.stderr)
+        return 13
+    original = None
+    if args.reduce_out is not None and not args.dry_run:
+        if args.reduce_out.is_symlink():
+            print("denied: redirected dossier", file=sys.stderr)
+            return 13
+        if args.reduce_out.exists():
+            if not args.expect_reduce_sha256:
+                print("CAS 409: existing dossier requires a reviewed digest", file=sys.stderr)
+                return 49
+            original = args.reduce_out.read_bytes()
+        before = hashlib.sha256(original).hexdigest() if original is not None else "missing"
+        if args.expect_reduce_sha256 and args.expect_reduce_sha256 != before:
+            print("CAS 409: dossier changed", file=sys.stderr)
+            return 49
         norm_reduce = args.reduce_out.resolve().as_posix().lower()
         if "/20_wiki/" in norm_reduce:
             print("[FAIL] Cleanroom violation: --reduce-out cannot write inside `20_wiki/`.", file=sys.stderr)
             return 2
 
-    md_files = collect_source_files(
-        md_paths=args.md,
-        dir_path=args.dir,
-        manifest_path=args.manifest,
-        raw_root=args.raw_root,
-    )
+    try:
+        md_files = collect_source_files(md_paths=args.md, dir_path=args.dir, manifest_path=args.manifest,
+                                        raw_root=args.raw_root, for_agent=not args.dry_run)
+    except (PermissionError, ValueError):
+        print("denied: restricted or ambiguous source list", file=sys.stderr)
+        return 13
     if not md_files:
         print("[FAIL] No readable source .md files found.", file=sys.stderr)
         return 1
 
-    batches = pack_sources_into_batches(md_files, batch_chars=max(1000, int(args.batch_chars)))
+    if not args.dry_run and (not args.map_model or (args.reduce_out and not args.reduce_model)):
+        print("blocked: choose a map model and, for reduction, a reduce model", file=sys.stderr)
+        return 12
+    try:
+        batches = pack_sources_into_batches(md_files, batch_chars=max(1000, int(args.batch_chars)),
+                                           for_agent=not args.dry_run)
+    except PermissionError:
+        print("denied: a source is restricted or has ambiguous processing rights", file=sys.stderr)
+        return 13
     out_dir = args.out_dir.resolve()
     notes_dir = out_dir / "batch-notes"
     index_path = out_dir / "batch-index.json"
@@ -473,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             question=args.question,
             scope=args.scope,
             map_model=args.map_model,
+            privacy=args.privacy,
         )
         prev = cached_index.get(batch_id) or {}
         prev_digest = prev.get("note_sha256", "") if isinstance(prev, dict) else ""
@@ -620,17 +667,17 @@ def main(argv: list[str] | None = None) -> int:
 
     reduce_info: dict[str, Any] | None = None
     if args.reduce_out is not None:
-        if not ok_batches:
-            print("[FAIL] All Map batches failed; skipping Reduce stage.", file=sys.stderr)
-            return 1
-        batch_notes_payload = [
-            {
-                "batch_id": r["batch_id"],
-                "sources": r["sources"],
-                "text": Path(r["note_path"]).read_text(encoding="utf-8"),
-            }
-            for r in ok_batches
-        ]
+        if failed_batches:
+            print("incomplete: missing map results; reduce has not run", file=sys.stderr)
+            return 11 if ok_batches else 1
+        batch_notes_payload = []
+        for row in ok_batches:
+            payload = Path(row["note_path"]).read_bytes()
+            if hashlib.sha256(payload).hexdigest() != row["note_sha256"]:
+                print("CAS 409: batch changed before reduce", file=sys.stderr)
+                return 49
+            batch_notes_payload.append({"batch_id": row["batch_id"], "sources": row["sources"],
+                                        "text": payload.decode("utf-8")})
         today = dt.date.today().isoformat()
         topic_slug = args.topic.strip() or _slugify(args.question)
         dossier_title = args.title.strip() or args.question.strip()[:100]
@@ -656,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
             items_count=len(ok_batches),
         )
         if not rres["ok"] or not rres["text"].strip():
-            print(f"[FAIL] Reduce stage failed ({rres['status']}): {rres['error']}", file=sys.stderr)
+            print("[FAIL] Reduce stage failed; no dossier committed", file=sys.stderr)
             return 1
 
         dossier_text = ensure_dossier_contract(
@@ -670,7 +717,6 @@ def main(argv: list[str] | None = None) -> int:
             reduce_model=args.reduce_model,
         )
         reduce_target = args.reduce_out.resolve()
-        original = reduce_target.read_bytes() if reduce_target.exists() else None
         if original is not None:
             orig_text = original.decode("utf-8-sig")
             _, orig_lock = extract_lock_section(orig_text)
@@ -690,7 +736,7 @@ def main(argv: list[str] | None = None) -> int:
             "out": str(reduce_target),
         }
 
-    overall_ok = len(ok_batches) > 0 and (args.reduce_out is None or (reduce_info is not None and reduce_info["status"] == "ok"))
+    overall_ok = len(ok_batches) == len(plan) and not failed_batches and (args.reduce_out is None or (reduce_info is not None and reduce_info["status"] == "ok"))
     summary = {
         "ok": overall_ok,
         "source_files": len(md_files),
@@ -708,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
             f"[{'OK' if overall_ok else 'WARN'}] Map {len(ok_batches)}/{len(results)} batches ({args.map_model}) -> {notes_dir}"
             + (f" | Reduce ({args.reduce_model}, {reduce_info['elapsed_sec']}s) -> {reduce_info['out']}" if reduce_info else "")
         )
-    return 0 if overall_ok else 1
+    return 0 if overall_ok else (11 if ok_batches else 1)
 
 
 if __name__ == "__main__":

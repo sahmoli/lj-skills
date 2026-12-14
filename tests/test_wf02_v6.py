@@ -267,7 +267,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
         big_prompt = "Header\n" + ("Empirical data line.\n" * 600)
         with mock.patch.object(cli_runner, "resolve_agy_bin", return_value="agy.exe"), \
              mock.patch.object(cli_runner, "run_isolated_cli", side_effect=fake_iso):
-            res = cli_runner.run_agy_prompt(big_prompt, model="gemini-2.5-flash", timeout_sec=90)
+            res = cli_runner.run_agy_prompt(big_prompt, model="mock-map", timeout_sec=90)
 
         self.assertTrue(res["ok"])
         self.assertEqual(res["text"], "OK_STAGED")
@@ -312,11 +312,15 @@ class Wf02V6HardeningTests(unittest.TestCase):
             self.assertTrue(all(len(p) <= 1100 for p in parts))
             self.assertTrue(any("<!-- pdf-p0004 -->" in p for p in parts))
 
+            import hashlib
+            grant = ["--privacy", "published", "--allow-agent", "--map-model", "mock-map",
+                     "--reduce-model", "mock-reduce", "--expect-reduce-sha256",
+                     hashlib.sha256(reduce_out.read_bytes()).hexdigest()]
             calls: list[tuple[str, int]] = []
 
-            def fake_agy(prompt, *, model="gemini-2.5-flash", timeout_sec=180, **kwargs):
+            def fake_agy(prompt, *, model="mock-map", timeout_sec=180, **kwargs):
                 calls.append((model, len(prompt)))
-                if model == "gemini-2.5-pro":
+                if model == "mock-reduce":
                     return {
                         "ok": True, "status": "ok", "elapsed_sec": 2.0, "error": "", "bin": "agy",
                         "text": "# T · Cross-Source Synthesis Dossier\n\n## 我的直觉、困惑与主线草稿 (Author Lock)\n- OVERWRITTEN_DRAFT\n\n## 一、全景坐标与核心张力\n\n核心张力实测 (`n = 48`)。\n",
@@ -324,13 +328,13 @@ class Wf02V6HardeningTests(unittest.TestCase):
                 return {"ok": True, "status": "ok", "elapsed_sec": 1.0, "error": "", "bin": "agy", "text": "## 精读摘记\n- Measured `n = 48` (`p.1`)."}
 
             with mock.patch.object(batch_deep_read, "run_agy_prompt", side_effect=fake_agy):
-                rc1 = batch_deep_read.main([
+                rc1 = batch_deep_read.main([*grant,
                     "--dir", str(raw), "--question", "ecology taste", "--out-dir", str(out_dir),
                     "--reduce-out", str(reduce_out), "--batch-chars", "1100", "--workers", "2",
                 ])
             self.assertEqual(rc1, 0)
-            map_calls = [m for m, _ in calls if m == "gemini-2.5-flash"]
-            reduce_calls = [m for m, _ in calls if m == "gemini-2.5-pro"]
+            map_calls = [m for m, _ in calls if m == "mock-map"]
+            reduce_calls = [m for m, _ in calls if m == "mock-reduce"]
             self.assertGreaterEqual(len(map_calls), 3)
             self.assertEqual(len(reduce_calls), 1)
 
@@ -343,7 +347,7 @@ class Wf02V6HardeningTests(unittest.TestCase):
             # Second incremental run without changes must reuse ALL Map batches (0 Map calls)!
             calls.clear()
             with mock.patch.object(batch_deep_read, "run_agy_prompt", side_effect=fake_agy):
-                rc2 = batch_deep_read.main([
+                rc2 = batch_deep_read.main([*grant,
                     "--dir", str(raw), "--question", "ecology taste", "--out-dir", str(out_dir), "--batch-chars", "1100",
                 ])
             self.assertEqual(rc2, 0)

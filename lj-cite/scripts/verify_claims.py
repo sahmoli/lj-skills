@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
-"""Dual-registry & local full-text claim-support verifier (`lj-cite` v3.0, stdlib only).
+"""Keep registry identity, retraction signals and local passage candidates separate.
 
-Combines `_shared/resolve_citation.py` (Axis 1 existence + independent registry lineage +
-Axis 1.5 retraction/preprint drift) with `_shared/search_local_corpus.py` (Axis 2 passage
-locator lookup) so `existence != support` is enforced mechanically:
-  - Never marks `Supported` unless a local anchored full text exists and yields a passage hit
-    (which the researcher/agent still confirms for semantic direction & denominator!).
-  - Supports `--confidential` (strips unpublished manuscript `claim` text before external API queries).
-  - Emits `--out cite-report.json`, optional `--bibtex-out verified.bib`, and optional
-    `--wanted-out unverified-wanted.md` for `lj-fetch`.
+Offline by default. Confidential mode also skips the registry cache and redacts
+manuscript claims. A passage match never certifies the direction of support.
 """
 from __future__ import annotations
 
@@ -25,6 +19,7 @@ SHARED_DIR = SCRIPT_DIR.parent.parent / "_shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 
+from file_cas import atomic_write, digest_or_missing, write_revision
 from corpus_schema import clean_doi, slugify_paper  # noqa: E402
 from resolve_citation import render_bibtex, resolve_one  # noqa: E402
 from search_local_corpus import default_papers_dir, search_corpus  # noqa: E402
@@ -39,16 +34,34 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wanted-out", default="", help="Optional unverified-wanted.md output path for missing full texts")
     ap.add_argument("--cache", default="", help="Optional HTTP cache dir for resolve_citation")
     ap.add_argument("--from-cache-only", action="store_true", help="Offline cache-only mode")
-    ap.add_argument("--confidential", action="store_true", help="Strip unpublished claim prose before external queries")
+    ap.add_argument("--confidential", action="store_true", help="Never contact a registry. Only inspect local candidates; redact claims and citation labels.")
+    ap.add_argument("--online", action="store_true", help="Allow registry lookups for explicitly authorized public material")
     ap.add_argument("--services", default="crossref,openalex,pubmed,arxiv")
     ap.add_argument("--mailto", default=os.environ.get("UNPAYWALL_EMAIL", ""))
     ap.add_argument("--min-interval", type=float, default=0.5)
     args = ap.parse_args(argv)
 
+    if args.online and (args.confidential or args.from_cache_only):
+        print("denied: offline and online scopes conflict", file=sys.stderr)
+        return 13
+    outputs = [args.out, *(Path(o) for o in (args.bibtex_out, args.wanted_out) if o)]
+    resolved = {o.resolve() for o in outputs}
+    if len(outputs) != len(resolved) or args.claims_json.resolve() in resolved:
+        ap.error("output paths must be distinct from inputs and each other")
+    expected = {o: digest_or_missing(o) for o in outputs}
+    if args.wanted_out and expected[Path(args.wanted_out)] != "missing":
+        print("CAS 409: choose a new wanted list or review a separate diff", file=sys.stderr)
+        return 49
     refs = json.loads(args.claims_json.read_text(encoding="utf-8-sig"))
     if not isinstance(refs, list):
         ap.error("claims_json must be a JSON array")
 
+    if any(not isinstance(r, dict) for r in refs):
+        ap.error("each reference must be an object")
+    if args.online and any(r.get("privacy", "published") not in ("public-candidate", "published")
+                           or r.get("confidential") for r in refs):
+        print("denied: restricted reference", file=sys.stderr)
+        return 13
     services = [s.strip() for s in args.services.split(",") if s.strip()]
     cache_dir = Path(args.cache) if args.cache else None
     last_req = [0.0]
@@ -56,23 +69,21 @@ def main(argv: list[str] | None = None) -> int:
     missing_fulltext: dict[str, dict[str, Any]] = {}
 
     for r in refs:
-        query_ref = dict(r)
         if args.confidential:
-            query_ref.pop("claim", None)
-            if query_ref.get("doi") or query_ref.get("arxiv_id"):
-                query_ref.pop("title", None)
-        res = resolve_one(
-            query_ref,
-            services=services,
-            mailto=args.mailto or None,
-            cache_dir=cache_dir,
-            cache_only=args.from_cache_only,
-            min_interval=args.min_interval,
-            last_request=last_req,
-        )
+            # Do not even construct a request URL or touch a shared HTTP cache.
+            res = {"id": r.get("id"), "queries": [], "best_match": None,
+                   "integrity": {"status": "unknown", "is_retracted": False}, "verdict": "offline-unresolved"}
+        else:
+            query_ref = {k: r[k] for k in ("id", "title", "doi", "arxiv_id", "year", "author") if k in r}
+            res = resolve_one(
+                query_ref, services=services, mailto=args.mailto or None, cache_dir=cache_dir,
+                cache_only=not args.online, min_interval=args.min_interval, last_request=last_req,
+            )
         best = res.get("best_match") or {}
         integ = res.get("integrity") or {}
-        resolved_doi = clean_doi(integ.get("published_doi") or best.get("doi") or r.get("doi"))
+        resolved_doi = clean_doi(r.get("doi") or best.get("doi"))
+        if r.get("doi") and best and clean_doi(best.get("doi")).casefold() != resolved_doi.casefold():
+            res["verdict"] = "identity-conflict"
         claim_text = str(r.get("claim") or "")
 
         local_hits: list[dict[str, Any]] = []
@@ -82,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
             cand_hits = search_corpus(args.corpus_dir, q, limit=5, slug_filter=slug_hint)
             if resolved_doi:
                 doi_hits = [h for h in cand_hits if clean_doi(h.get("doi")).lower() == resolved_doi.lower()]
-                local_hits = doi_hits or cand_hits[:2]
+                local_hits = doi_hits
             else:
                 local_hits = cand_hits[:2]
 
@@ -108,18 +119,17 @@ def main(argv: list[str] | None = None) -> int:
                 }
 
         res["claim"] = "[REDACTED: --confidential]" if args.confidential else claim_text
-        res["cited_as"] = r.get("cited_as") or ""
+        res["cited_as"] = "" if args.confidential else r.get("cited_as") or ""
         res["support_status"] = support_ceiling
         res["local_passage_candidates"] = local_hits
         out_rows.append(res)
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(out_rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write(args.out, json.dumps(out_rows, ensure_ascii=False, indent=2) + "\n", expected[args.out])
 
     if args.bibtex_out:
         bp = Path(args.bibtex_out)
         bp.parent.mkdir(parents=True, exist_ok=True)
-        bp.write_text(render_bibtex(out_rows), encoding="utf-8")
+        write_revision(bp, render_bibtex(out_rows), expected[bp])
 
     if args.wanted_out and missing_fulltext:
         wp = Path(args.wanted_out)
@@ -142,10 +152,10 @@ def main(argv: list[str] | None = None) -> int:
             if w["claim"]:
                 lines.append(f"  - 用途：核验正文引述支撑性 — {w['claim']}")
         lines.append("")
-        wp.write_text("\n".join(lines), encoding="utf-8")
+        write_revision(wp, "\n".join(lines), expected[wp])
 
     print(
-        f"Verified {len(out_rows)} claims -> {args.out} "
+        f"Checked {len(out_rows)} claims -> {args.out} "
         f"(resolved={sum(1 for x in out_rows if x['verdict']=='resolved')}, "
         f"retracted={sum(1 for x in out_rows if x['integrity']['is_retracted'])}, "
         f"missing_fulltext={len(missing_fulltext)})"
