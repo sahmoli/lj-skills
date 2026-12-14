@@ -23,6 +23,7 @@ import site
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -41,7 +42,8 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
 
 from corpus_schema import append_provenance, normalize_title_key, sha256_file  # noqa: E402
 from cpu_guard import apply_cpu_guard, recommended_num_threads
-from file_cas import atomic_write, digest_or_missing
+from _lj.store import atomic_write, copy_frozen, digest_or_missing, report_conflicts
+from _lj.jsonio import loads
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -77,7 +79,7 @@ def is_unsafe_url(url: str, resolve_dns: bool = False) -> bool:
         if parsed.scheme.lower() not in ("http", "https"):
             return True
         host = (parsed.hostname or "").lower()
-        if not host or host in ("localhost", "127.0.0.1", "::1") or host.endswith((".local", ".internal")):
+        if parsed.username is not None or not host or host in ("localhost", "127.0.0.1", "::1") or host.endswith((".local", ".internal")):
             return True
         try:
             ipaddress.ip_address(host)
@@ -246,10 +248,23 @@ def match_rss_episode(episodes: list[dict[str, str]], query: str) -> dict[str, s
     return best_ep if best_score >= 0.35 else None
 
 
+class _PublicMediaRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if is_unsafe_url(newurl, resolve_dns=True):
+            raise ValueError("blocked non-public media redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_media(url, timeout):
+    if is_unsafe_url(url, resolve_dns=True):
+        raise ValueError("blocked non-public media source")
+    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+    return urllib.request.build_opener(_PublicMediaRedirect()).open(req, timeout=timeout)
+
+
 def resolve_itunes_rss(show_name: str, timeout: int = 20) -> str:
     url = f"https://itunes.apple.com/search?term={urllib.parse.quote(show_name)}&entity=podcast&limit=5"
-    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open_media(url, timeout) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     for res in data.get("results") or []:
         feed = (res.get("feedUrl") or "").strip()
@@ -259,10 +274,7 @@ def resolve_itunes_rss(show_name: str, timeout: int = 20) -> str:
 
 
 def fetch_url_bytes(url: str, timeout: int = 30) -> bytes:
-    if is_unsafe_url(url, resolve_dns=True):
-        raise ValueError(f"blocked unsafe URL: {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open_media(url, timeout) as resp:
         return resp.read(25 * 1024 * 1024)
 
 
@@ -367,28 +379,20 @@ def try_fetch_youtube_captions(video_id: str, languages: tuple[str, ...] = ("zh-
         return None
 
 
-def download_audio_resumable(audio_url: str, dest_path: Path, timeout: int = 900) -> Path:
-    if is_unsafe_url(audio_url, resolve_dns=True):
-        raise ValueError(f"blocked unsafe audio URL: {audio_url}")
+def download_audio(audio_url: str, dest_path: Path, timeout: int = 900) -> Path:
+    """Never resume into an arbitrary pre-existing file based only on its name."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    curl_bin = shutil.which("curl.exe") or shutil.which("curl")
-    if curl_bin:
-        cmd = [
-            curl_bin, "-fSL", "-C", "-",
-            "--proto", "=http,https", "--proto-redir", "=http,https",
-            "--max-time", str(timeout),
-            "-A", BROWSER_UA,
-            "-o", str(dest_path),
-            audio_url,
-        ]
-        proc = subprocess.run(cmd, check=False)
-        if proc.returncode != 0 or not dest_path.is_file() or dest_path.stat().st_size < 10_000:
-            raise RuntimeError(f"curl download failed (rc={proc.returncode}) for {audio_url}")
-        return dest_path
-    # Fallback urllib download
-    req = urllib.request.Request(audio_url, headers={"User-Agent": BROWSER_UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp, dest_path.open("wb") as fh:
-        shutil.copyfileobj(resp, fh)
+    with tempfile.TemporaryDirectory(dir=dest_path.parent) as tmp:
+        staged = Path(tmp) / "recording"
+        with _open_media(audio_url, timeout) as resp, staged.open("xb") as fh:
+            if resp.status != 200:
+                raise ValueError("incomplete media response")
+            expected = resp.headers.get("Content-Length")
+            shutil.copyfileobj(resp, fh)
+        size = staged.stat().st_size
+        if not size or (expected and int(expected) != size):
+            raise ValueError("incomplete media stream")
+        copy_frozen(staged, dest_path, sha256_file(staged))
     return dest_path
 
 
@@ -510,7 +514,7 @@ def transcribe_local_faster_whisper(
         "duration_sec": round(duration, 2),
         "speech_coverage": coverage,
         "elapsed_sec": round(time.time() - t0, 1),
-        "asr_engine": f"faster-whisper/{model_name}/{device}/{compute_type}",
+        "asr_engine": f"faster-whisper/{Path(model_name).name}/{device}/{compute_type}",
         "model_path": model_path,
     }
 
@@ -543,7 +547,8 @@ def write_transcript_bundle(
     asr_engine = meta.get("asr_engine") or "faster-whisper"
     source_format = meta.get("source_format") or "audio_asr"
     ver_status = meta.get("verification_status") or "asr_unproofread"
-    dur_sec = float(meta.get("duration_sec") or 0.0)
+    dur_sec = float(meta["duration_sec"]) if meta.get("duration_sec") else None
+    duration_label = format_timecode(dur_sec) if dur_sec is not None else "未知"
     coverage = meta.get("speech_coverage")
     audio_sha = meta.get("audio_sha256") or ""
 
@@ -561,7 +566,7 @@ def write_transcript_bundle(
         f"asr_engine: {yq(asr_engine)}",
         "diarized: false",
         f"verification_status: {ver_status}",
-        f"duration_sec: {round(dur_sec, 1)}",
+        f"duration_sec: {round(dur_sec, 1) if dur_sec is not None else 'null'}",
         f"speech_coverage: {coverage if coverage is not None else 'null'}",
         f"audio_sha256: {yq(audio_sha)}",
         f"page_url: {yq(page_url)}",
@@ -573,8 +578,8 @@ def write_transcript_bundle(
         f"# {show + '｜' if show else ''}{title}",
         "",
         f"> - 音源页：{page_url or audio_url or '本地音频'}",
-        f"> - 时长：`{format_timecode(dur_sec)}` · 片段数：`{len(segments)}` · 转写引擎：`{asr_engine}`",
-        "> - **质量边界**：本逐字稿由本地自动语音识别/字幕提取生成（`asr_unproofread`），未做逐句人工校对且未做说话人分离；引用前请按 `<!-- audio-tHH:MM:SS -->` 时间码回听原音核对，仅限个人研究使用。",
+        f"> - 时长：`{duration_label}` · 片段数：`{len(segments)}` · 转写引擎：`{asr_engine}`",
+        f"> - **质量边界**：本逐字稿由自动语音识别或字幕提取生成（`{ver_status}`），未做逐句人工校对且未做说话人分离；引用前请按 `<!-- audio-tHH:MM:SS -->` 时间码回听原音核对，仅限个人研究使用。",
         "",
         "---",
         "",
@@ -616,7 +621,7 @@ def write_transcript_bundle(
         "segments_file": jsonl_path.name,
         "segments_count": len(segments),
         "chars": sum(len(s["text"]) for s in segments),
-        "duration_sec": round(dur_sec, 2),
+        "duration_sec": round(dur_sec, 2) if dur_sec is not None else None,
         "speech_coverage": coverage,
         "audio_sha256": audio_sha,
         "source_url": audio_url or page_url or "local-audio",
@@ -640,6 +645,7 @@ def write_transcript_bundle(
 
 
 @boundary
+@report_conflicts
 def main(argv: list[str] | None = None) -> int:
     apply_cpu_guard()
     ap = argparse.ArgumentParser(description="Resolve public podcast/lecture audio and transcribe locally (`lj-search`).")
@@ -665,6 +671,8 @@ def main(argv: list[str] | None = None) -> int:
     external_args(ap, online=False)
     args = ap.parse_args(argv)
 
+    if args._worker and (not args.offline or not args.audio_file or args.resolve_only):
+        ap.error("ASR worker requires a local file and offline mode")
     if not args.audio_file:
         require_external(args)
     elif args.online or args.url or args.show:
@@ -692,12 +700,13 @@ def main(argv: list[str] | None = None) -> int:
     if info["kind"] == "youtube" and not args.no_subtitles_first:
         caps = try_fetch_youtube_captions(info["video_id"])
         if caps:
-            dur = caps[-1]["end"] if caps else 0.0
+            # A final caption supplies neither total media duration nor speech coverage.
             res = write_transcript_bundle(
                 out_dir,
                 slug,
                 caps,
-                {**info, "source_format": "youtube_captions", "asr_engine": "youtube-transcript-api", "verification_status": "captions_unproofread", "duration_sec": dur, "speech_coverage": 1.0},
+                {**info, "source_format": "youtube_captions", "asr_engine": "youtube-transcript-api",
+                 "verification_status": "captions_unproofread", "duration_sec": None, "speech_coverage": None},
             )
             print(f"[OK] YouTube captions -> {res['md_path']} ({res['segments']} segs, {res['chars']} chars)")
             return 0
@@ -710,7 +719,7 @@ def main(argv: list[str] | None = None) -> int:
         ext = Path(urllib.parse.urlparse(info["audio_url"]).path).suffix.lower()
         if ext not in (".mp3", ".m4a", ".wav", ".ogg", ".opus", ".flac"):
             ext = ".m4a"
-        audio_path = download_audio_resumable(info["audio_url"], audio_dir / f"{slug}{ext}")
+        audio_path = download_audio(info["audio_url"], audio_dir / f"{slug}{ext}")
     else:
         print("No public captions or direct audio URL found (install yt-dlp for non-captioned video platforms).", file=sys.stderr)
         return 2
@@ -719,7 +728,9 @@ def main(argv: list[str] | None = None) -> int:
     if not all((model_dir / f).is_file() for f in ("model.bin", "config.json", "tokenizer.json")):
         print("blocked: install a local faster-whisper model with its tokenizer", file=sys.stderr)
         return 12
-    # Delegate only a local file to the explicit local ASR environment.
+    audio_sha = sha256_file(audio_path)
+    # Keep provider metadata and all outputs with the parent. Only local ASR
+    # runs in the optional second interpreter. Its pipe is private to the caller.
     try:
         import faster_whisper  # noqa: F401
     except ImportError:
@@ -731,38 +742,45 @@ def main(argv: list[str] | None = None) -> int:
             print("ERROR: faster_whisper not installed and no local ASR venv found (set $LJ_ASR_PYTHON).", file=sys.stderr)
             return 2
         cmd = [
-            asr_py, str(Path(__file__).resolve()),
+            asr_py, "-B", "-X", "utf8", str(Path(__file__).resolve()),
             "--audio-file", str(audio_path),
             "--slug", slug,
-            "--show", info.get("show") or "",
-            "--episode", info.get("title") or "",
             "--out-dir", str(out_dir),
             "--language", args.language,
-            "--model", args.model,
+            "--model", str(model_dir.resolve()),
             "--beam", str(args.beam),
             "--batch-size", str(args.batch_size),
             "--glossary", args.glossary,
             "--replace-map", args.replace_map,
             "--offline", "--_worker",
         ]
-        return subprocess.run(cmd, check=False).returncode
-
-    audio_sha = sha256_file(audio_path)
-    asr = transcribe_local_faster_whisper(
-        audio_path,
-        language=args.language,
-        model_name=args.model,
-        beam_size=args.beam,
-        batch_size=args.batch_size,
-        glossary_terms=glossary_terms,
-        replace_map=replace_map,
-    )
+        child = subprocess.run(cmd, stdout=subprocess.PIPE, check=False)
+        if child.returncode:
+            return child.returncode
+        try:
+            asr = loads(child.stdout)
+            if not isinstance(asr, dict) or asr.get("audio_sha256") != audio_sha:
+                raise ValueError("unbound worker output")
+        except ValueError:
+            print("invalid local ASR result", file=sys.stderr)
+            return 2
+    else:
+        asr = transcribe_local_faster_whisper(
+            audio_path, language=args.language, model_name=str(model_dir.resolve()),
+            beam_size=args.beam, batch_size=args.batch_size, glossary_terms=glossary_terms,
+            replace_map=replace_map,
+        )
     if sha256_file(audio_path) != audio_sha:
         print("409: audio changed during transcription", file=sys.stderr)
         return 49
     if not asr["segments"]:
         print("incomplete: no usable segments", file=sys.stderr)
         return 11
+    if args._worker:
+        result = {**asr, "audio_sha256": audio_sha}
+        result.pop("model_path", None)
+        sys.stdout.write(json.dumps(result, ensure_ascii=True, allow_nan=False))
+        return 0
     res = write_transcript_bundle(
         out_dir,
         slug,

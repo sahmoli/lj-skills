@@ -128,6 +128,60 @@ class Boundary(unittest.TestCase):
             self.call(fetch_audio, *args, code=49)
             self.assertEqual(note.read_bytes(), b"handwritten")
 
+    def test_captions_do_not_claim_media_duration_or_full_speech_coverage(self):
+        caps = [{"start": 5.0, "end": 6.0, "text": "One caption."}]
+        with patch.object(fetch_audio, "try_fetch_youtube_captions", return_value=caps):
+            self.call(fetch_audio, "--url", "https://www.youtube.com/watch?v=abcdefghijk", *GRANT,
+                      "--out-dir", self.root, "--slug", "subtitles", code=0)
+        output = (self.root / "subtitles.md").read_text("utf-8")
+        self.assertIn("speech_coverage: null", output)
+        self.assertIn("duration_sec: null", output)
+        self.assertNotIn("asr_unproofread", output)
+        record = json.loads((self.root / "_provenance.jsonl").read_bytes())
+        self.assertIsNone(record["speech_coverage"])
+        self.assertIsNone(record["duration_sec"])
+
+    def test_media_is_staged_and_bound_to_the_local_worker_result(self):
+        model = self.root / "model"
+        model.mkdir()
+        for name in ("model.bin", "config.json", "tokenizer.json"):
+            (model / name).touch()
+        url = "https://example.invalid/episode.mp3"
+        args = ["--url", url, "--show", "Episode", "--model", model, "--out-dir", self.root, *GRANT]
+
+        def response(data):
+            stream = io.BytesIO(data)
+            stream.headers = {"Content-Length": "5"}
+            stream.status = 200
+            return stream
+
+        duration = 8
+        data = b"audio"
+        target = self.root / "_audio/episode.mp3"
+        result = {"segments": [{"start": 0, "end": 4, "text": "A lecture."}],
+                  "audio_sha256": hashlib.sha256(data).hexdigest(), "speech_coverage": 0.5,
+                  "duration_sec": duration, "elapsed_sec": 1, "dropped_hallucinations": 0,
+                  "asr_engine": "test"}
+        child = SimpleNamespace(returncode=0, stdout=json.dumps(result).encode("utf-8"))
+        with (patch.object(fetch_audio, "_open_media", side_effect=[response(b"bad"), response(data), response(b"other")]),
+              patch.dict(sys.modules, faster_whisper=None),
+              patch.object(fetch_audio, "discover_asr_python", return_value="fixture-python"),
+              patch.object(fetch_audio.subprocess, "run", return_value=child) as worker):
+            with self.assertRaises(ValueError):
+                fetch_audio.download_audio(url, target)
+            self.assertFalse(target.exists())
+            self.call(fetch_audio, *args, code=0)
+            command = worker.call_args.args[0]
+            self.assertIn("--offline", command)
+            self.assertNotIn("--show", command)
+            self.assertNotIn(url, command)
+            record = json.loads((self.root / "_provenance.jsonl").read_bytes())
+            self.assertEqual(record["source_url"], url)
+            self.assertEqual(record["show"], "Episode")
+            with self.assertRaisesRegex(RuntimeError, "CAS 409"):
+                fetch_audio.download_audio(url, target)
+            self.assertEqual(target.read_bytes(), data)
+
     def test_blind_briefs_and_duplicate_review_receipts(self):
         spec = dict(question="Which measurement distinguishes the two?", roles={"a": "rival", "b": "test"},
                     privacy="published", baseline_sha256="a"*64, evidence_sha256="b"*64)
