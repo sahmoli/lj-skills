@@ -33,7 +33,7 @@ def _key(value):
 
 def plan(workflow, *, stop_after=None, medium=None, text_only=False):
     """A recipe must already be in topological order. A stop keeps only ancestors."""
-    if medium and workflow != "WF05" or text_only and workflow != "WF03":
+    if (medium is not None and workflow != "WF05") or (text_only and workflow != "WF03"):
         raise ValueError("inapplicable plan option")
     nodes = {}
     for original in CATALOG["recipes"][workflow]:
@@ -48,7 +48,7 @@ def plan(workflow, *, stop_after=None, medium=None, text_only=False):
         if not set(node["after"]) <= nodes.keys():
             raise ValueError("forward dependency or cycle")
         if "choices" in node:
-            if medium and medium not in node["choices"]:
+            if medium is not None and medium not in node["choices"]:
                 raise ValueError("invalid output medium")
             node["op"] = medium or node["op"]
         node["skill"] = CATALOG["ops"][node["op"]]
@@ -134,6 +134,7 @@ def status(request: dict, *, decisions=None, stop_after=None) -> dict:
         raise ValueError("decisions must map challenge digests to host approval references")
     ready, gates, waiting, done = [], {}, [], {}
     coverage = None
+    dimensions = {n["id"]: n.get("each") for n in nodes}
     consumed = set()
     for node in nodes:
         key, parents, each = node["id"], node["after"], node.get("each")
@@ -147,7 +148,7 @@ def status(request: dict, *, decisions=None, stop_after=None) -> dict:
             continue
         inputs = {p: digest(done[p]) for p in parents}
         gate = node.get("before")
-        approval = None
+        approval = challenge = None
         if gate:
             challenge = digest([context, gate, inputs, parts])
             if challenge not in decisions:
@@ -158,11 +159,12 @@ def status(request: dict, *, decisions=None, stop_after=None) -> dict:
         successes = {}
         for part in parts:
             tid = f"{key}/{part}" if part else key
-            # A map consumes the corresponding parent shard. A join consumes all.
-            lineage = {p: done[p][part] if part and part in done[p] else inputs[p] for p in parents}
+            # Only maps over the same dimension can select one parent shard.
+            # A work ID may coincide with a query ID. Such edges are joins.
+            lineage = {p: done[p][part] if each and each == dimensions[p] else inputs[p] for p in parents}
             task = {"schema": "lj-task/v1", **context, "task_id": tid, "op": node["op"],
                     "skill": node["skill"], "inputs": lineage, "approval_ref": approval,
-                    "checks": node.get("checks", [])}
+                    "approval_challenge": challenge, "checks": node.get("checks", [])}
             task["task_sha256"] = digest(task)
             if tid not in receipts:
                 ready.append(task)

@@ -1,54 +1,59 @@
-# Quantitative, Bayesian & Mixed-Methods Analysis Protocol (`lj-analyze`)
+# From a design to a reproducible estimate
 
-## 1. Pre-Model Data & DAG Audit (Before Fitting)
-1. **Inspect raw distributions & missingness first:** Tabulate `n_raw`, missingness per variable, unit scales, extreme values, and duplicate keys before fitting any regression.
-2. **Verify independent repeating units (`cluster_unit`):** Never treat 15,000 camera-trap detections across 42 stations as $n = 15,000$ independent units; specify `n_observations` **and** `n_clusters` (`42` stations) and align random intercepts/slopes or cluster-robust standard errors.
-3. **Screen circular composite indices:** Never regress an outcome $Y$ on an index $X = g(Z_1, Z_2)$ if $Y$ was derived from $Z_1$ (e.g., bioclimatic envelope outputs vs raw temperature, or biodiversity intactness indices already modeled from land-use).
+Define the estimand, independent unit, planned contrast and exclusion rules before fitting. Inspect the raw distributions, duplicates, missingness and detection process. Ask whether the outcome and a predictor share inputs or transformations. Hold out entire units at the scale of use. For a hierarchical sample, 120 visits to 12 sites may contain only 12 independently assigned treatments.
 
-## 2. `results-ledger.json` Canonical Schema (`lj-results-ledger/v3`)
+## Example quantitative handoff
+
+Illustrative structure only. Compute real file digests with `python _lj/lj.py hash FILE`. The example declares an observational association. A successful structural check cannot upgrade this ceiling.
+
 ```json
 {
-  "schema_version": "lj-results-ledger/v3",
+  "schema_version": "lj-results-ledger/v4",
   "stage": "confirmatory",
-  "claim_ceiling": "quasi_experimental_contrast",
-  "data_sha256": "<hex-hash-of-clean-input-table>",
-  "script_sha256": "<hex-hash-of-analysis-script>",
-  "models": [
-    {
-      "model_id": "M1_primary_glmm",
-      "paradigm": "frequentist",
-      "estimand": "Log rate ratio of nocturnal activity under high vs low human disturbance",
-      "cluster_unit": "camera_site",
-      "n_raw": 1420,
-      "reshape_mode": "row_filter",
-      "attrition_steps": [
-        {"reason": "camera malfunction (<3 active trap-nights)", "dropped": 85},
-        {"reason": "missing canopy covariate", "dropped": 15}
-      ],
-      "n_analysis": 1320,
-      "n_clusters": 64,
-      "random_effects_or_cluster_se": "(1 | reserve_id/camera_site)",
-      "detection_or_effort_handling": "log(trap_nights) offset",
-      "covariates": ["human_footprint_2020", "canopy_cover", "elevation_m"],
-      "sanity_probe": {
-        "method": "site_label_permutation_null",
-        "passed": true,
-        "summary": "500 permutations yielded median beta = 0.004, type-I rate = 0.048"
-      },
-      "estimates": [
-        {
-          "term": "human_footprint_2020",
-          "estimate": 0.42,
-          "scale": "log_ratio",
-          "interval_type": "ci_95",
-          "interval": [0.18, 0.66],
-          "p_value": 0.0006,
-          "df_or_stat": "z = 3.43"
-        }
-      ]
-    }
-  ]
+  "claim_ceiling": "observational_adjusted",
+  "data_sha256": "<raw CSV SHA-256>",
+  "design_spec_sha256": "<design JSON SHA-256>",
+  "script_sha256": "<analysis script SHA-256>",
+  "environment_sha256": "<environment manifest SHA-256>",
+  "command": "python analysis.py",
+  "seed": 42,
+  "models": [{
+    "model_id": "m", "paradigm": "frequentist",
+    "n_raw": 120, "n_analysis": 120, "attrition_steps": [],
+    "cluster_unit": "site", "n_clusters": 12,
+    "random_effects_or_cluster_se": "site intercept",
+    "detection_or_effort_handling": "log exposure offset",
+    "covariates": ["canopy"],
+    "sanity_probe": {"method": "site permutation", "passed": true},
+    "estimates": [{
+      "term": "canopy", "label": "Canopy", "unit": "log_ratio",
+      "estimate": 0.23, "interval_type": "ci_95", "interval": [0.08, 0.38]
+    }]
+  }]
 }
 ```
-- **Bayesian models (`"paradigm": "bayesian"`):** Each estimate carries `"estimate"` (posterior median/mean), `"interval_type": "cri_95"` or `"hdi_95"`, `"interval": [low, high]`, `"rhat": 1.002`, `"ess_bulk": 1840`, and model-level `"ppc_status": "passed"` (no `p_value` required).
-- **Reshape / Imputation (`"reshape_mode": "aggregated_or_imputed"`):** When raw rows are aggregated to site-seasons or multiply imputed, document `unit_conversion_note` so `validate_analysis.py` verifies non-empty provenance instead of row-subtraction arithmetic.
+
+For row filtering, subtract each `dropped` count with a `reason` and retain the exact analysis CSV under `analysis_data_sha256`. Repeated observations require a visit key. A reshape needs `reshape_mode: aggregated_or_imputed` and `unit_conversion_note`. Review each aggregation or imputation separately. The audit compares memberships and counts. It cannot establish that the transformation was correct.
+
+For ratios provide `numerator` and `denominator`. Use `unit: proportion` for a fraction or `unit: %` for a percentage. If storing a rounded value declare `digits`. Prefer unrounded estimates and defer formatting to [result bindings](../../_lj/README.md).
+
+## Checks
+
+Use a trusted interpreter and an installation outside the received directory. Give the auditor absolute input paths when working from another directory. For intake, isolated mode with site initialization disabled prevents imports from the sender’s working directory and Python environment. This is a read-only check, not a sandbox for running submitted code.
+
+```sh
+python lj-question/scripts/validate_design_spec.py design.json
+python lj-analyze/scripts/validate_analysis.py ledger.json --design-spec design.json --data-file raw.csv --script-file analysis.py --environment-file environment.txt --require-inputs --write-hash
+python -I -S -B lj-analyze/scripts/audit_handoff.py --ledger ledger.json --data raw.csv --unit site --visit visit --design-spec design.json --script analysis.py --environment environment.txt --model-id m --rerun result.json
+```
+
+The [design](../../lj-question/references/design-engine.md) keeps its v3 identifier. Supply `unit_column` if the column name differs. Stamp only reviewed inputs. V4 seals all ledger keys except the seal itself. V3 uses the legacy subset. `--write-hash` is a local write. Omitting it checks the document without changing it.
+
+Supply `--analysis-data` when filtering or reshaping. The rerun file contains the independently produced model object with matching labels, units, sample and terms. Absolute tolerance defaults to zero. State its upper bound in `tolerance.atol` before sealing. Changed counts and sign reversals fail even within tolerance. Record the command and randomness but never execute received scripts merely to inspect them.
+
+## What a human must still decide
+
+- **Frequentist.** Check exchangeability, residual structure, multiplicity, uncertainty and sensitivity to influential units. A permutation across nonexchangeable sites can produce a misleading null.
+- **Bayesian.** Inspect prior sensitivity, chains, effective sample sizes, divergences and posterior predictions. The ledger checks declared `rhat` and `ess_bulk` for sampled models and `ppc_status` for confirmatory work. A good sampler can still fit the wrong likelihood.
+- **Information-theoretic.** Compare models on a common response and sample. Inspect the candidate set and record `delta_ic` or `weight`.
+- **Qualitative or mixed.** Preserve the coding trail, disconfirming cases and a reliability or audit account. A numeric rerun comparison covers quantitative results only.

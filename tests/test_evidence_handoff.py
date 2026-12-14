@@ -183,8 +183,12 @@ class EvidenceIntake(unittest.TestCase):
             ledger["ledger_sha256"]=compute_canonical_ledger_hash(ledger)
             (self.root/"ledger.json").write_text(json.dumps(ledger),encoding="utf8")
 
+        # A handoff can contain a module shadowing the trusted validator.
+        for filename in ("validate_analysis.py", "sitecustomize.py", "_lj.py"):
+            (self.root / filename).write_text("raise RuntimeError('untrusted import')", encoding="utf-8")
+
         def run(*extra):
-            args = [sys.executable,"-B",str(ROOT/"lj-analyze/scripts/audit_handoff.py"),"--ledger","ledger.json",
+            args = [sys.executable,"-I","-S","-B",str(ROOT/"lj-analyze/scripts/audit_handoff.py"),"--ledger","ledger.json",
                     "--data","data","--script","script","--unit","site","--visit","visit",
                     "--design-spec","design_spec","--environment","environment",*extra]
             res = subprocess.run(args,cwd=self.root,capture_output=True,encoding="utf8")

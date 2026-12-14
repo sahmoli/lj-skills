@@ -88,6 +88,32 @@ class Execution(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "409"):
             planner.status(s, decisions=decisions)
 
+    def test_same_key_in_query_and_work_still_joins_all_queries(self):
+        s = state("WF02")
+        s["shards"] = {"query": ["same", "other"], "work": ["same"]}
+        for _ in range(2):
+            s["receipts"].extend(receipt(task) for task in planner.status(s)["ready"])
+
+        def next_work():
+            challenge = planner.status(s)["gates"][0]["challenge"]
+            task, = planner.status(s, decisions={challenge: "approved"})["ready"]
+            self.assertEqual(task["task_id"], "obtain/same")
+            self.assertEqual(task["approval_challenge"], challenge)
+            return task
+
+        first = next_work()
+        next(r for r in s["receipts"] if r["task_id"] == "search/other")["output_sha256"] = "b" * 64
+        second = next_work()
+        self.assertNotEqual(first["inputs"]["search"], second["inputs"]["search"])
+        self.assertNotEqual(first["approval_challenge"], second["approval_challenge"])
+        self.assertNotEqual(first["task_sha256"], second["task_sha256"])
+
+    def test_ambiguous_medium_is_not_a_default(self):
+        for wf in ("WF05", "WF02"):
+            for invalid in ("", False, 0):
+                with self.assertRaises(ValueError):
+                    planner.status(dict(state(wf), medium=invalid))
+
     def test_retries_conflicts_and_checks(self):
         request = state("WF01")
         first = planner.status(request)["ready"][0]

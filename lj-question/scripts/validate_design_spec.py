@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.jsonio import loads
-from _lj.ledger import validate_spec
+from _lj.ledger import DESIGN_KEYS as REQUIRED_KEYS, validate_spec
 
 
 def main(argv: list[str] | None = None) -> int:
