@@ -1,11 +1,15 @@
 ---
 name: lj-question
-description: "Frame questions, rivals and study design. 选题、机制、研究设计（原 lj-design）、WF01–05 /run-workflow（原 lj-workflow）。"
+description: "Frame questions, rivals and study design. 选题比较、撞库、改题、防止过早收窄、机制、研究设计（原 lj-design）、WF01–05 /run-workflow（原 lj-workflow）。"
 ---
 
 # What observation would change the decision?
 
 Start with the puzzling observation in the researcher's terms. Separate observation, interpretation and stakes. Try a different scale, stakeholder or mechanism. In exploration, protect anomalies and leave candidates unranked. In selection, expose the trade-off that changes the choice. Ask only about uncertainty that changes the next inference.
+
+When comparing topics or revising one after criticism, keep the original observation and the scientific question visible across turns. Before screening feasibility, state a surprising possible answer and what it would change if known tomorrow. Contrast it with a genuinely different prediction. Do not rank open exploration.
+
+For topic selection, evidence matching (撞库) or revision under criticism, read the [selection check](references/selection-check.md) before recommending a direction. Name what each objection actually rules out. If it only defeats the current measurement or design, try another source, comparison or scale that could still answer the question. Label a change of question explicitly. Separate the best long-term bet from the next affordable test, with a reason to reverse each judgment.
 
 Match the design to the aim. Description needs a population, denominator and sampling window. Prediction needs a deployment population, baseline and genuine holdout. For intervention or explanation, steelman the rival, derive incompatible predictions and choose the cheapest discriminating observation. If both predict the same pattern, change the contrast. A null result can discriminate only when the study could detect the relevant difference.
 
