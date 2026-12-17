@@ -165,6 +165,23 @@ the Phase-4 optional upgrade. Aggregate minor copy edits unless the researcher r
 
 ---
 
+## Senior Editor Stop-Line Contract & De-Hedger Guard (Self-Review & Revision)
+
+Calibrate publication blockers against comparable papers published in the target journal over the **past 2 years** (not an idealized textbook standard):
+
+1. **Journal Fit & Editorial Verdict** — one crisp judgment on desk-survival and venue match.
+2. **2–5 True Publication Blockers** — only substantive 🔴/🟠 issues risking Desk Reject or Major Revision, each paired with its **minimum effective fix** (cut, qualify, re-scope, or clarify existing evidence before requesting new analyses).
+3. **High-Leverage Low-Effort Polish** — narrative arc, Title / Highlights / Abstract sharpening, and literature grounding achievable **without re-running analyses**.
+4. **Stop-Line — What NOT to Over-Engineer** — explicitly name analyses, models, robustness checks, and scope boundaries that already clear the target journal's 2-year bar and must **stay frozen** (preventing decorative sensitivity creep and reviewer-ratchet bloat).
+
+**4-Point Anti-Over-Hedging Rubric (De-Hedger Guard):**
+1. **Zero stacked hedging modals:** ban compound epistemic softeners (*"might cautiously suggest"*, *"could potentially appear to indicate"*); use at most one calibrated qualifier matched to uncertainty.
+2. **Zero preemptive disclaimers in headline real estate:** never close the Title, Highlights, Abstract, or final takeaway with apologetic disclaimers; route boundary conditions to Methods or Limitations.
+3. **Match claim strength to verified evidence:** calibrate verbs directly to what the data and identification design support — neither over-claiming nor retreating into defensive truisms.
+4. **Audit–Rewrite separation & round cap:** pass only locked substantive directives to `lj-write` (never raw multi-model reviewer anxiety); cap automated critique–rewrite loops at **2–3 rounds** once the 2-year target-journal bar is met.
+
+---
+
 ## Concept-rigor checklist (borrows lj-concept — the flaws referees miss)
 
 Run these four against the manuscript's core reasoning. Each maps to an audited anchor:
