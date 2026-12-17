@@ -31,7 +31,7 @@ from _lj.evidence_contract import checks, comparison_proposal, evidence_digest, 
 from _lj.jsonio import loads
 from _lj.anchors import locate
 from _lj.store import atomic_write, create_once, digest_or_missing, report_conflicts, sha256_file
-from _lj.pages import companion, inspect_pages, page_observation
+from _lj.pages import companion, inspect_pages, page_anchor, page_observation
 
 EXTRACTOR_VERSION = "lj-rcs/v7"
 VALID_GENRES = ("auto", "paper", "book", "archive", "transcript")
@@ -179,19 +179,30 @@ def verify_and_pack_llm_claims(
                                     ("jats", cl.get("jats_section"))) if v is not None and v != ""}
         if not scope and cl.get("section"):
             scope = {"section": cl["section"]}
-        if page is not None and type(page) is not int:
+        if page is not None and (type(page) is not int or not 1 <= page <= 9_999_999):
             errors.append(f"claim #{idx}: invalid page number")
             continue
+        anchor_origin = "markdown"
         try:
             anchor = locate(buf, source_id=str(cid), claim_id=cl.get("claim_id"), exact=quote,
                             prefix=cl.get("prefix", ""), suffix=cl.get("suffix", ""), scope=scope,
                             expected_sha256=cl.get("md_sha256"))
         except (ValueError, RuntimeError) as error:
             reason = str(error)
-            if page and "not found" in reason:
+            anchor = None
+            if type(page) is int and set(scope) == {"page"} and isinstance(quote, str):
+                if page in texts and not texts[page]:
+                    reason = f"page {page} outside physical PDF"
+                elif (not meta.get("pdf_sha256") or pdf_sha == meta["pdf_sha256"]) and cl.get("md_sha256") in (None, digest):
+                    anchor = page_anchor(texts.get(page, ()), page, source_id=str(cid), claim_id=cl.get("claim_id"),
+                                         exact=quote, prefix=cl.get("prefix", ""), suffix=cl.get("suffix", ""))
+            if anchor:
+                anchor_origin = "pdf_page"
+            elif page and "not found" in reason:
                 reason = f"verbatim_quote NOT on cited page {page}"
-            errors.append(f"claim #{idx}: {reason}")
-            continue
+            if not anchor:
+                errors.append(f"claim #{idx}: {reason}")
+                continue
 
         mat_state = str(cl.get("material_state") or "").strip()
         sup_verdict = str(cl.get("support_verdict") or "").strip()
@@ -286,6 +297,7 @@ def verify_and_pack_llm_claims(
             locator = format_pdf_locator(pdf_file, page, f"P{page}", profile=workbench_profile)
         packed.append({
             "anchor": anchor,
+            **({"anchor_origin": anchor_origin} if anchor_origin != "markdown" else {}),
             "claim_id": anchor["claim_id"],
             "study_cluster_id": cl.get("study_cluster_id"),
             "role": cl.get("role") or "unknown",

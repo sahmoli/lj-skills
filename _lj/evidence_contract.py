@@ -442,6 +442,8 @@ def evidence_digest(row: dict[str, Any]) -> str:
         "claim_summary", "proposed_support_verdict", "epistemic_2d", "proposed_comparison", "numeric_checks",
         "work_cluster_id", "highlight_role", "locator_type", "quantitative_cues", "anti_generalization_slots",
     )}
+    if "anchor_origin" in row:
+        payload["anchor_origin"] = row["anchor_origin"]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 

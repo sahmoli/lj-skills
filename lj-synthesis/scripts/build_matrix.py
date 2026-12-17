@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -103,9 +104,27 @@ def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
     from _lj.anchors import replay
     try:
         path = _source_path(root, row["md_file"])
-        proof = replay(path.read_bytes(), anchor)["anchor"]
-        if (row.get("md_sha256") != proof["snapshot"]["sha256"]
-                or proof["source_id"] != row.get("work_cluster_id")
+        source = path.read_bytes()
+        if row.get("md_sha256") != hashlib.sha256(source).hexdigest():
+            return "", False
+        if row.get("match_basis") == "pdf_page":
+            from _lj.pages import companion, corroborated, inspect_pages, page_bytes
+
+            page = row["page"]
+            pdf = companion(path, row.get("pdf_file"), root)
+            digest, pages = inspect_pages(pdf, [page])
+            if not digest or digest != row.get("pdf_sha256") or not corroborated(pages.get(page, ()), quote):
+                return "", False
+        if row.get("anchor_origin") == "pdf_page":
+            if row.get("match_basis") != "pdf_page":
+                return "", False
+            snapshot = anchor["snapshot"]["sha256"]
+            source = next((raw for raw in page_bytes(pages[page], page)
+                           if hashlib.sha256(raw).hexdigest() == snapshot), None)
+            if source is None:
+                return "", False
+        proof = replay(source, anchor)["anchor"]
+        if (proof["source_id"] != row.get("work_cluster_id")
                 or row.get("claim_id") != proof["claim_id"]
                 or quote.replace("\\r\\n", "\\n") != proof["selector"]["exact"]):
             return "", False
@@ -114,13 +133,6 @@ def _passage(row: dict, root: Path | None) -> tuple[str, bool | None]:
             return "", False
         for field, kind in (("audio_timecode", "time"), ("jats_section", "jats"), ("section_heading", "section")):
             if field in row and row[field] != scope.get(kind):
-                return "", False
-        if row.get("match_basis") == "pdf_page":
-            from _lj.pages import companion, corroborated, inspect_pages
-            pdf = companion(path, row.get("pdf_file"))
-            page = row.get("page")
-            digest, pages = inspect_pages(pdf, [page])
-            if not digest or digest != row.get("pdf_sha256") or not corroborated(pages.get(page, ()), quote):
                 return "", False
         return proof["selector"]["exact"], True
     except (OSError, KeyError, ValueError, TypeError, RuntimeError, AttributeError):
@@ -142,9 +154,12 @@ def _assess(row: dict, excerpt: str, matched: bool | None) -> tuple[str, dict, b
     if row.get("evidence_sha256") or (row.get("schema_version") == "lj-rcs/v7" and row.get("anchor")):
         if row.get("evidence_sha256") != evidence_digest(row):
             flags.append("evidence_changed_or_unbound")
+            if matched is not False:
+                observation["quote_matched"] = None
     if matched is False:
         flags.append("source_replay_failed")
-    elif row.get("evidence_sha256") or "numeric_checks" in row or previous.get("numeric_audit"):
+    elif (row.get("evidence_sha256") or "numeric_checks" in row
+          or previous.get("numeric_audit", {}).get("status", "not_run") != "not_run"):
         # A card can never supply its own successful interpretation or reproduction.
         proposal = dict(row.get("proposed_comparison") or {})
         proposal.update(claim_summary=row.get("claim_summary"),

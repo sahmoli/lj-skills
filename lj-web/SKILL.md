@@ -11,4 +11,6 @@ For comparisons align rows, stages, labels and quantities on shared scales. Inte
 
 Use [visual notes](references/visual-notes.md), [directories](references/portals-and-directories.md) or [tokens](references/tokens-and-assets.md) only for that medium. A local brand overlay is optional.
 
+When the workspace sets `LJ_STUDIO_BRAND_DIR`, use its approved local design inputs. [Build repeatable SVG geometry and embed the local fonts](scripts/jl_panoramic_kit.py). For bilingual copy, use the [shared wording and evidence checks](../_shared/bilingual-prose-craft.md).
+
 [Inspect the render](scripts/render_audit.py) and [check geometry](scripts/verify_web_layout.py) on actual target viewports. Exercise controls, long labels and empty states. Return the view, source and verified sizes. Publication requires separate permission.

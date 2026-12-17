@@ -1,27 +1,57 @@
 """Optional literal corroboration against an actual companion PDF. Never infer meaning."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .store import sha256_file
 
 
-def companion(md: Path, declared="") -> Path | None:
-    """Resolve a sibling only, without following a link supplied by document text."""
+def companion(md: Path, declared="", vault_root: Path | None = None) -> Path | None:
+    """Resolve portable sibling companions or sources in the declared vault's corpus."""
     name = str(declared or md.with_suffix(".pdf").name).replace("\\", "/")
-    if ":" in name or name.startswith("/") or ".." in name.split("/") or not name.lower().endswith(".pdf"):
-        return None
-    local = md.resolve().parent
-    parts = Path(name).parts
-    if not parts or (len(parts) > 1 and Path(*local.parts[-len(parts)+1:]) != Path(*parts[:-1])):
-        return None  # a different declared directory cannot authorize a same-name sibling
-    pdf = local / parts[-1]
-    if pdf.stem.casefold() != md.stem.casefold():
+    parts = name.split("/")
+    if (not name.lower().endswith(".pdf") or re.search(r'[:*?"<>|#%\x00-\x1f]', name)
+            or any(not part or part.startswith(".") or part.endswith((" ", ".")) or Path(part).is_reserved()
+                   for part in parts)):
         return None
     try:
-        return pdf if pdf.is_file() and not pdf.is_symlink() and pdf.resolve().parent == local else None
+        local = md.resolve(strict=True).parent
+        if len(parts) >= 3 and parts[:2] in (["10_raw", "papers"], ["10_raw", "books"]):
+            root = vault_root.resolve(strict=True) if vault_root else next(
+                (directory for directory in (local, *local.parents)
+                 if (directory / "10_raw").is_dir() and (directory / "30_work").is_dir()), None)
+            if root is None and list(local.parts[-2:]) == parts[:2]:
+                root = local.parent.parent
+            if root is None or not local.is_relative_to(root):
+                return None
+            pdf = root.joinpath(*parts)
+        else:
+            if len(parts) > 1 and tuple(local.parts[-len(parts)+1:]) != tuple(parts[:-1]):
+                return None
+            pdf = local / parts[-1]
+            if not declared and pdf.stem.casefold() != md.stem.casefold():
+                return None
+        return pdf if pdf.resolve(strict=True) == pdf and pdf.is_file() else None
     except (OSError, ValueError, RuntimeError):
         return None
+
+
+def page_bytes(versions, page: int):
+    """Use the normal selector with a physical page marker and one unmerged extraction order."""
+    header = f"<!-- pdf-p{page:04d} -->\n"
+    return [(header + version).encode("utf-8") for version in versions if version.strip()]
+
+
+def page_anchor(versions, page: int, **selector):
+    from .anchors import locate
+
+    for raw in page_bytes(versions, page):
+        try:
+            return locate(raw, scope={"page": page}, **selector)
+        except ValueError:
+            continue
+    return None
 
 
 def inspect_pages(pdf, pages):
