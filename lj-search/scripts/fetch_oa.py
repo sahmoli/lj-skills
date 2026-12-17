@@ -86,6 +86,16 @@ from verify_pdf import (  # noqa: E402
 
 TIMEOUT = 25
 MAX_PDF_BYTES = 80 * 1024 * 1024
+MAX_DATA_SI_BYTES = 50 * 1024 * 1024
+MAX_TEI_XML_BYTES = 32 * 1024 * 1024
+ALLOWED_DATA_SI_HOSTS = frozenset({"pmc-oa-opendata.s3.amazonaws.com"})
+ALLOWED_DATA_SI_EXTS = frozenset({".xlsx", ".csv", ".tsv", ".tab", ".docx", ".zip", ".txt"})
+PUBLIC_CLOUD_SOURCES = frozenset({"pmc-s3-pdf", "arxiv-gcs", "arxiv-direct", "openalex-content", "explicit-legal-url"})
+DEFAULT_HOST_MIN_INTERVALS = {
+    "content.openalex.org": 0.12,
+    "pmc-oa-opendata.s3.amazonaws.com": 0.04,
+    "storage.googleapis.com": 0.05,
+}
 FORBIDDEN_DOMAINS = (
     "sci-hub",
     "libgen",
@@ -713,6 +723,327 @@ def resolve_arxiv_gcs_pdf(arxiv_id):
 def resolve_pmc_s3_assets(pmcid):
     from oa_assets import pmc_assets
     return pmc_assets(pmcid, _xml_payload)
+
+
+def _sanitize_data_si_stem(url_or_name: str, max_len: int = 40) -> str:
+    raw_name = urllib.parse.unquote(urllib.parse.urlsplit(url_or_name).path.rsplit("/", 1)[-1])
+    stem = Path(raw_name).stem
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip(".-_")
+    return (safe or "supplement")[:max_len]
+
+
+def validate_supplement_data_bytes(raw: bytes, ext: str) -> tuple[bool, str]:
+    """Validate downloaded non-PDF supplementary data bytes before committing to disk."""
+    from tabular_parse import HTML_MARKERS, validate_office_zip_bytes
+    ext_l = ext.lower()
+    if ext_l not in ALLOWED_DATA_SI_EXTS:
+        return False, f"disallowed extension {ext_l!r}"
+    if not raw:
+        return False, "empty payload"
+    if len(raw) > MAX_DATA_SI_BYTES:
+        return False, f"payload exceeds streaming cap ({len(raw)} > {MAX_DATA_SI_BYTES})"
+    if ext_l in (".xlsx", ".docx", ".zip"):
+        kind = ext_l.lstrip(".")
+        ok, reason = validate_office_zip_bytes(raw, kind)
+        if not ok:
+            return False, reason
+        if kind == "zip":
+            import io as _io
+            import zipfile as _zf
+            with _zf.ZipFile(_io.BytesIO(raw), "r") as zf:
+                if any(info.filename.lower().endswith(".zip") for info in zf.infolist()):
+                    return False, "nested zip inside zip exceeds depth=1"
+        return True, "ok"
+    head = raw[:1024].lstrip().lower()
+    if any(m in head for m in HTML_MARKERS):
+        return False, "HTML error/paywall page disguised as data file"
+    return True, "ok"
+
+
+class _SameHostHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow bounded redirects ONLY within the exact same allowlisted HTTPS host without unbounded body reads."""
+
+    max_redirections = 3
+
+    def __init__(self, allowed_hosts: frozenset[str] = ALLOWED_DATA_SI_HOSTS):
+        super().__init__()
+        self._allowed_hosts = allowed_hosts
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Bound redirect response body read (max 64 KiB) to prevent memory exhaustion before closing
+        if fp is not None:
+            try:
+                fp.read(65536)
+            except Exception:
+                pass
+            try:
+                fp.close()
+            except Exception:
+                pass
+        loc = headers.get("location") or headers.get("uri")
+        if not loc:
+            raise urllib.error.HTTPError(req.full_url, code, msg, headers, None)
+        orig = urllib.parse.urlsplit(req.full_url)
+        newurl = urllib.parse.urljoin(req.full_url, loc)
+        nxt = urllib.parse.urlsplit(newurl)
+        if nxt.scheme != "https":
+            raise urllib.error.HTTPError(newurl, 403, "Rejected non-HTTPS redirect", headers, None)
+        if (nxt.hostname or "").lower() != (orig.hostname or "").lower():
+            raise urllib.error.HTTPError(newurl, 403, "Rejected cross-host redirect", headers, None)
+        if (nxt.hostname or "").lower() not in self._allowed_hosts:
+            raise urllib.error.HTTPError(newurl, 403, "Rejected non-allowlisted host", headers, None)
+        visited = getattr(req, "_lj_redirects", 0) + 1
+        if visited > self.max_redirections:
+            raise urllib.error.HTTPError(newurl, code, "Exceeded max redirects", headers, None)
+        new_req = urllib.request.Request(newurl, headers=dict(req.header_items()))
+        new_req._lj_redirects = visited  # type: ignore[attr-defined]
+        return self.parent.open(new_req, timeout=req.timeout)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def download_validated_data_supplement(
+    url: str,
+    dest_temp: Path,
+    *,
+    max_bytes: int = MAX_DATA_SI_BYTES,
+    allowed_hosts: frozenset[str] = ALLOWED_DATA_SI_HOSTS,
+    timeout: int = TIMEOUT,
+    opener: Any | None = None,
+) -> tuple[bool, str, str]:
+    """Stream-download a public allowlisted non-PDF supplement with strict caps and format validation.
+
+    Returns `(ok, sha256_or_empty, status_message)`.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in allowed_hosts:
+        return False, "", "rejected_host_or_scheme"
+    ext = Path(urllib.parse.unquote(parts.path)).suffix.lower()
+    if ext not in ALLOWED_DATA_SI_EXTS:
+        return False, "", f"rejected_extension:{ext}"
+
+    req = urllib.request.Request(url, headers={"User-Agent": build_api_ua()})
+    local_opener = opener or urllib.request.build_opener(_SameHostHttpsRedirectHandler(allowed_hosts))
+    buf = bytearray()
+    try:
+        with local_opener.open(req, timeout=timeout) as resp:
+            final_url = getattr(resp, "geturl", lambda: url)()
+            fparts = urllib.parse.urlsplit(final_url)
+            if fparts.scheme != "https" or (fparts.hostname or "").lower() not in allowed_hosts:
+                return False, "", "rejected_final_host"
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    return False, "", "exceeded_streaming_byte_cap"
+    except Exception as exc:
+        return False, "", f"download_error:{exc}"
+
+    raw = bytes(buf)
+    ok, reason = validate_supplement_data_bytes(raw, ext)
+    if not ok:
+        return False, "", f"invalid_format:{reason}"
+    digest = sha256_bytes(raw)
+    dest_temp.write_bytes(raw)
+    return True, digest, "ok"
+
+
+class _HostRateLimiter:
+    """Thread-safe per-host QPS pacer + shared OpenAlex Content API download budget guard."""
+
+    def __init__(self, intervals: dict[str, float] | None = None, max_openalex_downloads: int = 80):
+        self._intervals = dict(DEFAULT_HOST_MIN_INTERVALS)
+        if intervals:
+            self._intervals.update(intervals)
+        self._lock = threading.Lock()
+        self._next_ok: dict[str, float] = {}
+        self._oa_used = 0
+        self._oa_cap = max(0, int(max_openalex_downloads))
+        self._oa_exhausted = False
+
+    def wait(self, host: str) -> None:
+        h = (host or "").lower()
+        iv = self._intervals.get(h, 0.15)
+        if iv <= 0:
+            return
+        with self._lock:
+            now = time.monotonic()
+            nxt = self._next_ok.get(h, now)
+            delay = max(0.0, nxt - now)
+            self._next_ok[h] = max(now, nxt) + iv
+        if delay > 0:
+            time.sleep(delay)
+
+    def reserve_openalex_download(self) -> bool:
+        with self._lock:
+            if self._oa_exhausted or self._oa_used >= self._oa_cap:
+                return False
+            self._oa_used += 1
+            return True
+
+    def mark_openalex_exhausted(self) -> None:
+        with self._lock:
+            self._oa_exhausted = True
+
+
+class _StripAuthHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow bounded HTTPS redirects (e.g. content.openalex.org -> signed cloud storage),
+    stripping Authorization/api_key on cross-host hops and capping redirect body reads to 64 KiB."""
+
+    max_redirections = 3
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        if fp is not None:
+            try:
+                fp.read(65536)
+            except Exception:
+                pass
+            try:
+                fp.close()
+            except Exception:
+                pass
+        loc = headers.get("location") or headers.get("uri")
+        if not loc:
+            raise urllib.error.HTTPError(req.full_url, code, msg, headers, None)
+        orig = urllib.parse.urlsplit(req.full_url)
+        newurl = urllib.parse.urljoin(req.full_url, loc)
+        nxt = urllib.parse.urlsplit(newurl)
+        if nxt.scheme != "https" or (nxt.port not in (None, 443)) or is_unsafe_or_forbidden_url(newurl, resolve_dns=True):
+            raise urllib.error.HTTPError(newurl, 403, "Rejected unsafe redirect", headers, None)
+        orig_origin = (orig.scheme, (orig.hostname or "").lower(), orig.port or 443)
+        nxt_origin = (nxt.scheme, (nxt.hostname or "").lower(), nxt.port or 443)
+        cross_origin = nxt_origin != orig_origin
+        hdrs = dict(req.header_items())
+        if cross_origin:
+            # Strip credentials and api_key on ANY origin change
+            hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ("authorization", "cookie", "x-api-key")}
+            qs = urllib.parse.parse_qsl(nxt.query, keep_blank_values=True)
+            clean_qs = [(k, v) for k, v in qs if k.lower() != "api_key"]
+            newurl = urllib.parse.urlunsplit((nxt.scheme, nxt.netloc, nxt.path, urllib.parse.urlencode(clean_qs), ""))
+        visited = getattr(req, "_lj_redirects", 0) + 1
+        if visited > self.max_redirections:
+            raise urllib.error.HTTPError(newurl, code, "Exceeded max redirects", headers, None)
+        new_req = urllib.request.Request(newurl, headers=hdrs)
+        new_req._lj_redirects = visited  # type: ignore[attr-defined]
+        return self.parent.open(new_req, timeout=req.timeout)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def download_openalex_tei_xml(
+    work_id: str,
+    api_key: str,
+    out_dir: Path,
+    slug: str,
+    *,
+    expected_doi: str = "",
+    expected_title: str = "",
+    expected_authors_year: str = "",
+    overwrite: bool = False,
+    max_bytes: int = MAX_TEI_XML_BYTES,
+    rate_limiter: _HostRateLimiter | None = None,
+    opener: Any | None = None,
+    timeout: int = TIMEOUT,
+) -> dict[str, Any] | None:
+    """Opt-in OpenAlex Grobid TEI XML fast track with strict header-only identity & security guards.
+
+    Explicitly tags output as `grobid_tei_heuristic` (lower fidelity than publisher JATS or verified PDF).
+    Preserves existing `{slug}.md` / `{slug}.tei.xml` unless `overwrite=True`.
+    """
+    from oa_assets import extract_tei_header, tei_sections, validate_tei_identity
+    wid = str(work_id or "").rstrip("/").rsplit("/", 1)[-1]
+    if not re.fullmatch(r"W\d+", wid) or not api_key:
+        return None
+    xml_path = out_dir / f"{slug}.tei.xml"
+    md_path = out_dir / f"{slug}.md"
+    if not overwrite and (md_path.exists() or xml_path.exists()):
+        return {"status": "exists_skip", "md_path": str(md_path), "xml_path": str(xml_path)}
+    if rate_limiter is not None:
+        if not rate_limiter.reserve_openalex_download():
+            return None
+        rate_limiter.wait("content.openalex.org")
+
+    url = _append_query(f"https://content.openalex.org/works/{wid}.grobid-xml", api_key=api_key)
+    req = urllib.request.Request(url, headers={"User-Agent": build_api_ua(), "Accept-Encoding": "identity"})
+    local_opener = opener or urllib.request.build_opener(_StripAuthHttpsRedirectHandler())
+    buf = bytearray()
+    try:
+        with local_opener.open(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) == 429:
+                if rate_limiter is not None:
+                    rate_limiter.mark_openalex_exhausted()
+                return None
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    return None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429 and rate_limiter is not None:
+            rate_limiter.mark_openalex_exhausted()
+        return None
+    except Exception:
+        return None
+
+    raw = bytes(buf)
+    head_l = raw[:1024].lstrip().lower()
+    if not raw or head_l.startswith((b"<!doctype html", b"<html")):
+        return None
+    try:
+        hdr = extract_tei_header(raw)
+        ok_id, id_reason = validate_tei_identity(
+            hdr,
+            expected_doi=expected_doi,
+            expected_title=expected_title,
+            expected_authors_year=expected_authors_year,
+        )
+        if not ok_id:
+            return {"status": "identity_rejected", "reason": id_reason, "header": hdr}
+        sections = tei_sections(raw)
+    except Exception:
+        return None
+    if not sections:
+        return None
+
+    xml_sha = sha256_bytes(raw)
+    xml_path = out_dir / f"{slug}.tei.xml"
+    md_path = out_dir / f"{slug}.md"
+    fm = (
+        "---\n"
+        f'slug: "{slug}"\n'
+        f'doi: "{expected_doi}"\n'
+        f'title: {json.dumps(hdr.get("title") or expected_title, ensure_ascii=False)}\n'
+        'source_format: "grobid_tei_xml"\n'
+        'source_tier: "grobid_tei_heuristic"\n'
+        "tables_heuristic_verify_against_pdf: true\n"
+        f'xml_sha256: "{xml_sha}"\n'
+        "---\n\n"
+        "> [!WARNING] Machine-extracted Grobid TEI XML (prose fast-track). Verify table cells and equations against the publisher PDF or supplementary spreadsheet.\n\n"
+    )
+    body_parts = [fm]
+    for anchor, heading, text in sections:
+        body_parts.append(f"<!-- {anchor} -->\n## {heading}\n\n{text}\n\n")
+    md_text = "".join(body_parts)
+    md_sha = sha256_bytes(md_text.encode("utf-8"))
+
+    atomic_write(xml_path, raw, digest_or_missing(xml_path))
+    atomic_write(md_path, md_text.encode("utf-8"), digest_or_missing(md_path))
+    return {
+        "status": "fetched_tei",
+        "xml_path": str(xml_path),
+        "md_path": str(md_path),
+        "xml_sha256": xml_sha,
+        "md_sha256": md_sha,
+        "sections": len(sections),
+        "source_api": "openalex-grobid-tei",
+        "source_url": f"https://content.openalex.org/works/{wid}.grobid-xml",
+        "source_tier": "grobid_tei_heuristic",
+        "identity_basis": id_reason,
+    }
 
 
 def fetch_jats_xml_markdown(pmcid: str, meta: dict[str, Any], out_dir: Path, slug: str, email: str = "") -> dict[str, Any] | None:
@@ -1650,6 +1981,28 @@ def batch_enrich_items(items, email):
                     hint[k] = str(v)
             if url := (work.get("openAccessPdf") or {}).get("url"):
                 hint["oa_urls"] = [*(hint.get("oa_urls") or []), {"url": url, "source_api": "semantic-scholar-oa"}]
+    # Batched DOI -> PMCID lookup via NCBI idconv (200 DOIs/call) so PMC S3 hits BEFORE metered OpenAlex downloads!
+    doi_to_hints = defaultdict(list)
+    for item in result:
+        hint = item["discovery_hints"]
+        d = clean_doi(item.get("doi")).lower()
+        if d and not hint.get("pmcid"):
+            doi_to_hints[d].append((item, hint))
+    for chunk in _chunks(sorted(doi_to_hints), 200):
+        url = _append_query("https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/",
+                            ids=",".join(chunk), format="json", idtype="doi", tool="lj-fetch-oa", email=email)
+        status, payload, _ = http_get_json(url, email=email)
+        if status != 200 or not isinstance(payload, dict):
+            continue
+        for rec in payload.get("records") or []:
+            d_rec = clean_doi(rec.get("doi")).lower()
+            if not d_rec or d_rec not in doi_to_hints:
+                continue
+            for _, hint in doi_to_hints[d_rec]:
+                if rec.get("pmcid") and not hint.get("pmcid"):
+                    hint["pmcid"] = str(rec["pmcid"]).upper()
+                if rec.get("pmid") and not hint.get("pmid"):
+                    hint["pmid"] = str(rec["pmid"])
     for field, other in (("pmcid", "pmid"), ("pmid", "pmcid")):
         by_id = defaultdict(list)
         for item in result:
@@ -1829,6 +2182,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="Probe again, preserving all existing bytes")
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing .md files when --convert is set")
     ap.add_argument("--fetch-si", action="store_true", help="Fetch verified public PMC supplementary PDFs")
+    ap.add_argument("--fetch-data-si", action="store_true", help="Opt-in: fetch validated public PMC non-PDF supplementary data (.xlsx/.csv/.tsv/.docx/.zip/.txt)")
+    ap.add_argument("--oa-fast", action="store_true", help="High-throughput OA-only cloud mode (PMC S3, arXiv GCS, OpenAlex Content); skips slow publisher tails & hunter")
+    ap.add_argument("--prefer-xml", action="store_true", help="Opt-in: prefer PMC JATS XML, then identity-checked OpenAlex Grobid TEI XML (tagged heuristic) before PDF")
+    ap.add_argument("--max-openalex-downloads", type=int, default=80, help="Shared per-run cap on metered OpenAlex Content API downloads (default: 80)")
     ap.add_argument("--emit-zotero-batches", action="store_true", help="With --wanted-out, export unresolved DOIs in batches of 50")
     external_args(ap, agents=True)
     args = ap.parse_args(argv)
@@ -1994,6 +2351,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             return len(conversion_jobs) >= 20
 
     state_lock = threading.Lock()
+    rate_limiter = _HostRateLimiter(max_openalex_downloads=getattr(args, "max_openalex_downloads", 80))
     publisher_breaker = PublisherCircuitBreaker()
     publisher_locks = defaultdict(threading.Lock)
     wiley_next = 0.
@@ -2043,33 +2401,111 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 return True
         return False
 
+    def _try_openalex_tei(ctx):
+        if not getattr(args, "prefer_xml", False):
+            return False
+        meta = ctx["meta"]
+        has_c = meta.get("has_content") or {}
+        if has_c.get("grobid_xml") is not True:
+            return False
+        wid = str(meta.get("openalex_id") or "").rstrip("/").rsplit("/", 1)[-1]
+        key = os.getenv("OPENALEX_API_KEY") or ""
+        if not wid or not key:
+            return False
+        tres = download_openalex_tei_xml(
+            wid,
+            key,
+            ctx["target_dir"],
+            ctx["slug"],
+            expected_doi=ctx["doi"],
+            expected_title=ctx["title"],
+            expected_authors_year=ctx["authors_year"],
+            overwrite=bool(args.overwrite),
+            rate_limiter=rate_limiter,
+        )
+        if not tres:
+            return False
+        if tres.get("status") == "exists_skip":
+            ctx["attempts"].append("openalex-grobid-tei: skipped (existing .md/.tei.xml preserved)")
+            return False
+        if tres.get("status") == "identity_rejected":
+            ctx["attempts"].append(f"openalex-grobid-tei: rejected ({tres.get('reason')})")
+            return False
+        rec = {
+            "slug": ctx["slug"], "doi": ctx["doi"], "pmcid": meta.get("pmcid") or "",
+            "source_format": "grobid_tei_xml", "source_tier": "grobid_tei_heuristic",
+            "tables_heuristic_verify_against_pdf": True,
+            "is_retracted": meta.get("is_retracted"), "retraction_status": meta.get("retraction_status", "unknown"),
+            "title": ctx["title"], "authors_year": ctx["authors_year"], "venue": ctx["venue"],
+            "md_file": Path(tres["md_path"]).name, "xml_file": Path(tres["xml_path"]).name,
+            "xml_sha256": tres["xml_sha256"], "md_sha256": tres["md_sha256"],
+            "sections": tres["sections"], "source_url": tres["source_url"],
+            "source_api": tres["source_api"], "oa_status": "openalex-content",
+            "version": "grobid-tei-heuristic", "retrieval_status": "fetched_tei",
+            "identity_basis": tres.get("identity_basis", ""),
+            "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "redistribution_note": "Machine-extracted Grobid TEI XML prose fast-track; verify table cells against PDF.",
+        }
+        _fetch_supplements(ctx)
+        with state_lock:
+            append_provenance(ctx["item_ledger"], rec)
+            state_store.update(ctx["state_key"], "fetched_tei", slug=ctx["slug"], doi=ctx["doi"], title=ctx["title"],
+                               attempts=ctx["attempts"], artifact_path=tres["md_path"], si_paths=ctx["si_paths"],
+                               sha256=tres["xml_sha256"], detail=tres["md_sha256"])
+            jats_saved.append(rec)
+        ctx["saved"] = True
+        print(f"[TEI]   {ctx['slug']}.md <- openalex-grobid-tei ({tres['sections']} sections, heuristic)")
+        return True
+
     def _fetch_supplements(ctx):
-        if not args.fetch_si:
-            return
-        for url in (ctx["meta"].get("pmc_assets") or {}).get("supplementary_pdfs", [])[:20]:
-            temp = ctx["target_dir"] / f".{ctx['slug']}.{os.getpid()}.{threading.get_ident()}.si.tmp"
-            _probe_state.pdf_destination = temp
-            try:
-                data, outcome, _, _ = try_download_pdf(url)
-                if outcome != "ok":
-                    continue
-                if isinstance(data, bytes):
-                    temp.write_bytes(data)
-                v = _validate_local_pdf(temp, title=ctx["title"], doi=ctx["doi"], authors_year=ctx["authors_year"],
-                                 year=ctx["year"], kind=ctx["kind"], facts=data if isinstance(data, PdfFacts) else None)
-                if v["status"] == "verified-si":
-                    ctx["si_count"] += 1
-                    dest = ctx["target_dir"] / f"{ctx['slug']}-si-{ctx['si_count']}.pdf"
-                    copy_frozen(temp, dest, v["sha256"])
+        if args.fetch_si:
+            for url in (ctx["meta"].get("pmc_assets") or {}).get("supplementary_pdfs", [])[:20]:
+                temp = ctx["target_dir"] / f".{ctx['slug']}.{os.getpid()}.{threading.get_ident()}.si.tmp"
+                _probe_state.pdf_destination = temp
+                try:
+                    data, outcome, _, _ = try_download_pdf(url)
+                    if outcome != "ok":
+                        continue
+                    if isinstance(data, bytes):
+                        temp.write_bytes(data)
+                    v = _validate_local_pdf(temp, title=ctx["title"], doi=ctx["doi"], authors_year=ctx["authors_year"],
+                                     year=ctx["year"], kind=ctx["kind"], facts=data if isinstance(data, PdfFacts) else None)
+                    if v["status"] == "verified-si":
+                        ctx["si_count"] += 1
+                        dest = ctx["target_dir"] / f"{ctx['slug']}-si-{ctx['si_count']}.pdf"
+                        copy_frozen(temp, dest, v["sha256"])
+                        ctx["si_paths"].append(str(dest))
+                        row = dict(slug=ctx["slug"], doi=ctx["doi"], si_path=str(dest), source_url=redact_source_url(url),
+                                   source_api="pmc-s3-si", sha256=v["sha256"], role="supplement", oa_status="gold/pmc")
+                        with state_lock:
+                            si_saved.append(row)
+                            append_provenance(ctx["item_ledger"], row)
+                finally:
+                    _probe_state.pdf_destination = None
+                    temp.unlink(missing_ok=True)
+        if args.fetch_data_si:
+            data_idx = 0
+            for url in (ctx["meta"].get("pmc_assets") or {}).get("supplementary_data", [])[:20]:
+                ext = Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)).suffix.lower()
+                safe_stem = _sanitize_data_si_stem(url)
+                temp = ctx["target_dir"] / f".{ctx['slug']}.{os.getpid()}.{threading.get_ident()}.sidata.tmp"
+                try:
+                    ok, digest, status = download_validated_data_supplement(url, temp)
+                    if not ok:
+                        continue
+                    data_idx += 1
+                    dest = ctx["target_dir"] / f"{ctx['slug']}-si-data-{data_idx}-{safe_stem}{ext}"
+                    if dest.exists():
+                        dest = ctx["target_dir"] / f"{ctx['slug']}-si-data-{data_idx}-{digest[:8]}{ext}"
+                    copy_frozen(temp, dest, digest)
                     ctx["si_paths"].append(str(dest))
                     row = dict(slug=ctx["slug"], doi=ctx["doi"], si_path=str(dest), source_url=redact_source_url(url),
-                               source_api="pmc-s3-si", sha256=v["sha256"], role="supplement", oa_status="gold/pmc")
+                               source_api="pmc-s3-si-data", sha256=digest, role="supplement_data", oa_status="gold/pmc")
                     with state_lock:
                         si_saved.append(row)
                         append_provenance(ctx["item_ledger"], row)
-            finally:
-                _probe_state.pdf_destination = None
-                temp.unlink(missing_ok=True)
+                finally:
+                    temp.unlink(missing_ok=True)
 
     def commit_payload(tmp, dest, digest):
         try:
@@ -2116,8 +2552,13 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             source = cand["source_api"]
             primary = cand.get("primary", False)
             prefix = doi.lower().split("/", 1)[0] or urllib.parse.urlsplit(u).hostname
-            if source == "openalex-content" and not openalex_quota_available():
-                continue
+            if source == "openalex-content":
+                if not openalex_quota_available() or not rate_limiter.reserve_openalex_download():
+                    attempts.append("openalex-content: skipped (run download cap or quota exhausted)")
+                    continue
+                rate_limiter.wait("content.openalex.org")
+            elif source == "pmc-s3-pdf":
+                rate_limiter.wait("pmc-oa-opendata.s3.amazonaws.com")
 
             tmp_pdf = target_dir / f".{slug}.{os.getpid()}.{threading.get_ident()}.tmp.pdf"
             _probe_state.pdf_destination = tmp_pdf
@@ -2493,9 +2934,23 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             "tried_urls": set(), "idx": 0,
         }
 
+        if getattr(args, "oa_fast", False):
+            ctx["expanded_cands"] = [c for c in ctx["expanded_cands"] if c.get("source_api") in PUBLIC_CLOUD_SOURCES]
+
+        if getattr(args, "prefer_xml", False):
+            # Publisher JATS XML ALWAYS ranked above heuristic Grobid TEI XML!
+            if _try_jats(ctx) or _try_openalex_tei(ctx):
+                return None
+
         if ctx["expanded_cands"]:
             if _try_candidate_list(ctx, max_extra=28):
                 return None
+
+        if getattr(args, "oa_fast", False):
+            if _try_jats(ctx):
+                return None
+            ctx["probes"] = _probe_state.observations
+            return ctx
 
         if default_pipeline and not args.hunter_only:
             if _try_jats(ctx):
@@ -2580,7 +3035,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 if rem is not None:
                     unresolved.append(rem)
 
-    if unresolved and not args.hunter_only:
+    if unresolved and not args.hunter_only and not getattr(args, "oa_fast", False):
         if p1_workers == 1:
             unresolved = [ctx for item in unresolved if (ctx := _run_tail(item)) is not None]
         else:
@@ -2591,7 +3046,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         return 0
 
     # Phase 2: Bounded, feasibility-ranked parallel DeepSeek repository hunter
-    if unresolved and args.hunter in ("deepseek", "opencode", "deepseek-api", "deepseek-deep"):
+    if unresolved and not getattr(args, "oa_fast", False) and args.hunter in ("deepseek", "opencode", "deepseek-api", "deepseek-deep"):
         def _hunter_feasibility_key(ctx: dict[str, Any]) -> tuple[int, int, int]:
             has_waf = 1 if ("waf-html" in ctx["failure_classes"] or ctx["waf_urls"]) else 0
             yr_val = int(ctx["year"]) if str(ctx.get("year") or "").isdigit() else 0

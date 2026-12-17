@@ -12,13 +12,14 @@
     "fallback": "Inspect known local extracts only. A PDF-page match or final PDF inspection requires the actual PDF and a working parser."
   },
   {
-    "name": "OCR or Docling",
+    "name": "OCR or Docling (MIT) / optional VLM parsers",
     "kind": "converter",
     "used_by": [
-      "lj-search"
+      "lj-search",
+      "lj-read"
     ],
     "availability": "optional",
-    "fallback": "Use text-layer extraction for eligible files. Leave scans and questionable tables pending visual inspection."
+    "fallback": "Use pure-stdlib tabular_parse + PyMuPDF text-layer extraction for eligible files. Prefer MIT-licensed Docling for CPU-local complex table layout when an optional converter is needed; check model-weight license terms before adopting VLM parsers (e.g., MinerU/Marker). Leave scans and questionable tables pending visual inspection."
   },
   {
     "name": "faster-whisper and local model files",

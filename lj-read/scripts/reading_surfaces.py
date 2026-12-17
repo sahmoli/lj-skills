@@ -472,21 +472,30 @@ def crystallize_margin_pin(
         if resolved_parts[i : i + 2] in (("20_wiki", "notes"), ("wiki", "sources")):
             raise ValueError("Refusing to write automated reading pins directly into clean-room `20_wiki/notes/`.")
 
+    if type(page) is not int or not 1 <= page <= 9_999_999:
+        raise ValueError("A margin pin requires a positive physical page number")
     data = md_path.read_bytes()
     meta, _ = parse_frontmatter(data.decode("utf-8-sig"))
     slug = str(meta.get("slug") or md_path.stem)
     pdf_file = str(meta.get("pdf_file") or "")
-    anchor = locate(data, source_id=slug, exact=verbatim_quote, scope={"page": page})
-    q_norm = anchor["selector"]["exact"]
-    pdf = companion(md_path, pdf_file)
+    pdf = companion(md_path, pdf_file, hub_root)
     pdf_sha, pages = inspect_pages(pdf, [page])
-    layer = page_observation(pages, page, q_norm)
     if meta.get("pdf_sha256") and meta["pdf_sha256"] != pdf_sha:
         raise ValueError("PDF does not match the declared snapshot")
+    try:
+        anchor = locate(data, source_id=slug, exact=verbatim_quote, scope={"page": page})
+    except ValueError:
+        from _lj.pages import page_anchor
+
+        anchor = page_anchor(pages.get(page, ()), page, source_id=slug, exact=verbatim_quote)
+        if anchor is None:
+            raise
+    q_norm = anchor["selector"]["exact"]
+    layer = page_observation(pages, page, q_norm)
     if pdf and layer in {"conflict", "unavailable"}:
         raise ValueError("unreadable PDF or quote absent on the cited physical page")
     pdf_file = (pdf_file or pdf.name) if pdf else ""
-    md_sha = anchor["snapshot"]["sha256"]
+    md_sha = hashlib.sha256(data).hexdigest()
     basis = "pdf_page" if layer == "matched" else "markdown_page"
     quote_clean = q_norm.replace("\n", "\n> > ")
     wb = detect_workbench(pin_file, profile=workbench_profile, hub_root=hub_root)
@@ -686,6 +695,9 @@ def main(argv: list[str] | None = None) -> int:
     p_row.add_argument("--input", type=Path, default=None, help="JSON file containing the row object")
     p_row.add_argument("--csv-out", type=Path, default=None, help="Optional mirrored CSV path")
     p_row.add_argument("--emit-base", type=Path, default=None, help="Optional Obsidian .base view file")
+    p_row.add_argument("--verify", action="store_true", help="Run deterministic cell-level provenance verification before upserting")
+    p_row.add_argument("--corpus-dir", type=Path, default=None, help="With --verify: root directory confining referenced source files")
+    p_row.add_argument("--manifest", type=Path, default=None, help="With --verify: optional paper_manifest.json for SHA-256 & figure checks")
 
     args = ap.parse_args(argv)
 
@@ -714,6 +726,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "row":
         row_obj = json.loads(args.inline_json) if args.inline_json else json.loads(args.input.read_text(encoding="utf-8-sig"))
+        if args.verify:
+            if args.corpus_dir is None:
+                ap.error("--verify requires --corpus-dir")
+            from verify_dataset import verify_records
+            exempt = frozenset({"provenance", "slug", "locator", "row_id", "schema_version", "updated"})
+            verified_list, vrep = verify_records(
+                [row_obj],
+                corpus_dir=args.corpus_dir,
+                manifest_path=args.manifest,
+                exempt_fields=exempt,
+            )
+            if not verified_list:
+                print(json.dumps({"status": "rejected", "verification_report": vrep}, ensure_ascii=False), file=sys.stderr)
+                return 1
+            row_obj = verified_list[0]
         res = upsert_verified_row(args.out, row_obj, csv_out=args.csv_out, base_out=args.emit_base)
         print(json.dumps(res, ensure_ascii=False))
         return 0

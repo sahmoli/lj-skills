@@ -44,6 +44,14 @@ if str(SHARED_DIR) not in sys.path:
 from corpus_schema import clean_doi  # noqa: E402
 from pdf_highlight import BOILERPLATE_RE  # noqa: E402
 from search_local_corpus import parse_frontmatter  # noqa: E402
+from tabular_parse import (  # noqa: E402
+    SUPPORTED_TABULAR_EXTS,
+    UNSUPPORTED_BINARY_EXTS,
+    TabularParseError,
+    parse_tabular_bytes,
+    sha256_bytes as _sha256_bytes,
+    sha256_file as _sha256_file,
+)
 from workbench import VALID_PROFILES, detect_workbench, format_pdf_locator  # noqa: E402
 
 from _lj.store import atomic_write, report_conflicts
@@ -1137,10 +1145,188 @@ def run_preflight(
     }
 
 
+def build_paper_manifest(
+    paper_dir: Path,
+    *,
+    render_dir: Path | None = None,
+    dpi: int = 300,
+    max_preview_rows: int = 5,
+) -> dict[str, Any]:
+    """Index a paper directory (PDFs, MDs, and tabular/DOCX/ZIP supplements) into a unified manifest.
+
+    Records exact SHA-256 digests for every indexed file so downstream verifiers reject stale files.
+    """
+    root = paper_dir.resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Paper directory not found: {paper_dir}")
+
+    files_sha256: dict[str, str] = {}
+    pdfs_info: list[dict[str, Any]] = []
+    markdowns_info: list[dict[str, Any]] = []
+    tabular_info: list[dict[str, Any]] = []
+    unsupported_info: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+
+    fitz = _load_pymupdf()
+
+    for p in sorted(root.rglob("*")):
+        if not p.is_file() or p.is_symlink():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel.startswith(".") or "/." in rel or p.name == "paper_manifest.json":
+            continue
+        ext = p.suffix.lower()
+
+        if ext == ".pdf":
+            # Stream only first 1024 bytes for PDF header check before reading full snapshot
+            with p.open("rb") as fh:
+                raw_head = fh.read(1024)
+            if b"%PDF-" not in raw_head:
+                digest = _sha256_file(p)
+                files_sha256[rel] = digest
+                errors.append({"file": rel, "error": "not_a_valid_pdf_missing_header"})
+                continue
+            raw_bytes = p.read_bytes()
+            digest = _sha256_bytes(raw_bytes)
+            files_sha256[rel] = digest
+            entry: dict[str, Any] = {
+                "file": rel,
+                "sha256": digest,
+                "num_pages": None,
+                "tables": [],
+                "figures": [],
+                "pymupdf_available": fitz is not None,
+            }
+            if fitz is not None:
+                try:
+                    doc = fitz.open(stream=raw_bytes, filetype="pdf")
+                    entry["num_pages"] = len(doc)
+                    fig_counter = 0
+                    for pno in range(len(doc)):
+                        page = doc[pno]
+                        pw = float(page.rect.width or 612.0)
+                        ph = float(page.rect.height or 792.0)
+                        if hasattr(page, "find_tables"):
+                            try:
+                                ftabs = page.find_tables()
+                                for tidx, tb in enumerate(getattr(ftabs, "tables", []), 1):
+                                    x0, y0, x1, y1 = tb.bbox
+                                    entry["tables"].append({
+                                        "table_id": f"PAGE_{pno + 1}_TABLE_{tidx}",
+                                        "page_number": pno + 1,
+                                        "box": {
+                                            "x": round(max(0.0, min(1.0, x0 / pw)), 4),
+                                            "y": round(max(0.0, min(1.0, y0 / ph)), 4),
+                                            "width": round(max(0.0, min(1.0, (x1 - x0) / pw)), 4),
+                                            "height": round(max(0.0, min(1.0, (y1 - y0) / ph)), 4),
+                                        },
+                                        "rect_pts": [round(x0, 2), round(ph - y1, 2), round(x1, 2), round(ph - y0, 2)],
+                                    })
+                            except Exception:
+                                pass
+                        for img_info in page.get_image_info(xrefs=True):
+                            bbox = img_info.get("bbox")
+                            if not bbox:
+                                continue
+                            x0, y0, x1, y1 = bbox
+                            if (x1 - x0) < 50 or (y1 - y0) < 50:
+                                continue
+                            fig_counter += 1
+                            entry["figures"].append({
+                                "image_id": f"IMAGE_{fig_counter}",
+                                "page_number": pno + 1,
+                                "box": {
+                                    "x": round(max(0.0, min(1.0, x0 / pw)), 4),
+                                    "y": round(max(0.0, min(1.0, y0 / ph)), 4),
+                                    "width": round(max(0.0, min(1.0, (x1 - x0) / pw)), 4),
+                                    "height": round(max(0.0, min(1.0, (y1 - y0) / ph)), 4),
+                                },
+                                "rect_pts": [round(x0, 2), round(ph - y1, 2), round(x1, 2), round(ph - y0, 2)],
+                            })
+                    doc.close()
+                except Exception as exc:
+                    errors.append({"file": rel, "error": f"pdf_inspect_error:{exc}"})
+            if render_dir is not None:
+                entry["rendered_figures"] = render_figure_pages(p, "", render_dir / p.stem, dpi=dpi)
+            pdfs_info.append(entry)
+
+        elif ext == ".md":
+            raw_bytes = p.read_bytes()
+            digest = _sha256_bytes(raw_bytes)
+            files_sha256[rel] = digest
+            text = raw_bytes.decode("utf-8", errors="replace")
+            pages_found = sorted({int(m) for m in PDF_ANCHOR_RE.findall(text)})
+            markdowns_info.append({
+                "file": rel,
+                "sha256": digest,
+                "num_anchored_pages": len(pages_found),
+                "page_range": [pages_found[0], pages_found[-1]] if pages_found else [],
+            })
+
+        elif ext in UNSUPPORTED_BINARY_EXTS:
+            digest = _sha256_file(p)
+            files_sha256[rel] = digest
+            unsupported_info.append({
+                "file": rel,
+                "sha256": digest,
+                "reason": "legacy_binary_xls_unsupported_in_stdlib",
+            })
+
+        elif ext in SUPPORTED_TABULAR_EXTS or ext == ".zip":
+            raw_bytes = p.read_bytes()
+            digest = _sha256_bytes(raw_bytes)
+            files_sha256[rel] = digest
+            try:
+                parsed_docs = parse_tabular_bytes(raw_bytes, p.name, max_rows=max_preview_rows)
+                for doc in parsed_docs:
+                    sheet_summaries = []
+                    for s in doc.get("sheets") or []:
+                        has_any_formula = any(
+                            c.get("has_formula")
+                            for r in (s.get("rows") or [])
+                            for c in (r.get("cells") or {}).values()
+                        )
+                        sheet_summaries.append({
+                            "sheet_name": s["sheet_name"],
+                            "hidden": bool(s.get("hidden")),
+                            "header_row_index": s.get("header_row_index"),
+                            "headers": s.get("headers") or [],
+                            "total_rows": s.get("total_rows", 0),
+                            "max_col": s.get("max_col", 0),
+                            "merged_ranges": s.get("merged_ranges") or [],
+                            "has_formula_cells_in_preview": has_any_formula,
+                        })
+                    tabular_info.append({
+                        "file": rel,
+                        "source": doc.get("source"),
+                        "format": doc.get("format"),
+                        "sha256": digest,
+                        "sheets": sheet_summaries,
+                    })
+            except TabularParseError as exc:
+                errors.append({"file": rel, "error": str(exc)})
+        else:
+            files_sha256[rel] = _sha256_file(p)
+
+    return {
+        "schema_version": "lj-paper-manifest/v1.0",
+        "paper_dir_name": root.name,
+        "files_sha256": files_sha256,
+        "pdfs": pdfs_info,
+        "markdowns": markdowns_info,
+        "tabular_supplements": tabular_info,
+        "unsupported_files": unsupported_info,
+        "errors": errors,
+    }
+
+
 @report_conflicts
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Stage 0 completeness, region indexer, XLSX/table parser & vault pedigree radar (`lj-read` v5.0).")
-    ap.add_argument("--md", required=True, type=Path, help="Page/section-anchored Markdown file to preflight")
+    src_grp = ap.add_mutually_exclusive_group(required=True)
+    src_grp.add_argument("--md", type=Path, default=None, help="Page/section-anchored Markdown file to preflight")
+    src_grp.add_argument("--paper-dir", type=Path, default=None, help="Directory containing PDF/MD + supplementary tables to index into paper_manifest.json")
+    ap.add_argument("--manifest-out", type=Path, default=None, help="With --paper-dir: write unified paper_manifest.json to this path")
     ap.add_argument("--pdf", type=Path, default=None, help="Optional explicit primary PDF path")
     ap.add_argument("--jats", type=Path, default=None, help="Optional explicit JATS XML path")
     ap.add_argument("--bundle", action="append", type=Path, default=[], help="Optional companion .zip/.R/.py/.csv/.xlsx path")
@@ -1154,6 +1340,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--emit-companion", type=Path, default=None, help="Opt-in: emit an audit companion skeleton outside `20_wiki/notes/`")
     ap.add_argument("--json", action="store_true", help="Print JSON report on stdout")
     args = ap.parse_args(argv)
+
+    if args.paper_dir is not None:
+        manifest = build_paper_manifest(args.paper_dir, render_dir=args.render_figures_dir, dpi=args.dpi)
+        payload = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.manifest_out is not None:
+            args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(args.manifest_out, payload, "missing" if not args.manifest_out.exists() else _sha256_file(args.manifest_out))
+        if args.json or args.manifest_out is None:
+            print(payload, end="")
+        return 0
 
     if not args.md.is_file():
         ap.error(f"--md file not found: {args.md}")
