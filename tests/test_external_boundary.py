@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import platform
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(ROOT / "lj-search/scripts"), str(ROOT / "lj-panel/scripts")]
 import discover_sources
+import book_leads
 import fetch_audio
 import fetch_oa
 import fetch_web
@@ -28,6 +30,11 @@ GRANT = ["--online", "--privacy", "published"]
 
 
 class Boundary(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Windows may spawn `ver` once to cache its OS version while a local dependency loads.
+        platform.uname()
+
     def setUp(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
@@ -50,6 +57,8 @@ class Boundary(unittest.TestCase):
         routes = [
             (discover_sources, "--query", "SECRET"),
             (fetch_oa, "--doi", "10.9999/SECRET", "--dry-run", "--out-dir", self.root),
+            (fetch_oa, "--leads", self.src, "--wayback", "verified-oa", "--out-dir", self.root),
+            (book_leads, "--title", "SECRET"),
             (fetch_web, "--url", "https://example.invalid/SECRET", "--out-dir", self.root),
             (fetch_audio, "--url", "https://example.invalid/SECRET", "--resolve-only"),
             (lineage_focus, "--doi", "10.9999/SECRET"),
@@ -62,6 +71,13 @@ class Boundary(unittest.TestCase):
                           ["--online", "--privacy", "lab-internal"]):
                 self.call(module, *args, *grant)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_restricted_leads_are_denied_before_candidate_processing(self):
+        self.src.write_text(json.dumps({"schema_version": "lj-retrieval-leads/v1", "privacy": "private", "leads": [
+            {"doi": "10.9999/example", "url": "https://example.org/SECRET.pdf"},
+        ]}))
+        self.call(fetch_oa, "--leads", self.src, "--out-dir", self.out, *GRANT)
+        self.assertFalse(self.out.exists())
 
     def test_no_model_grant(self):
         self.call(discover_sources, "--query", "SECRET", "--sources", "openalex,deepseek", *GRANT)

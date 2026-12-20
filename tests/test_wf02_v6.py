@@ -197,9 +197,10 @@ class Wf02V6HardeningTests(unittest.TestCase):
 
             def fake_hunt(title, authors_year, doi, timeout_sec=45):
                 hunted_titles.append(title)
-                return []
+                return fetch_oa.HunterResult("empty")
 
-            with mock.patch.object(fetch_oa, "discover_oa_candidates", side_effect=fake_discover), \
+            with mock.patch.dict("os.environ", {"DEEPSEEK_API_KEY": "fixture"}), \
+                 mock.patch.object(fetch_oa, "discover_oa_candidates", side_effect=fake_discover), \
                  mock.patch.object(fetch_oa, "discover_title_twin_candidates", return_value=[]), \
                  mock.patch.object(fetch_oa, "try_download_pdf", side_effect=fake_download), \
                  mock.patch.object(fetch_oa, "hunt_single_item_deepseek", side_effect=fake_hunt):

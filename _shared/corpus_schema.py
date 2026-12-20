@@ -232,12 +232,15 @@ class FetchStateStore:
         sha256: str = "",
         retry_count: int | None = None,
         detail: str = "",
+        outcome: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             prev = self._get(db, key) or {}
             rec = self._merge(prev, key, state, slug, doi, title, attempts, artifact_path,
                               si_paths, sha256, retry_count, detail)
+            if outcome:
+                rec.update(outcome)
             self._put(db, key, rec)
         if not self.defer_json_flush or time.monotonic() - self._last_flush >= 15:
             self.flush()

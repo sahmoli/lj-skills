@@ -91,8 +91,9 @@ class DeepSeekToolsIntegrationTests(unittest.TestCase):
                 authors_year="Li (2024)",
                 doi="",
             )
-        self.assertEqual(urls[0], "https://ora.ox.ac.uk/objects/uuid:999/files/aam.pdf")
-        self.assertTrue(all("sci-hub" not in u for u in urls))
+        self.assertEqual(urls.status, "ok")
+        self.assertEqual(urls.urls[0], "https://ora.ox.ac.uk/objects/uuid:999/files/aam.pdf")
+        self.assertTrue(all("sci-hub" not in u for u in urls.urls))
 
     def test_discover_sources_deepseek_web_adapter_and_privacy_gate(self):
         fake_res = {

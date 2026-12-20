@@ -306,8 +306,8 @@ class FetchV4RegressionTests(unittest.TestCase):
             def fake_which(name):
                 return str(cmd_path) if name == "opencode.cmd" else None
 
-            with mock.patch.dict(os.environ, {"OPENCODE_BIN": ""}, clear=False), \
-                 mock.patch.object(fetch_oa.shutil, "which", side_effect=fake_which):
+            with mock.patch.dict(os.environ, {"OPENCODE_BIN": "", "LJ_OPENCODE_BIN": ""}, clear=False), \
+                 mock.patch("cli_runner.shutil.which", side_effect=fake_which):
                 from cli_runner import resolve_opencode_bin
                 resolved = resolve_opencode_bin()
             self.assertEqual(Path(resolved).resolve(), exe_path.resolve())
@@ -357,7 +357,7 @@ class FetchV4RegressionTests(unittest.TestCase):
         self.assertEqual(captured["perm"]["websearch"], "allow")
         for capability in ("*", "bash", "read", "edit", "write", "webfetch"):
             self.assertEqual(captured["perm"][capability], "deny")
-        self.assertEqual(urls, [
+        self.assertEqual(list(urls.urls), [
             "https://4cities.eu/wp-content/uploads/2021/11/alvesson.pdf",
             "https://portal.research.lu.se/en/publications/problematization",
         ])
@@ -407,12 +407,14 @@ class FetchV4RegressionTests(unittest.TestCase):
             p2 = make_pdf_bytes(["HARKing: Hypothesizing After the Results are Known\nKerr 1998\n10.1207/s15327957pspr0203_4\nAbstract\nPost hoc hypothesizing."])
 
             def fake_hunt(title, authors_year, doi, timeout_sec=60):
-                return ["https://repo.example.org/sandberg.pdf"] if "Sandberg" in authors_year else ["https://repo.example.org/kerr.pdf"]
+                slug = "sandberg" if "Sandberg" in authors_year else "kerr"
+                return fetch_oa.HunterResult("ok", (f"https://repo.example.org/{slug}.pdf",))
 
             def fake_dl(url, timeout=40, referer="", extra_headers=None, retry_429=True):
                 return (p1 if "sandberg" in url else p2), "ok", "ok", []
 
-            with mock.patch.object(fetch_oa, "discover_oa_candidates", side_effect=AssertionError("must skip Stage 1 in --hunter-only")), \
+            with mock.patch.dict("os.environ", {"DEEPSEEK_API_KEY": "fixture"}), \
+                 mock.patch.object(fetch_oa, "discover_oa_candidates", side_effect=AssertionError("must skip Stage 1 in --hunter-only")), \
                  mock.patch.object(fetch_oa, "hunt_single_item_deepseek", side_effect=fake_hunt), \
                  mock.patch.object(fetch_oa, "try_download_pdf", side_effect=fake_dl):
                 rc = fetch_oa.main(["--online", "--privacy", "published", "--allow-agent",

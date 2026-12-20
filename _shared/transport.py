@@ -7,7 +7,9 @@ import http.client
 import http.cookiejar
 import importlib
 import importlib.util
+import ipaddress
 import os
+import random
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -37,6 +39,7 @@ HOST_POLICIES = {
     "api.semanticscholar.org": (1, 1.1),
     "export.arxiv.org": (1, 3.1),
     "arxiv.org": (1, 3.1),
+    "web.archive.org": (1, 1.5),
 }
 
 
@@ -49,20 +52,21 @@ def host_policy(host):
 
 
 class PublisherCircuitBreaker:
+    """Track cooldowns by legacy string key or (origin, service class)."""
     def __init__(self, cooldown=1800, threshold=3):
         self.cooldown = cooldown
         self.threshold = threshold
         self._states = {}
         self._lock = threading.Lock()
 
-    def wait_hint(self, key):
+    def wait_hint(self, key: str | tuple[str, str]):
         with self._lock:
             return max(0., self._states.get(key, (0, 0.))[1] - time.monotonic())
 
-    def available(self, key):
+    def available(self, key: str | tuple[str, str]):
         return self.wait_hint(key) == 0.
 
-    def record(self, key, status, is_primary=True):
+    def record(self, key: str | tuple[str, str], status, is_primary=True):
         if not is_primary:
             return
         with self._lock:
@@ -100,6 +104,43 @@ def retry_after(value, now=None):
         return max(0, (deadline - (now or dt.datetime.now(dt.timezone.utc))).total_seconds())
     except (TypeError, ValueError, OverflowError, AttributeError):
         return 0.0
+
+
+def retry_after_header(headers):
+    return next((retry_after(v) for k, v in (headers or {}).items() if k.lower() == "retry-after"), 0.0)
+
+
+def compute_retry_delay(attempt, retry_after_s=0.0, base_delay=0.5, max_delay=30.0):
+    """Apply full jitter to the capped backoff, then honor the server minimum."""
+    ceiling = min(max_delay, base_delay * 2 ** min(30, max(0, attempt - 1)))
+    return max(retry_after_s, random.uniform(0.0, ceiling))
+
+
+def public_ip_address(value):
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address.is_global and not (address.is_multicast or address.is_reserved or address.is_loopback
+                                      or address.is_link_local or address.is_private)
+
+
+def resolve_public_addresses(url):
+    """Return only wholly public DNS answers, suitable for direct DNS pinning."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in {"https", "http"} or not parts.hostname or parts.username is not None:
+            return ()
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        infos = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
+        addresses = tuple(dict.fromkeys(info[4][0] for info in infos))
+    except socket.gaierror as exc:
+        if exc.errno in {socket.EAI_NONAME, 11001}:
+            raise
+        return ()
+    except (OSError, ValueError, UnicodeError):
+        return ()
+    return addresses if all(map(public_ip_address, addresses)) else ()
 
 
 class Connections:
@@ -165,7 +206,7 @@ class Connections:
             except (http.client.RemoteDisconnected, ConnectionResetError):
                 replayable = request.get_method() in {"GET", "HEAD"} or (
                     request.host == "api.semanticscholar.org" and request.selector.startswith("/graph/v1/paper/batch?"))
-                if not reused or not replayable:
+                if not reused or not replayable or getattr(request, "_lj_no_replay", False):
                     raise
                 conn.close()
                 conn = connect()
@@ -232,6 +273,8 @@ class Transport:
         pool = Connections()
         self.opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), SafeRedirect())
         self.stream_opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
+        self.public_stream_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
         self.pacing_lock = threading.Lock()
         self.stream_hosts = {}
         self._http2_checked = False
@@ -280,6 +323,7 @@ class Transport:
                     state["probe"] = True
                 try:
                     req = urllib.request.Request(url, data=data, headers=headers)
+                    req._lj_no_replay = retries == 0
                     status, body, wait = await self.loop.run_in_executor(self.workers, self.attempt, req, timeout)
                 finally:
                     state["probe"] = False
@@ -336,7 +380,8 @@ class Transport:
         # Use a private low-level pool so there is no global HTTPX cookie jar.
         # Configured proxies keep using the stdlib proxy manager and TLS tunnel.
         known_api = req.host in {"content.openalex.org", "api.elsevier.com", "api.wiley.com", "api.springernature.com"}
-        use_http2 = ((known_api or not getattr(req, "_lj_addresses", ()))
+        strict_public = getattr(req, "_lj_strict_public", False)
+        use_http2 = (not strict_public and (known_api or not getattr(req, "_lj_addresses", ()))
                      and req.host not in {"pmc-oa-opendata.s3.amazonaws.com", "storage.googleapis.com"})
         with self.pacing_lock:
             if use_http2 and not self._http2_checked:
@@ -356,9 +401,8 @@ class Transport:
                 request = mod.Request("GET", req.full_url, headers=dict(req.header_items()),
                                       extensions={"timeout": dict.fromkeys(("connect", "read", "write", "pool"), timeout)})
                 response = pool.handle_request(request)
-            except (mod.HTTPError, ValueError):
-                # Fall back on connection/protocol errors, never HTTP denials.
-                pass
+            except (mod.HTTPError, ValueError) as exc:
+                raise OSError("HTTP/2 stream failed") from exc
             else:
                 from email.message import Message
                 headers = Message()
@@ -372,20 +416,21 @@ class Transport:
                 return
         req._lj_stream = True
         try:
-            response = self.stream_opener.open(req, timeout=timeout)
+            opener = self.public_stream_opener if strict_public else self.stream_opener
+            response = opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             response = exc
         with response:
             yield response.code, response.headers, response
 
     def download_stream(self, url, *, dest_path=None, headers=None, timeout=35,
-                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6):
+                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6, strict_public=False):
         """Stream a bounded response, with a separate ephemeral cookie jar per call.
 
         A validator returns True or vetted IPs for allowed URLs, before each hop.
         The result retains only a bounded preview and the streaming content facts.
         """
-        jar = http.cookiejar.CookieJar()
+        jar = None if strict_public else http.cookiejar.CookieJar()
         outgoing = dict(headers or {})
         outgoing.setdefault("Accept-Encoding", "identity")
         deadline = time.monotonic() + timeout
@@ -399,15 +444,26 @@ class Transport:
                 allowed = url_validator(url) if url_validator is not None else True
                 if not allowed:
                     return StreamResult(url=url, error="forbidden-redirect")
+                if strict_public:
+                    try:
+                        allowed = resolve_public_addresses(url)
+                    except socket.gaierror:
+                        return StreamResult(url=url, error="dns-not-found")
+                    if not allowed:
+                        return StreamResult(url=url, error="forbidden-redirect")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError
                 req = urllib.request.Request(url, headers=outgoing)
+                req._lj_strict_public = strict_public
+                req._lj_no_replay = True
                 if isinstance(allowed, tuple):
                     req._lj_addresses = allowed
-                jar.add_cookie_header(req)
+                if jar is not None:
+                    jar.add_cookie_header(req)
                 with self.pace(url, timeout=remaining), self._stream_response(req, remaining) as (status, hdrs, raw):
-                    jar.extract_cookies(urllib.response.addinfourl(io.BytesIO(), hdrs, url), req)
+                    if jar is not None:
+                        jar.extract_cookies(urllib.response.addinfourl(io.BytesIO(), hdrs, url), req)
                     if status in {301, 302, 303, 307, 308} and hdrs.get("Location"):
                         target = urllib.parse.urljoin(url, hdrs["Location"])
                         next_hop = urllib.parse.urlsplit(target)
