@@ -332,7 +332,7 @@ def http_get_json(url: str, timeout: int = TIMEOUT, email: str = "", *, data=Non
                and "filter=doi%3A" not in url else ENTITY_TTL)
 
     def retrieve():
-        def attempt():
+        def attempt(_cooldown_checker):
             response_headers = {}
             status, raw, error = transport().get(url, timeout=timeout, headers=hdrs, data=data,
                                                 response_headers=response_headers, retries=0, redirect_validator=_item_host_allowed)
@@ -366,31 +366,45 @@ _probe_state = threading.local()
 def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=None, replayable=True, deferred=None):
     budget, event_log, phase, item_key = getattr(_probe_state, "run", (0, None, "standalone", ""))
     key = ctx["state_key"] if ctx else item_key
-    host_scope = "host:" + (urllib.parse.urlsplit(canonical_url(url)).hostname or "")
     route_scope = ("metadata:" + source) if operation == "metadata" else ("url:" + str(candidate_id(url)))
     state_store = event_log.state_store if event_log is not None else None
 
-    def mark_pending(deadline):
+    def lookup_cooldown(target, scope=None):
+        if state_store is None:
+            return ""
+        host = urllib.parse.urlsplit(canonical_url(target)).hostname
+        return state_store.cooldown(("host:" + host, scope or "url:" + candidate_id(target)),
+                                    next_retry_iso(0)) if host else ""
+
+    def mark_pending(deadline, *, cooled=False):
         if event_log is not None:
             event_log.record_retry(key, source, deadline)
         if ctx is not None:
             ctx["next_retry_at"] = max(ctx.get("next_retry_at") or "", deadline)
-            if operation in {"fetch_tei", "fetch_xml"}:
+            if operation in {"fetch_tei", "fetch_xml"} or (cooled and operation in {"download", "archive_download"}):
                 ctx["transient_candidate"] = True
                 ctx["probes"].append((source, "candidate_retry_pending", 0))
+        elif cooled and operation != "metadata" and getattr(_probe_state, "observations", None) is not None:
+            _probe_state.observations.append((source, "quota_exhausted", 429))
 
-    if state_store is not None and (deadline := state_store.cooldown((host_scope, route_scope), next_retry_iso(0))):
-        mark_pending(deadline)
+    if deadline := lookup_cooldown(url, route_scope):
+        mark_pending(deadline, cooled=True)
         event_log.append(item_key=key, phase=phase, source=source, operation=operation, url=url,
                          attempt=0, outcome="cooldown", retryable=True)
-        if ctx is None and operation != "metadata" and getattr(_probe_state, "observations", None) is not None:
-            _probe_state.observations.append((source, "quota_exhausted", 429))
         return deferred
+
+    hop_deadline = ""
+
+    def check_hop(target):
+        nonlocal hop_deadline
+        hop_deadline = lookup_cooldown(target)
+        return hop_deadline
+
     for attempt in range(1, budget + 2):
         started = time.monotonic()
-        value, status, outcome, retry_after_s, resolved_url = call()
+        value, status, outcome, retry_after_s, resolved_url = call(check_hop if state_store is not None else None)
         resolved_url = canonical_url(resolved_url)
-        retryable = replayable and retryable_attempt(status, outcome)
+        retryable = bool(hop_deadline) or (replayable and retryable_attempt(status, outcome))
         elapsed = round((time.monotonic() - started) * 1000)
         if event_log is not None:
             route = candidate or {}
@@ -400,6 +414,9 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
                              attempt=attempt, http_status=status or None, outcome=outcome, retryable=retryable,
                              retry_after_s=retry_after_s, elapsed_ms=elapsed, access_basis=route.get("oa_status"),
                              discovered_by=route.get("discovered_by", ()), wayback=route.get("wayback"))
+        if hop_deadline:
+            mark_pending(hop_deadline, cooled=True)
+            return value
         server_deadline = ""
         if retry_after_s and status in {429, 503} and outcome not in {"waf-html", "paywall-html"}:
             server_deadline = next_retry_iso(retry_after_s)
@@ -611,7 +628,8 @@ def try_download_pdf(
     def run(dest):
         result = transport().download_stream(url, headers=headers, timeout=timeout, dest_path=dest,
                                              max_bytes=MAX_PDF_BYTES, url_validator=url_policy or _item_url_validator,
-                                             strict_public=bool(url_policy))
+                                             strict_public=bool(url_policy),
+                                             cooldown_checker=getattr(_probe_state, "cooldown_checker", None))
         _probe_state.download_status = result.status
         _probe_state.download_retry_after = retry_after_header(result.headers)
         _probe_state.effective_url = result.url
@@ -619,7 +637,7 @@ def try_download_pdf(
             _update_openalex_quota(result.status, {k.lower(): v for k, v in (result.headers or {}).items()})
         if result.error:
             kind = ("rejected" if result.error in {"forbidden-redirect", "size-limit-or-invalid-url"}
-                    else result.error if result.error in {"timeout", "tls", "dns-not-found"} else "network")
+                    else result.error if result.error in {"cooldown", "timeout", "tls", "dns-not-found"} else "network")
             return None, kind, result.error, []
         status, data = result.status, result.preview
         _probe_state.download_status = status
@@ -657,8 +675,8 @@ def try_download_pdf(
 
 
 def _stream_attempts(url, *, source, operation, ctx=None, candidate=None, **options):
-    def attempt():
-        result = transport().download_stream(url, **options)
+    def attempt(cooldown_checker):
+        result = transport().download_stream(url, cooldown_checker=cooldown_checker, **options)
         outcome = denial_outcome(result.status, result.headers, result.preview) or result.error or (
             "ok" if result.status == 200 else "http-error")
         resolved_url = "" if result.error in {"forbidden-redirect", "size-limit-or-invalid-url"} else result.url
@@ -669,7 +687,7 @@ def _stream_attempts(url, *, source, operation, ctx=None, candidate=None, **opti
 
 
 def _pdf_attempts(url, *, destination, source, ctx, candidate=None, admit=None, **options):
-    def attempt():
+    def attempt(cooldown_checker):
         if admit is not None and not admit():
             _probe_state.download_status = 429
             return (None, "rate-limited", "run download cap or quota exhausted", []), 429, "quota-exhausted", 0., ""
@@ -677,15 +695,19 @@ def _pdf_attempts(url, *, destination, source, ctx, candidate=None, admit=None, 
         _probe_state.download_retry_after = 0.0
         _probe_state.effective_url = url
         destination.unlink(missing_ok=True)
-        result = try_download_pdf(url, **options)
+        _probe_state.cooldown_checker = cooldown_checker
+        try:
+            result = try_download_pdf(url, **options)
+        finally:
+            _probe_state.cooldown_checker = None
         resolved_url = "" if result[1] == "rejected" else _probe_state.effective_url
         return result, _probe_state.download_status, result[1], _probe_state.download_retry_after, resolved_url
 
-    _probe_state.download_status = 429
+    _probe_state.download_status = 0
     _probe_state.effective_url = url
     return _run_source_attempts(attempt, url=url, source=source,
                                 operation="archive_download" if candidate and candidate.get("wayback") else "download",
-                                ctx=ctx, candidate=candidate, deferred=(None, "rate-limited", "server cooldown", []))
+                                ctx=ctx, candidate=candidate, deferred=(None, "cooldown", "server cooldown", []))
 
 
 def _xml_payload(url, limit=25*1024*1024, headers=None, *, ctx=None):
@@ -905,7 +927,7 @@ def download_openalex_tei_xml(
     url = _append_query(f"https://content.openalex.org/works/{wid}.grobid-xml", api_key=api_key)
     headers = {"User-Agent": build_api_ua(), "Accept-Encoding": "identity"}
 
-    def attempt():
+    def attempt(cooldown_checker):
         if rate_limiter is not None:
             if not rate_limiter.reserve_openalex_download():
                 return b"", 0, "quota-exhausted", 0., ""
@@ -935,10 +957,12 @@ def download_openalex_tei_xml(
                     return parts.scheme == "https" and parts.port in (None, 443) and _item_url_validator(target)
 
                 reply = transport().download_stream(url, headers=headers, timeout=timeout, dest_path=destination,
-                                                     max_bytes=max_bytes, url_validator=tei_validator)
+                                                     max_bytes=max_bytes, url_validator=tei_validator,
+                                                     cooldown_checker=cooldown_checker)
                 status, response_headers = reply.status, reply.headers
                 if reply.error:
-                    return b"", status, reply.error, retry_after_header(response_headers), ""
+                    resolved_url = reply.url if reply.error == "cooldown" else ""
+                    return b"", status, reply.error, retry_after_header(response_headers), resolved_url
                 resolved_url = reply.url
                 body = destination.read_bytes() if status == 200 and reply.facts else reply.preview
         outcome = denial_outcome(status, response_headers, body) or ("ok" if status == 200 else "http-error")
@@ -2089,6 +2113,8 @@ def probe_cn_oa_pdf(doi):
     url = "https://doi.org/" + urllib.parse.quote(doi, safe="/")
     response = _stream_attempts(url, source="doi.org", operation="cn_landing", max_bytes=2*1024*1024,
                                 timeout=TIMEOUT, url_validator=_item_url_validator)
+    if response.error == "cooldown":
+        return None, "cooldown"
     raw = response.preview.decode("utf-8", errors="replace")
     cls = classify_html(raw, response.status, str(response.headers))
     if response.error or response.status != 200 or cls != "landing-html":

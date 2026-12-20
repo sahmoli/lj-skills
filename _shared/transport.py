@@ -498,10 +498,12 @@ class Transport:
             yield response.code, response.headers, response
 
     def download_stream(self, url, *, dest_path=None, headers=None, timeout=35,
-                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6, strict_public=False):
+                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6, strict_public=False,
+                        cooldown_checker=None):
         """Stream a bounded response, with a separate ephemeral cookie jar per call.
 
         A validator returns True or vetted IPs for allowed URLs, before each hop.
+        The cooldown checker can defer a validated hop before any HTTP request.
         The result retains only a bounded preview and the streaming content facts.
         """
         jar = None if strict_public else http.cookiejar.CookieJar()
@@ -527,6 +529,8 @@ class Transport:
                         return StreamResult(url=url, error="dns-not-found")
                     if not allowed:
                         return StreamResult(url=url, error="forbidden-redirect")
+                if cooldown_checker is not None and cooldown_checker(url):
+                    return StreamResult(url=url, error="cooldown")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError

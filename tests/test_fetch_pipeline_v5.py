@@ -4,6 +4,7 @@ import copy
 import datetime as dt
 from email.message import Message
 import io
+import itertools
 import json
 from pathlib import Path
 import socket
@@ -38,6 +39,11 @@ DOI = "10.1234/example"
 PAPER_TITLE = "Ecological Communities and Disturbance Recovery"
 REPOSITORY = "https://zenodo.org/records/10/files/paper.pdf"
 GRANT = ["--online", "--privacy", "published", "--email", "", "--workers", "1", "--no-jats-fallback"]
+DELIMITED_HEADINGS = (
+    "1 | INTRODUCTION", "1. | INTRODUCTION", "1 | I N T R O D U C T I O N", "I | B A C K G R O U N D",
+    "1 - Introduction", "I / Background", "1] Introduction", "II: Methods", "1 \u2013 Introduction",
+    "1 \u2014 Background", "I | M A T E R I A L S  A N D  M E T H O D S",
+)
 
 
 def event_rows(root):
@@ -916,7 +922,7 @@ class PipelineV5(unittest.TestCase):
 
     def test_wrong_article_with_numbered_body_citation_stays_out_of_main_pdf(self):
         headings = ("1. Introduction", "1 Introduction", "I. Introduction", "1. Background", "1.1 Observations",
-                    "Abstract:", "1.\nIntro\nduction", "II - Discussion", "We cite")
+                    "Abstract:", "1.\nIntro\nduction", "II - Discussion", "We cite", *DELIMITED_HEADINGS)
         for index, heading in enumerate(headings):
             with self.subTest(heading=heading):
                 self.out = self.root / f"article-{index}"
@@ -938,27 +944,45 @@ class PipelineV5(unittest.TestCase):
                 self.assertIn(DOI, verdict["detected_dois"])
                 self.assertFalse(verdict["citation_ready"])
 
-    def test_redirected_retry_after_cools_both_urls_and_only_responder_host(self):
+    def test_article_header_doi_remains_verifiable_before_delimited_headings(self):
+        pdf = self.root / "article.pdf"
+        cited_doi = "10.1234/cited"
+        for heading, doi_label in itertools.product(DELIMITED_HEADINGS, ("", "DOI: ")):
+            with self.subTest(heading=heading, doi_label=doi_label):
+                text = (f"{PAPER_TITLE}\nExample 2023\n{doi_label}{DOI}\n{heading}\n"
+                        f"Sediment studies informed the analysis.\nDOI: {cited_doi}\n" + "Ecological results. " * 12)
+                self.assertNotIn(cited_doi, verify_pdf._article_header(text, PAPER_TITLE))
+                pdf.write_bytes(make_pdf_bytes([text]))
+                verdict = verify_pdf.validate(pdf, title=PAPER_TITLE, doi=DOI)
+                self.assertEqual(verdict["header_dois"], [DOI])
+                self.assertIn(cited_doi, verdict["detected_dois"])
+                self.assertEqual(verdict["status"], "verified")
+                self.assertTrue(verdict["citation_ready"])
+
+    def test_redirect_hops_respect_persisted_cooldown_in_all_candidate_orders(self):
         resolver = f"https://doi.org/{DOI}"
+        alias_resolver = f"https://dx.doi.org/{DOI}"
+        resolver_urls = {resolver, alias_resolver}
         other_doi = "10.1234/other"
         other_resolver = f"https://doi.org/{other_doi}"
         other_pdf = "https://osf.io/fixture.pdf"
-        self.write_leads(dict(doi=DOI, url=resolver), dict(doi=DOI, url=REPOSITORY))
         now = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
         dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
         other_bytes = make_pdf_bytes([f"{PAPER_TITLE}\nDOI: {other_doi}\nAbstract\n" + "Ecological results. " * 12])
+        orders = ((resolver, REPOSITORY), (REPOSITORY, resolver), (resolver, alias_resolver, REPOSITORY))
 
-        for status in (429, 503):
-            with self.subTest(status=status):
-                self.out = self.root / f"cooldown-{status}"
+        for test, (status, order) in enumerate(itertools.product((429, 503), orders)):
+            with self.subTest(status=status, order=order):
+                self.out = self.root / f"cooldown-{test}"
+                self.write_leads(*(dict(doi=DOI, url=url) for url in order))
                 calls = []
 
                 def wire(req, timeout):
                     url = req.full_url
                     calls.append(url)
                     headers = Message()
-                    if url in {resolver, other_resolver}:
-                        headers["Location"] = REPOSITORY if url == resolver else other_pdf
+                    if url in resolver_urls or url == other_resolver:
+                        headers["Location"] = other_pdf if url == other_resolver else REPOSITORY
                         return contextlib.nullcontext((302, headers, io.BytesIO()))
                     if url == REPOSITORY:
                         headers["Retry-After"] = "3600"
@@ -972,19 +996,34 @@ class PipelineV5(unittest.TestCase):
                         patch.object(fetch, "next_retry_iso", side_effect=lambda seconds: (now + dt.timedelta(seconds=seconds)).isoformat()):
                     first = self.run_fetch(client=Transport(), flags=flags)
                     self.assertEqual(calls.count(REPOSITORY), 1)
+                    relevant = set(order)
+                    expected_first = [order[0]]
+                    if order[0] != REPOSITORY:
+                        expected_first.append(REPOSITORY)
+                    aliases = [url for url in order[1:] if url != REPOSITORY]
+                    self.assertEqual([url for url in calls if url in relevant], expected_first + aliases)
+                    checkpoint = len(calls)
                     resumed = self.run_fetch(client=Transport(), flags=flags)
                     self.assertEqual(calls.count(REPOSITORY), 1)
-                    self.assertEqual(calls.count(resolver), 1)
+                    self.assertEqual([url for url in calls[checkpoint:] if url in relevant], aliases)
                     other = self.run_fetch(client=Transport(), options={"doi": other_doi, "slug": "other", "known_oa_url": other_resolver})
+                events = event_rows(self.out)
                 for report in (first, resumed):
                     self.assertEqual(report["retry_pending"][0]["next_retry_at"], "2026-12-21T01:00:00+00:00")
-                    self.assertTrue(any(row["run_id"] == report["run_id"] and row["url_redacted"] == REPOSITORY
-                                        and row["outcome"] == "cooldown" and row["attempt"] == 0 for row in event_rows(self.out)))
+                    cooled = [row for row in events if row["run_id"] == report["run_id"] and row["outcome"] == "cooldown"]
+                    for url in aliases:
+                        event, = [row for row in cooled if row["url_redacted"] == url]
+                        self.assertEqual(event["resolved_url_redacted"], REPOSITORY)
+                        self.assertIsNone(event["http_status"])
+                        self.assertTrue(event["retryable"])
+                    if report is resumed or order[0] != REPOSITORY:
+                        self.assertTrue(any(row["url_redacted"] == REPOSITORY and row["attempt"] == 0 for row in cooled))
                 cooldowns = json.loads((self.out / "_acquisition/fetch-state.json").read_bytes())["cooldowns"]
-                expected = {f"url:{candidate_id(resolver)}", f"url:{candidate_id(REPOSITORY)}"}
+                expected = {f"url:{candidate_id(order[0])}", f"url:{candidate_id(REPOSITORY)}"}
                 if status == 429:
                     expected.add("host:zenodo.org")
                 self.assertEqual(set(cooldowns), expected)
+                self.assertEqual(set(cooldowns.values()), {"2026-12-21T01:00:00+00:00"})
                 self.assertEqual(calls.count(other_resolver), 1)
                 self.assertEqual(calls.count(other_pdf), 1)
                 self.assertEqual(other["fetched"][0]["doi"], other_doi)

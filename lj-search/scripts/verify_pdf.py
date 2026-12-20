@@ -258,13 +258,14 @@ VISIBLE_VERSIONS = {
 REFERENCE_HEADING = r"(?im)^\s*(?:references|bibliography|literature cited)\b"
 _BODY_SECTIONS = ("abstract", "introduction", "summary", "background", "methods", "methodology",
                   "materials and methods", "results", "discussion", "conclusion", "conclusions")
-_SECTION_LABEL = "|".join(r"\s*".join(section) if " " not in section else section
+_SECTION_LABEL = "|".join(r"\s+".join(r"\s*".join(word) for word in section.split())
                           for section in _BODY_SECTIONS)
 _SECTION_NUMBER = r"[\[(]?(?:\d+(?:\.\d+)*|[ivxlcdm]+)[\])]?"
-_SECTION_SEPARATOR = r"(?:[\t ]*[.):–—-]+[\t ]*(?:\n[\t ]*)?|[\t ]+|[\t ]*\n[\t ]*)"
+_SECTION_PUNCTUATION = r".:|)\]/\u00b7\u2013\u2014\u2022-"
+_SECTION_SEPARATOR = rf"[\s{_SECTION_PUNCTUATION}]+"
 _BODY_HEADING = re.compile(
-    rf"^[\t ]*(?:{_SECTION_NUMBER}{_SECTION_SEPARATOR})?(?:{_SECTION_LABEL})\b"
-    r"|^[\t ]*\d+(?:\.\d+)+[\t .):–—-]+\S",
+    rf"^[\t ]*(?!{DOI_RE.pattern})(?:(?:{_SECTION_NUMBER}{_SECTION_SEPARATOR})?(?:{_SECTION_LABEL})\b"
+    rf"|\d+(?:\.\d+)+[\t {_SECTION_PUNCTUATION}]+\S)",
     re.I | re.M,
 )
 _CITATION_CONTEXT = re.compile(r"^[\t ]*(?:\[\d+\][\t ]+|(?:we cite|as cited in|cited by|see also|see e\.g\.)\b)", re.I | re.M)
