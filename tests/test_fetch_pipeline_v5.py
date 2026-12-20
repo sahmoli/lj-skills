@@ -26,7 +26,7 @@ import verify_pdf
 import wayback_cdx
 from _lj.policy import Denied
 from acquisition_policy import circuit_key, classify_item_outcome, resolve_openrxiv_route
-from attempt_ledger import AttemptLedger, merge_candidates
+from attempt_ledger import AttemptLedger, candidate_id, merge_candidates
 from pdf_facts import scan_stream
 from retrieval_leads import load_leads
 from transport import (PooledHTTP, PooledHTTPS, PublisherCircuitBreaker, SafeRedirect, StreamResult,
@@ -913,6 +913,110 @@ class PipelineV5(unittest.TestCase):
                 self.assertEqual(verdict["header_dois"], [])
                 self.assertEqual(verdict["status"], "needs-review")
                 self.assertFalse(verdict["citation_ready"])
+
+    def test_wrong_article_with_numbered_body_citation_stays_out_of_main_pdf(self):
+        headings = ("1. Introduction", "1 Introduction", "I. Introduction", "1. Background", "1.1 Observations",
+                    "Abstract:", "1.\nIntro\nduction", "II - Discussion", "We cite")
+        for index, heading in enumerate(headings):
+            with self.subTest(heading=heading):
+                self.out = self.root / f"article-{index}"
+                text = (f"Marine geology in the northern shelf\nSmith 2025\n{heading}\n{PAPER_TITLE}\nDOI: {DOI}\n"
+                        + "Sediment samples were collected in the region.\n" * 7)
+                raw = make_pdf_bytes([text])
+
+                def stream(url, dest_path, **options):
+                    if url == REPOSITORY:
+                        return self.pdf_response(url, raw, dest_path)
+                    return StreamResult(404, url, Message())
+
+                report = self.run_fetch(options={"known_oa_url": REPOSITORY}, client=Mock(download_stream=stream))
+                self.assertFalse(report["fetched"])
+                self.assertFalse((self.out / "fixture.pdf").exists())
+                row, = report["needs_review"]
+                verdict = verify_pdf.validate(Path(row["path"]), title=PAPER_TITLE, doi=DOI)
+                self.assertEqual(verdict["header_dois"], [])
+                self.assertIn(DOI, verdict["detected_dois"])
+                self.assertFalse(verdict["citation_ready"])
+
+    def test_redirected_retry_after_cools_both_urls_and_only_responder_host(self):
+        resolver = f"https://doi.org/{DOI}"
+        other_doi = "10.1234/other"
+        other_resolver = f"https://doi.org/{other_doi}"
+        other_pdf = "https://osf.io/fixture.pdf"
+        self.write_leads(dict(doi=DOI, url=resolver), dict(doi=DOI, url=REPOSITORY))
+        now = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
+        dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
+        other_bytes = make_pdf_bytes([f"{PAPER_TITLE}\nDOI: {other_doi}\nAbstract\n" + "Ecological results. " * 12])
+
+        for status in (429, 503):
+            with self.subTest(status=status):
+                self.out = self.root / f"cooldown-{status}"
+                calls = []
+
+                def wire(req, timeout):
+                    url = req.full_url
+                    calls.append(url)
+                    headers = Message()
+                    if url in {resolver, other_resolver}:
+                        headers["Location"] = REPOSITORY if url == resolver else other_pdf
+                        return contextlib.nullcontext((302, headers, io.BytesIO()))
+                    if url == REPOSITORY:
+                        headers["Retry-After"] = "3600"
+                        return contextlib.nullcontext((status, headers, io.BytesIO()))
+                    if url == other_pdf:
+                        return contextlib.nullcontext((200, headers, io.BytesIO(other_bytes)))
+                    return contextlib.nullcontext((404, headers, io.BytesIO()))
+
+                flags = ["--leads", str(self.leads)]
+                with patch("socket.getaddrinfo", return_value=dns), patch.object(Transport, "_stream_response", side_effect=wire), \
+                        patch.object(fetch, "next_retry_iso", side_effect=lambda seconds: (now + dt.timedelta(seconds=seconds)).isoformat()):
+                    first = self.run_fetch(client=Transport(), flags=flags)
+                    self.assertEqual(calls.count(REPOSITORY), 1)
+                    resumed = self.run_fetch(client=Transport(), flags=flags)
+                    self.assertEqual(calls.count(REPOSITORY), 1)
+                    self.assertEqual(calls.count(resolver), 1)
+                    other = self.run_fetch(client=Transport(), options={"doi": other_doi, "slug": "other", "known_oa_url": other_resolver})
+                for report in (first, resumed):
+                    self.assertEqual(report["retry_pending"][0]["next_retry_at"], "2026-12-21T01:00:00+00:00")
+                    self.assertTrue(any(row["run_id"] == report["run_id"] and row["url_redacted"] == REPOSITORY
+                                        and row["outcome"] == "cooldown" and row["attempt"] == 0 for row in event_rows(self.out)))
+                cooldowns = json.loads((self.out / "_acquisition/fetch-state.json").read_bytes())["cooldowns"]
+                expected = {f"url:{candidate_id(resolver)}", f"url:{candidate_id(REPOSITORY)}"}
+                if status == 429:
+                    expected.add("host:zenodo.org")
+                self.assertEqual(set(cooldowns), expected)
+                self.assertEqual(calls.count(other_resolver), 1)
+                self.assertEqual(calls.count(other_pdf), 1)
+                self.assertEqual(other["fetched"][0]["doi"], other_doi)
+
+    def test_malformed_redirect_is_rejected_and_next_candidate_completes_batch(self):
+        fallback = "https://osf.io/fixture.pdf"
+        self.write_leads(dict(doi=DOI, url=REPOSITORY), dict(doi=DOI, url=fallback))
+        raw = self.paper_pdf()
+        dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
+        for index, invalid in enumerate(("https://zenodo.org:65536/paper.pdf", "https://[2606:4700::1/paper.pdf")):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(circuit_key(invalid, "publisher"))
+                self.out = self.root / f"invalid-{index}"
+                requests = []
+
+                def wire(req, timeout):
+                    requests.append(req.full_url)
+                    headers = Message()
+                    if req.full_url == REPOSITORY:
+                        headers["Location"] = invalid
+                        return contextlib.nullcontext((302, headers, io.BytesIO()))
+                    self.assertEqual(req.full_url, fallback)
+                    return contextlib.nullcontext((200, headers, io.BytesIO(raw)))
+
+                client = Transport()
+                with patch("socket.getaddrinfo", return_value=dns), patch.object(client, "_stream_response", side_effect=wire):
+                    report = self.run_fetch(client=client, flags=["--leads", str(self.leads)])
+                self.assertEqual(requests, [REPOSITORY, fallback])
+                self.assertEqual(report["fetched"][0]["source_url"], fallback)
+                rejected, = (row for row in event_rows(self.out) if row["outcome"] == "rejected")
+                self.assertEqual(rejected["url_redacted"], REPOSITORY)
+                self.assertNotIn("resolved_origin", rejected)
 
     def test_five_page_pdf_query_form_on_interior_page_is_proof(self):
         pdf = self.root / "interior-proof.pdf"

@@ -7,6 +7,8 @@ import shutil
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
+from url_policy import canonical_url
+
 
 LINEAGES = {
     "api.openalex.org": "openalex_unpaywall",
@@ -79,13 +81,8 @@ def next_retry_iso(delay):
 
 
 def circuit_key(url, service_class):
-    parts = urlsplit(url)
-    port = parts.port
-    default = 443 if parts.scheme == "https" else 80
-    host = parts.hostname or ""
-    host = f"[{host}]" if ":" in host else host
-    origin = f"{parts.scheme}://{host}"
-    return (f"{origin}:{port}" if port and port != default else origin, service_class)
+    parts = urlsplit(canonical_url(url))
+    return (f"{parts.scheme}://{parts.netloc}", service_class) if parts.netloc else None
 
 
 @dataclass(frozen=True)

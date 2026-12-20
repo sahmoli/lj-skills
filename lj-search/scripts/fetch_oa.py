@@ -341,7 +341,7 @@ def http_get_json(url: str, timeout: int = TIMEOUT, email: str = "", *, data=Non
                        or (error if error in {"waf-html", "paywall-html"} else "network" if status == 0 else "http-error"))
             if outcome in {"waf-html", "paywall-html"}:
                 error = outcome
-            return (status, raw, error, response_headers), status, outcome, wait
+            return (status, raw, error, response_headers), status, outcome, wait, url
 
         status, raw, error, response_headers = _run_source_attempts(
             attempt, url=url, source=host, operation="metadata", replayable=data is None or host == "api.semanticscholar.org",
@@ -366,7 +366,7 @@ _probe_state = threading.local()
 def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=None, replayable=True, deferred=None):
     budget, event_log, phase, item_key = getattr(_probe_state, "run", (0, None, "standalone", ""))
     key = ctx["state_key"] if ctx else item_key
-    host_scope = "host:" + (urllib.parse.urlsplit(url).hostname or "")
+    host_scope = "host:" + (urllib.parse.urlsplit(canonical_url(url)).hostname or "")
     route_scope = ("metadata:" + source) if operation == "metadata" else ("url:" + str(candidate_id(url)))
     state_store = event_log.state_store if event_log is not None else None
 
@@ -388,13 +388,12 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
         return deferred
     for attempt in range(1, budget + 2):
         started = time.monotonic()
-        value, status, outcome, retry_after_s = call()
+        value, status, outcome, retry_after_s, resolved_url = call()
+        resolved_url = canonical_url(resolved_url)
         retryable = replayable and retryable_attempt(status, outcome)
         elapsed = round((time.monotonic() - started) * 1000)
         if event_log is not None:
             route = candidate or {}
-            resolved_url = (_probe_state.effective_url if operation in {"download", "archive_download"}
-                            else getattr(value, "url", ""))
             event_log.append(item_key=ctx["state_key"] if ctx else item_key, phase=phase, source=source,
                              operation=operation, url=url, resolved_url=resolved_url,
                              parent_candidate_id=route.get("parent_candidate_id"),
@@ -405,7 +404,13 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
         if retry_after_s and status in {429, 503} and outcome not in {"waf-html", "paywall-html"}:
             server_deadline = next_retry_iso(retry_after_s)
             if state_store is not None:
-                state_store.record_cooldown((route_scope, host_scope) if status == 429 else (route_scope,), server_deadline)
+                scopes = {route_scope}
+                if resolved_url:
+                    if operation != "metadata":
+                        scopes.add("url:" + candidate_id(resolved_url))
+                    if status == 429:
+                        scopes.add("host:" + urllib.parse.urlsplit(resolved_url).hostname)
+                state_store.record_cooldown(scopes, server_deadline)
         if not retryable:
             if server_deadline and outcome == "quota-exhausted":
                 mark_pending(server_deadline)
@@ -656,7 +661,8 @@ def _stream_attempts(url, *, source, operation, ctx=None, candidate=None, **opti
         result = transport().download_stream(url, **options)
         outcome = denial_outcome(result.status, result.headers, result.preview) or result.error or (
             "ok" if result.status == 200 else "http-error")
-        return result, result.status, outcome, retry_after_header(result.headers)
+        resolved_url = "" if result.error in {"forbidden-redirect", "size-limit-or-invalid-url"} else result.url
+        return result, result.status, outcome, retry_after_header(result.headers), resolved_url
 
     return _run_source_attempts(attempt, url=url, source=source, operation=operation, ctx=ctx, candidate=candidate,
                                 deferred=StreamResult(status=429, url=url, error="cooldown"))
@@ -666,13 +672,14 @@ def _pdf_attempts(url, *, destination, source, ctx, candidate=None, admit=None, 
     def attempt():
         if admit is not None and not admit():
             _probe_state.download_status = 429
-            return (None, "rate-limited", "run download cap or quota exhausted", []), 429, "quota-exhausted", 0.
+            return (None, "rate-limited", "run download cap or quota exhausted", []), 429, "quota-exhausted", 0., ""
         _probe_state.download_status = 0
         _probe_state.download_retry_after = 0.0
         _probe_state.effective_url = url
         destination.unlink(missing_ok=True)
         result = try_download_pdf(url, **options)
-        return result, _probe_state.download_status, result[1], _probe_state.download_retry_after
+        resolved_url = "" if result[1] == "rejected" else _probe_state.effective_url
+        return result, _probe_state.download_status, result[1], _probe_state.download_retry_after, resolved_url
 
     _probe_state.download_status = 429
     _probe_state.effective_url = url
@@ -901,8 +908,9 @@ def download_openalex_tei_xml(
     def attempt():
         if rate_limiter is not None:
             if not rate_limiter.reserve_openalex_download():
-                return b"", 0, "quota-exhausted", 0.
+                return b"", 0, "quota-exhausted", 0., ""
             rate_limiter.wait("content.openalex.org")
+        resolved_url = url
         if opener is not None:
             try:
                 with opener.open(urllib.request.Request(url, headers=headers), timeout=timeout) as reply:
@@ -917,7 +925,7 @@ def download_openalex_tei_xml(
                     except OSError:
                         body = b""
             except OSError:
-                return b"", 0, "network", 0.
+                return b"", 0, "network", 0., ""
         else:
             with tempfile.TemporaryDirectory(prefix="ljfetch-tei-") as directory:
                 destination = Path(directory) / "body"
@@ -930,7 +938,8 @@ def download_openalex_tei_xml(
                                                      max_bytes=max_bytes, url_validator=tei_validator)
                 status, response_headers = reply.status, reply.headers
                 if reply.error:
-                    return b"", status, reply.error, retry_after_header(response_headers)
+                    return b"", status, reply.error, retry_after_header(response_headers), ""
+                resolved_url = reply.url
                 body = destination.read_bytes() if status == 200 and reply.facts else reply.preview
         outcome = denial_outcome(status, response_headers, body) or ("ok" if status == 200 else "http-error")
         if status == 429:
@@ -942,7 +951,7 @@ def download_openalex_tei_xml(
             if getattr(_probe_state, "observations", None) is not None:
                 _probe_state.observations.append(("content.openalex.org", "quota_exhausted", status))
         return (body if status == 200 and outcome == "ok" and len(body) <= max_bytes else b"",
-                status, outcome, retry_after_header(response_headers))
+                status, outcome, retry_after_header(response_headers), resolved_url)
 
     raw = _run_source_attempts(attempt, url=url, source="content.openalex.org", operation="fetch_tei", ctx=ctx, deferred=b"")
     head_l = raw[:1024].lstrip().lower()
@@ -2696,8 +2705,13 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     data, fclass, detail, scraped = _pdf_attempts(u, destination=tmp_pdf, source=source,
                           ctx=ctx, candidate=cand, admit=_reserve_openalex_pdf if source == "openalex-content" else None,
                           **download_options)
+                    effective_url = "" if fclass == "rejected" else canonical_url(_probe_state.effective_url or u)
+                    if not effective_url:
+                        tmp_pdf.unlink(missing_ok=True)
+                        attempts.append(f"{source}: {detail if fclass == 'rejected' else 'invalid final URL'}")
+                        failure_classes.append("rejected")
+                        continue
                     status = _probe_state.download_status
-                    effective_url = _probe_state.effective_url or u
                     effective_host = urllib.parse.urlsplit(effective_url).hostname
                     final_publisher = (host_in(effective_host, COMMERCIAL - {"doi.org"})
                                        or (primary and effective_host == host and host != "doi.org"))

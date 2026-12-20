@@ -256,6 +256,37 @@ VISIBLE_VERSIONS = {
 
 
 REFERENCE_HEADING = r"(?im)^\s*(?:references|bibliography|literature cited)\b"
+_BODY_SECTIONS = ("abstract", "introduction", "summary", "background", "methods", "methodology",
+                  "materials and methods", "results", "discussion", "conclusion", "conclusions")
+_SECTION_LABEL = "|".join(r"\s*".join(section) if " " not in section else section
+                          for section in _BODY_SECTIONS)
+_SECTION_NUMBER = r"[\[(]?(?:\d+(?:\.\d+)*|[ivxlcdm]+)[\])]?"
+_SECTION_SEPARATOR = r"(?:[\t ]*[.):–—-]+[\t ]*(?:\n[\t ]*)?|[\t ]+|[\t ]*\n[\t ]*)"
+_BODY_HEADING = re.compile(
+    rf"^[\t ]*(?:{_SECTION_NUMBER}{_SECTION_SEPARATOR})?(?:{_SECTION_LABEL})\b"
+    r"|^[\t ]*\d+(?:\.\d+)+[\t .):–—-]+\S",
+    re.I | re.M,
+)
+_CITATION_CONTEXT = re.compile(r"^[\t ]*(?:\[\d+\][\t ]+|(?:we cite|as cited in|cited by|see also|see e\.g\.)\b)", re.I | re.M)
+_HEADER_DOI = re.compile(
+    r"^[\t ]*(?:[\w .,'’&()-]{1,100}\b(?:19|20)\d{2}\)?[ \t]+(?=(?:article[ \t]+)?doi\b))?"
+    r"(?:(?:article[\t ]+)?doi[\t ]*:[\t ]*)?(?:https?://(?:dx\.)?doi\.org/)?(" + DOI_RE.pattern + ")",
+    re.I | re.M,
+)
+
+
+def _article_header(text, title):
+    top = text[:900]
+    # Some short articles use Summary as a banner above the title and article DOI.
+    banner = re.match(
+        r"(?im)\s*summary[^\S\n]*\n([^\n]+)\n[^\S\n]*doi:[^\S\n]*" rf"{DOI_RE.pattern}[^\S\n]*$",
+        top,
+    )
+    if banner and title and normalize_text(banner[1]) == normalize_text(title):
+        return banner[0]
+    end = min((match.start() for pattern in (_BODY_HEADING, _CITATION_CONTEXT)
+               if (match := pattern.search(top))), default=len(top))
+    return top[:end]
 
 
 def _proof_evidence(text):
@@ -349,16 +380,8 @@ def validate(
     first_top = head_info["first_page_top"]
     first_page = head_info.get("first_page_text") or first_top
     visible = re.split(REFERENCE_HEADING, first_page, 1)[0]
-    header_zone = re.split(r"(?im)^\s*(?:abstract|introduction|summary|methods|results)\b", visible[:900], 1)[0]
-    # Some short articles use Summary as a banner above the title and article DOI.
-    banner = re.match(
-        r"(?im)\s*summary[^\S\n]*\n([^\n]+)\n[^\S\n]*doi:[^\S\n]*" rf"{DOI_RE.pattern}[^\S\n]*$",
-        visible[:900],
-    )
-    if banner and title and normalize_text(banner[1]) == normalize_text(title):
-        header_zone = banner[0]
-    header = re.sub(r"-\s*\n\s*", "-", header_zone)
-    primary = {clean_doi(m.group()).lower() for m in DOI_RE.finditer(header)} - {""}
+    header = re.sub(r"-\s*\n\s*", "-", _article_header(visible, title))
+    primary = {clean_doi(m[1]).lower() for m in _HEADER_DOI.finditer(header)} - {""}
     metadata = {d.lower() for d in head_info.get("metadata_dois", ()) if d}
     target_doi = clean_doi(doi).lower()
     result.update(header_dois=sorted(primary), primary_dois=sorted(primary), metadata_dois=sorted(metadata),
@@ -452,7 +475,8 @@ def validate(
                 and result["text_layer_quality"] == "good"):
             result["review_priority"] = "high_confidence_match"
         return result
-    doi_pass = result["doi_found"] and (coverage is None or coverage >= 0.55)
+    header_title = normalize_text(header)
+    doi_pass = result["doi_found"] and (not toks or sum(t in header_title for t in toks) / len(toks) >= 0.55)
     metadata_pass = (not target_doi and not primary and coverage is not None and coverage >= 0.90
                      and result["author_found"] and result["year_found"] and len(toks) >= 3)
 

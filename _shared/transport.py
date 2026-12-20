@@ -27,7 +27,7 @@ import urllib.response
 
 from cpu_guard import recommended_io_workers
 from pdf_facts import PdfFacts, scan_stream
-from url_policy import scholar_host
+from url_policy import canonical_url, scholar_host
 
 
 HOST_POLICIES = {
@@ -512,9 +512,9 @@ class Transport:
         wrote = False
         try:
             for _ in range(max_redirects + 1):
+                if not canonical_url(url):
+                    return StreamResult(error="forbidden-redirect")
                 parsed = urllib.parse.urlsplit(url)
-                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
-                    return StreamResult(url=url, error="forbidden-redirect")
                 if scholar_host(parsed.hostname):
                     return StreamResult(url=url, error="forbidden-redirect")
                 allowed = url_validator(url) if url_validator is not None else True
@@ -541,8 +541,11 @@ class Transport:
                     if jar is not None:
                         jar.extract_cookies(urllib.response.addinfourl(io.BytesIO(), hdrs, url), req)
                     if status in {301, 302, 303, 307, 308} and hdrs.get("Location"):
-                        target = urllib.parse.urljoin(url, hdrs["Location"])
-                        next_hop = urllib.parse.urlsplit(target)
+                        try:
+                            target = urllib.parse.urljoin(url, hdrs["Location"])
+                            next_hop = urllib.parse.urlsplit(target)
+                        except ValueError:
+                            return StreamResult(error="forbidden-redirect")
                         if (parsed.scheme, parsed.netloc) != (next_hop.scheme, next_hop.netloc):
                             outgoing = {k: v for k, v in outgoing.items()
                                         if k.lower() in {"user-agent", "accept", "accept-language", "accept-encoding"}}
