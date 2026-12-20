@@ -1,6 +1,6 @@
 # lj-skills
 
-Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has ten research entry points, three optional visual skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
+Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has eleven research entry points, three optional visual skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
 
 [中文速览](#中文速览) · [Host protocol](_lj/README.md) · [Migration](#migration-from-v41) · [Methods and test cases](evals/README.md)
 
@@ -40,6 +40,7 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 | [lj-synthesis](lj-synthesis/SKILL.md) | 多源综合、证据矩阵、研究重叠和前沿变化 |
 | [lj-analyze](lj-analyze/SKILL.md) | 估计、底账、样本与独立复算核对 |
 | [lj-write](lj-write/SKILL.md) | 稿件、回复信、关键结果绑定与改稿差异 |
+| [lj-grant](lj-grant/SKILL.md) | 基金申报立意、资助规则、可行性与联署终审 |
 | [lj-cite](lj-cite/SKILL.md) | 引文身份、更新或撤稿、原文支撑与证据上限 |
 | [lj-review](lj-review/SKILL.md) | 自审、获准审稿、修回、选刊与[专刊征稿](lj-review/references/venues.md) |
 | [lj-panel](lj-panel/SKILL.md) | 可共享材料的独立交叉核查与证据裁决 |

@@ -374,6 +374,7 @@
     "numbers": "lj-analyze",
     "write": "lj-write",
     "bind": "lj-write",
+    "grant": "lj-grant",
     "cite": "lj-cite",
     "review": "lj-review",
     "venue": "lj-review",

@@ -242,14 +242,19 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(hints["oa_urls"][0]["url"], "https://example.org/open.pdf")
         self.assertTrue(record["oa_locations"])
         def replies(url, **kwargs):
-            self.assertNotIn("10.1000/known", query_of(url)["filter"])
+            query = query_of(url)
+            if urlsplit(url).netloc == "pmc.ncbi.nlm.nih.gov":
+                self.assertEqual(query["ids"], "10.1000/new")
+                self.assertEqual(query["idtype"], "doi")
+                return 200, {"records": []}, None
+            self.assertEqual(query["filter"], "doi:10.1000/new")
             return 200, {"results": [{"id": "W2", "doi": "https://doi.org/10.1000/new",
                                       "display_name": "New title", "has_content": {"pdf": True}}]}, None
         with patch.dict(os.environ, {"OPENALEX_API_KEY": "fixture"}), \
                 patch.object(fetch, "openalex_quota_available", return_value=True), \
                 patch.object(fetch, "http_get_json", side_effect=replies) as request:
             enriched = fetch.batch_enrich_items([known, {"doi": "10.1000/new"}], "")
-        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_count, 2)
         self.assertEqual(enriched[0]["discovery_hints"], hints)
         self.assertEqual(enriched[1]["discovery_hints"]["openalex_id"], "W2")
 

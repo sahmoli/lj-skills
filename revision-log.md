@@ -6,10 +6,11 @@ This is an upgrade path from the working v4.1 tree. Published releases and their
 
 ### Entry points and profiles
 
-- Ten research skills form the core. The full profile adds `lj-figure`, `lj-web` and `lj-slides`. Explicitly include `--optional lj-figure` when upgrading a core installation that needs figures.
+- Eleven research skills form the core. The full profile adds `lj-figure`, `lj-web` and `lj-slides`. Explicitly include `--optional lj-figure` when upgrading a core installation that needs figures.
 - `lj-question` owns design and workflow planning, `lj-search` owns discovery, acquisition and local import, and `lj-review` owns journal targeting. Keep `lj-concept` and `lj-panel` separate for their distinct decisions. See [aliases and migration](README.md#migration-from-v41).
 - Eight old design, fetch and journal CLI paths forward to their new owners. Host-specific slash names require host mapping. The five workflow pages and the earlier shared handoff and note links remain available. Shared scripts, core and workflows must be installed together.
 - Checking out this branch leaves projects, private skills and client installations untouched. Preview changes against a separate destination. Retain the previous working checkout for rollback. If managed files have been edited, use a clean destination and review local changes separately.
+- Add `lj-grant` v0.2 for call-aware proposals. Keep strategic significance separate from project scope, cap drafting briefs at 1,500 words, check confounded assignments, reconcile companion letters, preserve the strength of funder clauses, and document institutional platform gaps before budgeting for paid tools. Keep reusable evidence in a local bank.
 
 ### Evidence and boundaries
 

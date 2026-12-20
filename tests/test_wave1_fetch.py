@@ -141,14 +141,19 @@ class WaveOne(unittest.TestCase):
                 self.assertLessEqual(len(values), 75)
                 return 200, {"results": [{"doi": d, "id": "W1", "display_name": "Example",
                                              "has_content": {"pdf": True}} for d in values]}, None
-            self.fail("No secondary metadata needed for the fixture")
+            if urlsplit(url).netloc == "pmc.ncbi.nlm.nih.gov":
+                query = parse_qs(urlsplit(url).query)
+                self.assertEqual(query["idtype"], ["doi"])
+                self.assertEqual(set(query["ids"][0].split(",")), {item["doi"] for item in items})
+                return 200, {"records": []}, None
+            self.fail("Unexpected registry request for the fixture")
 
         items = [{"doi": f"10.1000/{i}"} for i in range(100)]
         with patch.dict("os.environ", {"OPENALEX_API_KEY": "fixture"}), \
                 patch.object(fetch, "openalex_quota_available", return_value=True), \
                 patch.object(fetch, "http_get_json", side_effect=responses) as request:
             result = fetch.batch_enrich_items(items, "")
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 3)
         self.assertTrue(all(i["discovery_hints"]["has_content"]["pdf"] for i in result))
 
         with tempfile.TemporaryDirectory() as tmp:
