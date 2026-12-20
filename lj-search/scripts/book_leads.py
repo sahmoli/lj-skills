@@ -11,6 +11,9 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).res
 from _lj.policy import boundary, external_args, public_json, require_external
 from retrieval_leads import build_handoff, host_in, safe_public_url
 from verify_pdf import normalize_text, extract_author_surname, validate as validate_pdf
+from console import console_print as print
+from corpus_schema import clean_doi
+from url_policy import redact_url, redact_urls
 
 
 CATALOGS = {"doab_url": "https://directory.doabooks.org", "oapen_url": "https://library.oapen.org"}
@@ -69,6 +72,27 @@ def corpus_book_records(corpus):
                 yield {**row, "path": corpus / name}
 
 
+def book_edition(item):
+    return {
+        "doi": clean_doi(item.get("doi")).lower(), "isbn": normalize_isbn(item.get("isbn")),
+        "title": normalize_text(str(item.get("title") or "")),
+        "author": extract_author_surname(str(item.get("authors_year") or item.get("author") or "")),
+        "year": str(item.get("year") or ""),
+    }
+
+
+def matching_book_rights(item, digest, record):
+    evidence = record.get("book_rights")
+    if (isinstance(evidence, dict) and evidence.get("artifact_sha256") == digest
+            and evidence.get("edition") == book_edition(item) and safe_public_url(evidence.get("evidence_url"))):
+        host = urlsplit(evidence["evidence_url"]).hostname
+        if (evidence.get("basis") == "open_directory" and host_in(host, {"doabooks.org", "oapen.org"})) or (
+            evidence.get("basis") == "open_license" and host == "archive.org" and evidence.get("license")
+        ):
+            return evidence
+    return None
+
+
 def _restricted(value):
     return str(value or "").strip().lower() not in {"", "0", "false", "none", "null", "no"}
 
@@ -86,20 +110,26 @@ def ia_book_state(metadata):
     return "rights_unknown"
 
 
-def ia_open_pdf(identifier, payload):
-    """Offer bytes only with explicit open rights and an unrestricted public PDF."""
-    meta = payload.get("metadata") or {}
+def ia_open_rights(identifier, meta):
     if not isinstance(meta, dict) or ia_book_state(meta) != "rights_unknown":
-        return ""
+        return None
     license_url = str(meta.get("licenseurl") or "")
     license_parts = urlsplit(license_url) if safe_public_url(license_url) else urlsplit("")
     cc_license = (license_parts.hostname in {"creativecommons.org", "www.creativecommons.org"} and
-                  bool(re.match(r"^/(?:licenses/by(?:-nc)?(?:-nd|-sa)?|publicdomain/(?:zero|mark))/[1-4]\.0(?:/|$)",
+                  bool(re.match(r"^/(?:licenses/by(?:-nc)?(?:-nd|-sa)?|publicdomain/(?:zero|mark))/(?:1\.0|2\.[05]|3\.0|4\.0)(?:/|$)",
                                 license_parts.path)))
     rights = str(meta.get("rights") or "").strip().lower().rstrip(".")
     if not cc_license and rights not in {
         "public domain", "public domain mark", "cc0"
     }:
+        return None
+    return {"basis": "open_license", "evidence_url": f"https://archive.org/metadata/{identifier}",
+            "license": redact_url(license_url) if cc_license else rights}
+
+
+def ia_open_pdf(identifier, payload):
+    """Offer bytes only with explicit open rights and an unrestricted public PDF."""
+    if not ia_open_rights(identifier, payload.get("metadata") or {}):
         return ""
     for file in payload.get("files") or []:
         name = str(file.get("name") or "") if isinstance(file, dict) else ""
@@ -116,7 +146,7 @@ def find_book_leads(item, fetch_json, *, local_records=()):
     isbn = normalize_isbn(item.get("isbn"))
     publisher = item.get("publisher_url") or ""
     handoff = build_handoff(item.get("doi") or "", publisher_landing=publisher, isbn=isbn)
-    result = dict(state="user_action_required", isbn=isbn, candidates=[],
+    result = dict(state="user_action_required", isbn=isbn, candidates=[], rights_evidence={},
                   routes=dict.fromkeys([*CATALOGS, "ia_borrow_url", "openlibrary_url", "publisher_url", "openurl_query"], ""))
     routes = result["routes"]
     routes.update(publisher_url=handoff["publisher_landing_url"], openurl_query=handoff["openurl_query"])
@@ -125,8 +155,9 @@ def find_book_leads(item, fetch_json, *, local_records=()):
                                authors_year=str(item.get("authors_year") or record.get("authors_year") or author),
                                year=item.get("year") or record.get("year"))
         if verdict["status"] == "verified":
+            evidence = matching_book_rights(item, verdict["sha256"], record)
             return {**result, "local_match": str(path), "sha256": verdict["sha256"],
-                    "state": "verified_open_book" if record.get("open_access") is True else "rights_unknown"}
+                    "state": "verified_open_book" if evidence else "rights_unknown"}
     if not (title or isbn):
         return result
     states = {"institutional_or_purchase_required"} if publisher else set()
@@ -152,6 +183,8 @@ def find_book_leads(item, fetch_json, *, local_records=()):
                 url = urljoin(base, str(bs.get("retrieveLink") or ""))
                 if bs.get("retrieveLink") and safe_public_url(url) and host_in(urlsplit(url).hostname, {"doabooks.org", "oapen.org"}):
                     result["candidates"].append((url, label.removesuffix("_url") + "-monograph"))
+                    if routes[label]:
+                        result["rights_evidence"][url] = {"basis": "open_directory", "evidence_url": routes[label]}
 
     query = {"isbn": isbn} if isbn else {"title": title, "author": author}
     query.update(limit=5, fields="key,title,author_name,isbn,ebook_access")
@@ -190,6 +223,7 @@ def find_book_leads(item, fetch_json, *, local_records=()):
                 state = ia_book_state(snapshot["metadata"])
                 if pdf := ia_open_pdf(identifier, snapshot):
                     result["candidates"].append((pdf, "internet-archive-open"))
+                    result["rights_evidence"][pdf] = ia_open_rights(identifier, snapshot["metadata"])
         if state in {"borrow_required", "borrow_unavailable", "preview_only"}:
             routes["ia_borrow_url"] = f"https://archive.org/details/{identifier}"
         states.add(state)
@@ -218,7 +252,10 @@ def main(argv=None):
     local_records = public_json(args.local_index.read_bytes()) if args.local_index else []
     if not isinstance(local_records, list) or any(not isinstance(row, dict) for row in local_records):
         parser.error("invalid local index")
-    print(json.dumps(find_book_leads(vars(args), http_get_json, local_records=local_records), indent=2))
+    result = find_book_leads(vars(args), http_get_json, local_records=local_records)
+    entries = result.pop("rights_evidence")
+    result["rights_evidence"] = [{"url": url, **evidence} for url, evidence in entries.items()]
+    print(json.dumps(redact_urls(result), indent=2))
     return 0
 
 

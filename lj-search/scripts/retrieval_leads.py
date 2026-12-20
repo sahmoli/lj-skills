@@ -4,7 +4,7 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 
 from _lj.policy import Denied, PUBLIC, public_json
-from attempt_ledger import canonical_url, redact_url
+from url_policy import canonical_url, redact_url, scholar_host
 from transport import public_ip_address
 
 
@@ -17,8 +17,6 @@ ACADEMIC_REPOSITORIES = {
     "osti.gov", "openresearch-repository.anu.edu.au", "escholarship.org", "dash.harvard.edu",
     "ora.ox.ac.uk", "repository.cam.ac.uk", "dspace.mit.edu", "openaccess.city.ac.uk",
 }
-OA_KINDS = {"institutional_repository", "subject_repository", "preprint_server",
-            "open_archive", "course_syllabus_open"}
 LEAD_KEYS = {"doi", "slug", "url", "url_kind", "source_kind", "version_hint", "source_doi", "note"}
 URL_KINDS = {"pdf_direct", "landing", "xml", "browser_only"}
 UNSAFE_PATH = re.compile(r"/+(?:cdn-cgi/challenge-platform|anubis-challenge|captcha)(?:/|$)", re.I)
@@ -39,7 +37,7 @@ def safe_public_url(url):
         return False
     parts = urlsplit(canonical)
     host = parts.hostname or ""
-    if "%" in host or UNSAFE_PATH.search(parts.path):
+    if "%" in host or scholar_host(host) or UNSAFE_PATH.search(parts.path):
         return False
     try:
         ipaddress.ip_address(host)

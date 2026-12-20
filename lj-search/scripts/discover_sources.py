@@ -58,6 +58,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from provider_tools import compress_search_query, deepseek_search, has_deepseek_api_key  # noqa: E402
 from local_cache import ENTITY_TTL, SEARCH_TTL, SampleCache, metadata_get
 from transport import transport
+from console import console_print as print
+from url_policy import redact_url as _redact_url, redact_urls
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper  # noqa: E402
 
 _ENV_EMAIL = (os.environ.get("UNPAYWALL_EMAIL") or os.environ.get("OPENALEX_EMAIL") or "").strip()
@@ -85,11 +87,6 @@ _HOST_MIN_INTERVAL = {
 
 def _openalex_api_key() -> str:
     return (os.environ.get("OPENALEX_API_KEY") or "").strip()
-
-
-def _redact_url(url: str) -> str:
-    """Strip api_key query param before logging or caching URLs."""
-    return re.sub(r"([?&])api_key=[^&]+(&?)", lambda m: m.group(1) if m.group(2) else "", url).rstrip("?&")
 
 
 def _http_get(
@@ -1820,7 +1817,7 @@ def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             keyed_leads = {}
             for lead in leads:
                 keyed_leads.setdefault((lead["url"], lead["source_doi"]), lead)
-            cur["retrieval_leads"] = list(keyed_leads.values())
+            cur["retrieval_leads"] = [keyed_leads[key] for key in sorted(keyed_leads)]
             cur["cited_by_count"] = max(cur.get("cited_by_count") or 0, r.get("cited_by_count") or 0)
             cur["is_retracted"] = bool(cur.get("is_retracted") or r.get("is_retracted"))
             if r.get("published_doi") and not cur.get("published_doi"):
@@ -1836,10 +1833,13 @@ def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     cur["doi"] = r["doi"]
                 if r.get("venue"):
                     cur["venue"] = r["venue"]
-            for field in ("doi", "arxiv_id", "venue", "oa_pdf_url", "source_url", "media_url", "feed_url", "local_path", "abstract_snippet", "language"):
+            for field in ("doi", "venue", "media_url", "feed_url", "local_path", "abstract_snippet", "language"):
                 if not cur.get(field) and r.get(field):
                     cur[field] = r[field]
             if clean_doi(cur.get("doi")).lower() == clean_doi(r.get("doi")).lower():
+                for field in ("oa_pdf_url", "source_url", "arxiv_id"):
+                    if not cur.get(field) and r.get(field):
+                        cur[field] = r[field]
                 for field in registry_fields:
                     if cur.get(field) in (None, "", []) and r.get(field) is not None:
                         cur[field] = r[field]
@@ -2533,7 +2533,7 @@ def main(argv: list[str] | None = None) -> int:
         deduped.sort(key=lambda r: (len(r.get("routes") or []), r.get("cited_by_count") or 0, r.get("year") or 0), reverse=True)
 
     primary_query_label = args.topic or plan_meta.get("topic") or ("; ".join(args.query) if args.query else (f"Seed-First ({len(args.seed_report)} reports)" if args.seed_report else None))
-    payload = {
+    payload = redact_urls({
         "schema_version": "lj-search-ledger/v4",
         "generated_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "mode": args.mode,
@@ -2550,7 +2550,7 @@ def main(argv: list[str] | None = None) -> int:
         "global_landscape": global_landscape,
         "search_log": search_log,
         "results": deduped,
-    }
+    })
 
     if args.out:
         out_p = Path(args.out)
@@ -2571,14 +2571,14 @@ def main(argv: list[str] | None = None) -> int:
         mf_p = Path(args.manifest_out)
         mf_p.parent.mkdir(parents=True, exist_ok=True)
         mf = build_fetch_manifest(deduped)
-        create_once(mf_p, json.dumps(mf, ensure_ascii=False, indent=2) + "\n")
+        create_once(mf_p, json.dumps(redact_urls(mf), ensure_ascii=False, indent=2) + "\n")
         print(f"Wrote fetch manifest: {mf_p} ({len(mf['papers'])} works queued for lj-fetch)")
 
     if args.media_manifest_out:
         mm_p = Path(args.media_manifest_out)
         mm_p.parent.mkdir(parents=True, exist_ok=True)
         mm = build_media_manifest(deduped)
-        create_once(mm_p, json.dumps(mm, ensure_ascii=False, indent=2) + "\n")
+        create_once(mm_p, json.dumps(redact_urls(mm), ensure_ascii=False, indent=2) + "\n")
         print(f"Wrote media manifest: {mm_p} ({len(mm['items'])} media items queued for lj-fetch (Track B))")
 
     md_text = render_markdown(payload)

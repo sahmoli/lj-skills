@@ -2,10 +2,10 @@
 import datetime as dt
 import json
 import re
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
-from attempt_ledger import canonical_url
-from retrieval_leads import ACADEMIC_REPOSITORIES, OA_KINDS, host_in, safe_public_url
+from url_policy import canonical_url, credential_path
+from retrieval_leads import ACADEMIC_REPOSITORIES, host_in, safe_public_url
 
 
 ARCHIVE_HOST = "web.archive.org"
@@ -15,13 +15,17 @@ COMMERCIAL = {
     "tandfonline.com", "taylorfrancis.com", "sagepub.com", "oup.com", "academic.oup.com",
     "cambridge.org", "jstor.org", "degruyter.com", "worldscientific.com", "ieee.org", "acm.org",
     "pnas.org", "aps.org", "acs.org", "rsc.org", "emerald.com", "doi.org", "karger.com",
-    "lww.com", "nejm.org", "bmj.com", "theiet.org", "mdpi.com", "frontiersin.org",
+    "lww.com", "nejm.org", "bmj.com", "theiet.org", "mdpi.com", "frontiersin.org", "thieme-connect.com",
 }
 
 
 def archive_url_allowed(url):
     return (safe_public_url(url) and urlsplit(url).scheme == "https"
             and urlsplit(url).hostname == ARCHIVE_HOST and urlsplit(url).port in (None, 443))
+
+
+def pinned_snapshot_url(url, expected):
+    return archive_url_allowed(url) and canonical_url(url) == expected
 
 
 def eligible(candidate, status, outcome):
@@ -32,14 +36,9 @@ def eligible(candidate, status, outcome):
         return False
     parts = urlsplit(url)
     # Queryless public URLs avoid both signed requests and leaking opaque access parameters to CDX.
-    if (parts.query or re.search(r"(?:[/;])(?:sig(?:nature)?|signed|token|session|jsessionid|credential)(?:[/=;]|$)",
-                                 unquote(parts.path), re.I)
-            or host_in(parts.hostname, COMMERCIAL | {"archive.org"})):
-        return False
-    explicit = (candidate.get("source_api") == "external-lead" or
-                "external-lead" in candidate.get("discovered_by", ()))
-    return host_in(parts.hostname, ACADEMIC_REPOSITORIES) or (
-        explicit and candidate.get("source_kind") in OA_KINDS)
+    return (not parts.query and not credential_path(parts.path)
+            and not host_in(parts.hostname, COMMERCIAL | {"archive.org"})
+            and host_in(parts.hostname, ACADEMIC_REPOSITORIES))
 
 
 def authoritative_nxdomain(client, url):

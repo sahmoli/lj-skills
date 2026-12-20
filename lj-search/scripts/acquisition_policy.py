@@ -64,7 +64,7 @@ def classify_item_outcome(observations=(), *, acquisition_state="unresolved",
 
 def retryable_attempt(status, outcome=""):
     if status in {401, 403, 404, 410, 451} or outcome in {
-        "waf-html", "paywall-html", "rejected", "nx-domain", "forbidden-redirect"
+        "waf-html", "paywall-html", "rejected", "nx-domain", "forbidden-redirect", "quota-exhausted"
     }:
         return False
     return status in {408, 425, 429, 500, 502, 503, 504} or (

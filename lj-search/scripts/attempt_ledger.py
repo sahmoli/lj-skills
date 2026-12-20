@@ -2,36 +2,13 @@
 import datetime as dt
 import hashlib
 import json
-import re
 import threading
 import uuid
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from _lj.store import writer_lock
-
-
-def canonical_url(url):
-    try:
-        parts = urlsplit(url)
-        if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None:
-            return ""
-        host = parts.hostname.rstrip(".").lower()
-        host = f"[{host}]" if ":" in host else host
-        if parts.port and parts.port != (443 if parts.scheme == "https" else 80):
-            host += f":{parts.port}"
-        return urlunsplit((parts.scheme, host, parts.path or "/", parts.query, ""))
-    except ValueError:
-        return ""
-
-
-def redact_url(url):
-    parts = urlsplit(canonical_url(url))
-    path = parts.path
-    # Archive paths can embed an entire URL. Never persist embedded userinfo.
-    path = re.sub(r"(?i)(https?://)[^/]*@", r"\1", path)
-    path = re.sub(r"(?i)(/(?:token|session|auth|signature|password|credential)[=/])[^/]+", r"\1redacted", path)
-    return urlunsplit(parts._replace(path=path, query=""))[:2048]
+from url_policy import canonical_url, redact_url
 
 
 def candidate_id(url):
@@ -60,8 +37,9 @@ def merge_candidates(existing, incoming):
 
 
 class AttemptLedger:
-    def __init__(self, path):
+    def __init__(self, path, state_store=None):
         self.path = Path(path)
+        self.state_store = state_store
         self.run_id = uuid.uuid4().hex
         self.retry_hints = {}
         self.lock = threading.Lock()

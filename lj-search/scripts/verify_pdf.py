@@ -42,6 +42,7 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
         sys.path.insert(0, _p)
 
 from pdf_facts import PdfFacts, scan_stream
+from console import console_print as print
 from corpus_schema import clean_doi
 from cpu_guard import OCR_RUN_LOCK, apply_cpu_guard, get_shared_rapidocr  # noqa: E402
 
@@ -140,6 +141,7 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
         "first_page_top": "",
         "first_page_text": "",
         "tail_top": "",
+        "sampled_pages": [],
         "extracted_chars": 0,
         "detected_dois": [],
         "pdf_title_meta": "",
@@ -165,8 +167,11 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
             if i == 0:
                 info["first_page_top"] = txt[:900]
                 info["first_page_text"] = txt
-        if n_pages > 4:
-            info["tail_top"] = (doc[-1].get_text("text") or "")[:600]
+        if n_pages > 3:
+            tail = doc[-1].get_text("text") or ""
+            info["tail_top"] = tail[:600]
+        else:
+            tail = ""
         head = "\n".join(chunks)
         info["metadata_dois"] = [clean_doi(m.group()) for m in DOI_RE.finditer(meta_doi_str)]
         extracted_chars = len(re.sub(r"\s+", "", head))
@@ -175,7 +180,7 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
             try:
                 ocr = get_shared_rapidocr()
                 if ocr is not None:
-                    ocr_chunks: list[str] = []
+                    ocr_chunks: dict[int, str] = {}
                     for pi in range(min(2, n_pages)):
                         if not doc[pi].get_images():
                             continue
@@ -186,20 +191,21 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
                         if res:
                             ptxt = "\n".join(str(r[1]).strip() for r in res if len(r) >= 2 and str(r[1]).strip())
                             if ptxt:
-                                ocr_chunks.append(ptxt)
+                                ocr_chunks[pi] = ptxt
                                 if pi == 0 and not info["first_page_top"].strip():
                                     info["first_page_top"] = ptxt[:900]
-                                if len(re.sub(r"\s+", "", "\n".join(ocr_chunks))) >= 200:
+                                    info["first_page_text"] = ptxt
+                                if len(re.sub(r"\s+", "", "\n".join(ocr_chunks.values()))) >= 200:
                                     break
                     if ocr_chunks:
-                        head = (head + "\n" + "\n".join(ocr_chunks)).strip()
-                        if not info["first_page_top"].strip():
-                            info["first_page_top"] = ocr_chunks[0][:900]
-                            info["first_page_text"] = ocr_chunks[0]
+                        for page_index, text in ocr_chunks.items():
+                            chunks[page_index] = (chunks[page_index] + "\n" + text).strip()
+                        head = "\n".join(chunks)
                         extracted_chars = len(re.sub(r"\s+", "", head))
             except Exception:
                 pass
         doc.close()
+        info["sampled_pages"] = [*chunks, tail] if n_pages > 3 else chunks
         info["head_text"] = head
         info["extracted_chars"] = extracted_chars
         found_dois = [clean_doi(m.group(0)) for m in DOI_RE.finditer(head + "\n" + meta_doi_str)]
@@ -327,14 +333,18 @@ def validate(
     first_top = head_info["first_page_top"]
     first_page = head_info.get("first_page_text") or first_top
     before_references = r"(?im)^\s*(?:references|bibliography|literature cited)\b"
-    header = re.sub(r"-\s*\n\s*", "-", re.split(before_references, first_page, 1)[0])
+    visible = re.split(before_references, first_page, 1)[0]
+    header_zone = re.split(r"(?im)^\s*(?:abstract|introduction|summary)\b", visible[:900], 1)[0]
+    identifier_lines = re.findall(r"(?im)^\s*(?:article\s+)?doi\s*:\s*(?:https?://doi\.org/)?10\.\d{4,9}/[^\s]+", visible)
+    header = re.sub(r"-\s*\n\s*", "-", header_zone + "\n" + "\n".join(identifier_lines))
     primary = {clean_doi(m.group()).lower() for m in DOI_RE.finditer(header)} - {""}
     metadata = {d.lower() for d in head_info.get("metadata_dois", ()) if d}
     target_doi = clean_doi(doi).lower()
     result.update(header_dois=sorted(primary), primary_dois=sorted(primary), metadata_dois=sorted(metadata),
                   doi_found=bool(target_doi and target_doi in primary),
                   text_layer_quality="good" if result["extracted_chars"] >= 200 else "low")
-    proof_text = re.split(before_references, head_raw, 1)[0] + "\n" + head_info["tail_top"]
+    sampled = head_info.get("sampled_pages") or [head_raw, head_info["tail_top"]]
+    proof_text = "\n".join(re.split(before_references, page, 1)[0] for page in sampled)
     for marker, pattern in PROOF_MARKERS.items():
         if match := re.search(pattern, proof_text, re.I):
             result["proof_markers"].append(marker)

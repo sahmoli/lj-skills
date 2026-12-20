@@ -1,5 +1,7 @@
 """Offline regression coverage for the public acquisition pipeline."""
 import contextlib
+import copy
+import datetime as dt
 from email.message import Message
 import io
 import json
@@ -8,6 +10,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,7 +27,7 @@ from acquisition_policy import circuit_key, classify_item_outcome, resolve_openr
 from attempt_ledger import AttemptLedger, merge_candidates
 from pdf_facts import scan_stream
 from retrieval_leads import load_leads
-from transport import PublisherCircuitBreaker, StreamResult, Transport, host_policy
+from transport import PublisherCircuitBreaker, StreamResult, Transport, host_policy, public_ip_address
 from test_fetch_v4_and_transcribe import make_pdf_bytes
 
 
@@ -74,10 +77,11 @@ class PipelineV5(unittest.TestCase):
         self.windows.enter_context(patch.object(fetch, "openalex_quota_available", return_value=True))
 
     def run_fetch(self, *, retries=0, flags=(), options=None, client=None, registry=fake_registries):
-        self.manifest.write_text(json.dumps([dict(doi=DOI, slug="fixture", title=PAPER_TITLE,
-                                                 authors_year="Example 2023", **(options or {}))]), encoding="utf-8")
+        row = {"doi": DOI, "slug": "fixture", "title": PAPER_TITLE, "authors_year": "Example 2023", **(options or {})}
+        self.manifest.write_text(json.dumps([row]), encoding="utf-8")
         client = client or Mock(download_stream=Mock(side_effect=AssertionError("unexpected download")))
-        with patch.object(fetch, "http_get_json", side_effect=registry), patch.object(fetch, "transport", return_value=client):
+        registry_patch = contextlib.nullcontext() if registry is None else patch.object(fetch, "http_get_json", side_effect=registry)
+        with registry_patch, patch.object(fetch, "transport", return_value=client):
             code = fetch.main(["--manifest", str(self.manifest), "--out-dir", str(self.out),
                                "--max-retries", str(retries), *GRANT, *flags])
         self.assertEqual(code, 0, self.log.getvalue())
@@ -222,10 +226,16 @@ class PipelineV5(unittest.TestCase):
         self.assertEqual(leads[closed["pdf_url"]]["source_doi"], DOI)
         self.assertFalse(leads[closed["pdf_url"]]["is_oa"])
         record["title"] = PAPER_TITLE
-        vor = dict(doi=DOI, work_type="article", title=PAPER_TITLE)
-        merged = discover_sources.build_fetch_manifest(discover_sources.deduplicate([record, vor]))["papers"][0]
-        self.assertEqual(merged["known_oa_url"], "")
-        self.assertIn(preprint_doi, {lead["source_doi"] for lead in merged["retrieval_leads"]})
+        vor = dict(doi=DOI, work_type="article", title=PAPER_TITLE, routes=["fixture-vor"])
+        signatures = []
+        for ordered in ([record, vor], [vor, record]):
+            merged = discover_sources.build_fetch_manifest(discover_sources.deduplicate(copy.deepcopy(ordered)))["papers"][0]
+            self.assertEqual(merged["known_oa_url"], "")
+            self.assertEqual(merged["doi"], DOI)
+            self.assertEqual({lead["source_doi"] for lead in merged["retrieval_leads"] if lead["url"] == preprint["pdf_url"]},
+                             {preprint_doi})
+            signatures.append(merged["retrieval_leads"])
+        self.assertEqual(signatures[0], signatures[1])
 
     def test_scans_and_metadata_only_doi_remain_in_review(self):
         pdf = self.root / "paper.pdf"
@@ -340,7 +350,8 @@ class PipelineV5(unittest.TestCase):
         raw = self.paper_pdf(pages=20)
         client = Mock(download_stream=Mock(side_effect=lambda url, **kw: self.pdf_response(url, raw, **kw)))
         report = self.run_fetch(options=dict(kind="book", known_oa_url=REPOSITORY), client=client)
-        self.assertEqual(report["fetched"][0]["book"]["state"], "verified_open_book")
+        self.assertEqual(report["fetched"][0]["book"]["state"], "rights_unknown")
+        self.assertFalse(report["fetched"][0]["open_access"])
 
     def test_auxiliary_outage_prevents_false_negative(self):
         healthy = [("api.openalex.org", "valid_empty", 200), ("api.unpaywall.org", "disabled", 0)]
@@ -364,6 +375,372 @@ class PipelineV5(unittest.TestCase):
         event = json.loads(ledger.path.read_bytes())
         self.assertEqual(event["url_redacted"], REPOSITORY)
         self.assertEqual(event["schema"], "lj-acquisition-event/v1")
+
+    def test_site_local_and_mapped_ip_denied_on_entry_and_redirect(self):
+        for address in ("fec0::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254"):
+            with self.subTest(address=address):
+                self.assertFalse(public_ip_address(address))
+                self.assertFalse(fetch._untrusted_live_url(f"https://[{address}]/paper.pdf"))
+                self.assertTrue(fetch.is_unsafe_or_forbidden_url(f"https://[{address}]/paper.pdf"))
+        self.assertTrue(public_ip_address("::ffff:93.184.215.14"))
+        client = Transport()
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))
+        private = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fec0::1", 443, 0, 0))
+        with patch("socket.getaddrinfo", return_value=[public, private]), patch.object(client, "_stream_response") as wire:
+            result = client.download_stream(REPOSITORY, url_validator=fetch._untrusted_live_url, strict_public=True)
+        self.assertEqual(result.error, "forbidden-redirect")
+        wire.assert_not_called()
+        redirect = Message()
+        redirect["Location"] = "https://[fec0::1]/paper.pdf"
+        with patch("socket.getaddrinfo", return_value=[public]) as dns, patch.object(client, "_stream_response",
+                return_value=contextlib.nullcontext((302, redirect, io.BytesIO()))) as wire:
+            result = client.download_stream(REPOSITORY, url_validator=fetch._untrusted_live_url, strict_public=True)
+        self.assertEqual(result.error, "forbidden-redirect")
+        self.assertEqual(wire.call_count, 1)
+        self.assertEqual(dns.call_count, 1)
+
+    def test_unknown_hosts_and_tokenized_repository_paths_get_no_archive_requests(self):
+        cases = ("https://www.thieme-connect.com/paper.pdf", "https://other-repository.example.org/paper.pdf",
+                 REPOSITORY + ";j%73essionid=fixture", REPOSITORY.replace("/files/", "/access%255Ftoken/fixture/"))
+        self.write_leads(*(dict(doi=DOI, url=url, source_kind="open_archive") for url in cases))
+        client = Mock(download_stream=Mock(side_effect=lambda url, **kw: StreamResult(
+            404 if url in cases[:2] else 410, url, Message())))
+        report = self.run_fetch(client=client, flags=["--leads", str(self.leads), "--wayback", "verified-oa"])
+        self.assertEqual([call.args[0] for call in client.download_stream.call_args_list], list(cases))
+        self.assertFalse(report["wanted"][0]["handoff"]["wayback_leads"])
+
+    def test_url_credentials_are_absent_from_every_persisted_output(self):
+        marker = "synthetic-auth-marker"
+        urls = [REPOSITORY + "?auth=" + marker,
+                REPOSITORY + ";j%73essionid=" + marker,
+                REPOSITORY.replace("paper.pdf", f"access%255ftoken/{marker}/review.pdf")]
+        self.write_leads(*(dict(doi=DOI, url=url) for url in urls))
+        raw = self.paper_pdf()
+        client = Mock(download_stream=Mock(side_effect=lambda url, **kw: self.pdf_response(url, raw, **kw)))
+        verdict = {"status": "needs-review", "reason": "fixture", "sha256": scan_stream(io.BytesIO(raw)).sha256, "pages": 1}
+        wanted = self.root / "wanted.md"
+        with patch.object(fetch, "_validate_local_pdf", side_effect=[
+            verdict, {**verdict, "status": "verified-si"}, {**verdict, "status": "verified-review"},
+        ]):
+            report = self.run_fetch(client=client, flags=["--leads", str(self.leads), "--wanted-out", str(wanted)])
+        self.assertEqual(report["needs_review"][0]["source_url"], REPOSITORY)
+        self.assertEqual(report["si_saved"][0]["source_url"], "")
+        self.assertEqual(report["review_saved"][0]["source_url"], "")
+        for path in [wanted, *self.out.rglob("*.json"), *self.out.rglob("*.jsonl")]:
+            self.assertNotIn(marker, path.read_text("utf-8"), path.name)
+
+    def test_regional_google_scholar_blocks_first_hop_redirect_and_extracted_url(self):
+        client = Transport()
+        scholar = "https://scholar.google.co.uk/scholar"
+        headers = Message()
+        headers["Location"] = scholar
+        for host in ("scholar.google.co.uk", "scholar.google.com.hk", "scholar.google.de", "scholar.google.fr",
+                     "scholar.google.co.jp"):
+            self.assertFalse(fetch._untrusted_live_url(f"https://{host}/scholar"))
+        with patch.object(client, "_stream_response", return_value=contextlib.nullcontext((302, headers, io.BytesIO()))) as wire, \
+                patch("socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]):
+            self.assertEqual(client.download_stream(scholar, strict_public=True).error, "forbidden-redirect")
+            wire.assert_not_called()
+            self.assertEqual(client.download_stream(REPOSITORY, strict_public=True).error, "forbidden-redirect")
+        self.assertEqual(wire.call_count, 1)
+        self.assertEqual(fetch.extract_pdf_links_from_html(f'<a href="{scholar}/paper.pdf">PDF</a>', REPOSITORY), [])
+        fake_client = Mock(download_stream=Mock(side_effect=AssertionError("Scholar connected")))
+        self.run_fetch(client=fake_client, options={"known_oa_url": scholar})
+        fake_client.download_stream.assert_not_called()
+
+    def test_metadata_waf_body_or_header_stops_single_owner_retries(self):
+        for cap, marker, count in [(2, "header", 1), (2, "body", 1), (0, "", 1), (2, "", 3)]:
+            with self.subTest(cap=cap, marker=marker):
+                client = Transport()
+                headers = Message()
+                headers["Retry-After"] = "1"
+                if marker == "header":
+                    headers["CF-Mitigated"] = "challenge"
+                body = b"Just a moment... challenge-platform" if marker == "body" else b"temporary outage"
+                url = "https://registry.example.org/metadata"
+
+                def error(*args, **kwargs):
+                    raise HTTPError(url, 503, "fixture", headers, io.BytesIO(body))
+
+                fetch._probe_state.run = (cap, None, "fixture", "fixture")
+                try:
+                    with patch.object(client.opener, "open", side_effect=error) as request, \
+                            patch.object(fetch, "transport", return_value=client), \
+                            patch.object(fetch, "metadata_get", side_effect=lambda tag, url, headers, call, **kw: call()), \
+                            patch.object(fetch.time, "sleep"):
+                        status, _, outcome = fetch.http_get_json(url)
+                    self.assertEqual(status, 503)
+                    self.assertEqual(request.call_count, count)
+                    if marker:
+                        self.assertEqual(outcome, "waf-html")
+                finally:
+                    fetch._probe_state.__dict__.clear()
+
+    def test_retry_after_survives_resume_for_candidate_and_batched_metadata(self):
+        now = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
+        headers = Message()
+        headers["Retry-After"] = "3600"
+        other = "https://osf.io/fixture.pdf"
+        self.write_leads(dict(doi=DOI, url=REPOSITORY), dict(doi=DOI, url=other))
+        client = Mock(download_stream=Mock(side_effect=lambda url, **kw: StreamResult(
+            503 if url == REPOSITORY else 404, url, headers)))
+
+        def metadata(url, *, response_headers, **kwargs):
+            if urlsplit(url).hostname == "api.openalex.org":
+                response_headers["retry-after"] = "3600"
+                return 503, None, "deferred"
+            status, payload, error = fake_registries(url)
+            return status, json.dumps(payload).encode(), error
+
+        client.get.side_effect = metadata
+        with patch.object(fetch, "next_retry_iso", side_effect=lambda delay: (now + dt.timedelta(seconds=delay)).isoformat()), \
+                patch.object(fetch, "metadata_get", side_effect=lambda tag, url, headers, call, **kw: call()):
+            for _ in range(2):
+                report = self.run_fetch(client=client, registry=None, flags=["--leads", str(self.leads)])
+                self.assertEqual(report["retry_pending"][0]["next_retry_at"], "2026-12-21T01:00:00+00:00")
+            self.assertEqual([call.args[0] for call in client.download_stream.call_args_list].count(REPOSITORY), 1)
+            self.assertEqual([call.args[0] for call in client.download_stream.call_args_list].count(other), 2)
+            self.assertEqual(sum(urlsplit(call.args[0]).hostname == "api.openalex.org" for call in client.get.call_args_list), 1)
+            state = json.loads((self.out / "_acquisition/fetch-state.json").read_bytes())
+            self.assertEqual(len(state["cooldowns"]), 2)
+            now += dt.timedelta(hours=2)
+            self.run_fetch(client=client, registry=None, flags=["--leads", str(self.leads)])
+        self.assertEqual([call.args[0] for call in client.download_stream.call_args_list].count(REPOSITORY), 2)
+        self.assertEqual(sum(urlsplit(call.args[0]).hostname == "api.openalex.org" for call in client.get.call_args_list), 2)
+
+    def test_repository_waf_does_not_override_core_outage(self):
+        client = Mock(download_stream=Mock(return_value=StreamResult(403, REPOSITORY, Message())))
+        report = self.run_fetch(client=client, options={"known_oa_url": REPOSITORY},
+                                registry=lambda *a, **k: (503, None, "fixture"))
+        self.assertEqual(report["wanted"], [])
+        row = report["retry_pending"][0]
+        self.assertEqual(row["discovery_coverage"], "insufficient")
+        self.assertEqual(row["handoff"]["waf_urls"], [REPOSITORY])
+        self.assertTrue(any(obs["outcome"] == "repository_blocked" for obs in row["source_observations"]))
+
+    def test_body_and_second_page_ocr_doi_are_observations_only(self):
+        pdf = self.root / "citation.pdf"
+        body = f"{PAPER_TITLE}\nExample 2023\nAbstract\n" + "Ecological observations from the field study.\n" * 30
+        pdf.write_bytes(make_pdf_bytes([body + f"For earlier results see {DOI} in the cited study."]))
+        verdict = verify_pdf.validate(pdf, title=PAPER_TITLE, doi=DOI, authors_year="Example 2023")
+        self.assertIn(DOI, verdict["detected_dois"])
+        self.assertEqual(verdict["header_dois"], [])
+        self.assertEqual(verdict["status"], "needs-review")
+
+        import pymupdf
+        doc = pymupdf.open()
+        doc.new_page()
+        page = doc.new_page()
+        pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 30, 30), 0)
+        pixmap.clear_with(255)
+        page.insert_image(pymupdf.Rect(0, 0, 50, 50), pixmap=pixmap)
+        scan = self.root / "scan.pdf"
+        doc.save(scan)
+        doc.close()
+        ocr = Mock(return_value=([(None, f"{PAPER_TITLE}\nExample 2023\n{DOI}\n" + body)], 0))
+        with patch.object(verify_pdf, "get_shared_rapidocr", return_value=ocr):
+            verdict = verify_pdf.validate(scan, title=PAPER_TITLE, doi=DOI, authors_year="Example 2023", min_bytes=0)
+        ocr.assert_called_once()
+        self.assertIn(DOI, verdict["detected_dois"])
+        self.assertEqual(verdict["header_dois"], [])
+        self.assertEqual(verdict["status"], "needs-review")
+
+    def test_four_page_query_form_and_visible_versions_override_candidate_version(self):
+        first = f"{PAPER_TITLE}\n{DOI}\nExample 2023\n" + "Detailed ecological results.\n" * 7
+        raw = make_pdf_bytes([first, "Methods", "Results", "Author Query Form"])
+        client = Mock(download_stream=Mock(side_effect=lambda url, **kw: self.pdf_response(url, raw, **kw)))
+        options = {"discovery_hints": {"oa_urls": [{"url": REPOSITORY, "version": "publishedVersion"}]}}
+        for label, jav, coar, version in [("query form", "PF", "P", "proof"),
+                                          ("Preprint", "AO", "AO", "submittedVersion"),
+                                          ("Accepted Manuscript", "AM", "AM", "acceptedVersion")]:
+            self.out = self.root / f"out-{jav}"
+            if jav != "PF":
+                raw = make_pdf_bytes([label + "\n" + first])
+            report = self.run_fetch(client=client, options=options)
+            record = report["fetched"][0]
+            self.assertEqual(record["version"], version)
+            diagnostic = record["verification"]
+            self.assertEqual((diagnostic["jav_version"], diagnostic["coar_version"]), (jav, coar))
+            if jav == "PF":
+                self.assertEqual(diagnostic["role_warning"], "contains_author_query_form")
+                self.assertFalse(diagnostic["citation_ready"])
+
+    def test_wayback_pins_timestamp_and_keeps_multiple_review_snapshots(self):
+        timestamps = ("20260103030405", "20260102030405", "20260101030405")
+        replay = [f"https://web.archive.org/web/{ts}id_/{REPOSITORY}" for ts in timestamps]
+        original = f"{PAPER_TITLE}\nExample 2023\n" + "Detailed ecological observations.\n" * 10
+        pdfs = [make_pdf_bytes([original + variant]) for variant in ("Version one", "Version two")] + [self.paper_pdf()]
+
+        def stream(url, **kwargs):
+            if url == REPOSITORY:
+                return StreamResult(404, url, Message())
+            if "/cdx/search/cdx" in url:
+                payload = [["timestamp", "original", "mimetype", "statuscode", "digest"], *(
+                    [ts, REPOSITORY, "application/pdf", "200", "FIXTURE"] for ts in timestamps)]
+                return StreamResult(200, url, Message(), preview=json.dumps(payload).encode())
+            index = replay.index(url)
+            allowed = kwargs["url_validator"]
+            self.assertTrue(allowed(url))
+            self.assertFalse(allowed(replay[(index + 1) % len(replay)]))
+            self.assertFalse(allowed("https://zenodo.org/live.pdf"))
+            return self.pdf_response(url, pdfs[index], **kwargs)
+
+        client = Mock(download_stream=Mock(side_effect=stream))
+        report = self.run_fetch(client=client, options={"known_oa_url": REPOSITORY}, flags=["--wayback", "verified-oa"])
+        self.assertEqual(report["fetched"][0]["wayback_timestamp"], timestamps[-1])
+        self.assertEqual(len(report["needs_review"]), 2)
+        self.assertEqual(len(list((self.out / "_needs_review").glob("*.pdf"))), 2)
+        self.assertEqual([call.args[0] for call in client.download_stream.call_args_list][-3:], replay)
+
+    def test_book_open_rights_bound_to_catalogue_edition_and_artifact(self):
+        ia_pdf = "https://archive.org/download/open-edition/open.pdf"
+        open_license = "https://creativecommons.org/licenses/by/4.0/"
+
+        def registries(url, **kwargs):
+            if urlsplit(url).path == "/advancedsearch.php":
+                return 200, {"response": {"docs": [{"identifier": "open-edition", "title": PAPER_TITLE,
+                    "creator": "A. Example", "isbn": "9780306406157"}]}}, None
+            if urlsplit(url).path == "/metadata/open-edition":
+                return 200, {"metadata": {"licenseurl": open_license}, "files": [{"name": "open.pdf"}]}, None
+            return fake_registries(url, **kwargs)
+
+        raw = self.paper_pdf(pages=20)
+        client = Mock(download_stream=Mock(side_effect=lambda url, **kw: self.pdf_response(url, raw, **kw)))
+        opts = {"kind": "book", "isbn": "9780306406157", "year": 2023}
+        report = self.run_fetch(client=client, options=opts, registry=registries)
+        rec = report["fetched"][0]
+        self.assertEqual(rec["source_url"], ia_pdf)
+        self.assertEqual(rec["book"]["state"], "verified_open_book")
+        self.assertEqual(rec["book_rights"]["license"], open_license)
+        self.assertEqual(rec["book_rights"]["edition"]["isbn"], opts["isbn"])
+        self.assertEqual(rec["book_rights"]["artifact_sha256"], rec["sha256"])
+        local = self.run_fetch(options=opts)
+        self.assertEqual(local["existing"][0]["book"]["state"], "verified_open_book")
+        self.assertIsNone(book_leads.matching_book_rights({"doi": DOI, "title": PAPER_TITLE,
+            "authors_year": "Example 2023", **opts, "isbn": "9780261103573"}, rec["sha256"], rec))
+        local_path = self.out / "fixture.pdf"
+        local_path.write_bytes(self.paper_pdf(pages=21))
+        replaced = self.run_fetch(options=opts)
+        self.assertFalse(replaced["existing"][0]["open_access"])
+        self.assertEqual(replaced["existing"][0]["book"]["state"], "rights_unknown")
+
+    def test_gbk_and_cp1252_consoles_keep_utf8_acquisition_reports(self):
+        for encoding in ("gbk", "cp1252", "utf-8"):
+            self.out = self.root / encoding
+            client = Mock(download_stream=Mock(return_value=StreamResult(404, REPOSITORY, Message())))
+            raw = io.BytesIO()
+            with io.TextIOWrapper(raw, encoding=encoding, errors="strict") as stream, \
+                    contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+                report = self.run_fetch(client=client, options={"slug": "Łukasz", "known_oa_url": REPOSITORY})
+                stream.flush()
+                self.assertIn("Łukasz" if encoding == "utf-8" else r"\u0141ukasz", raw.getvalue().decode(encoding))
+            self.assertEqual(report["wanted"][0]["slug"], "Łukasz")
+            self.assertIn("Łukasz".encode(), (self.out / "_acquisition/acquisition-report.json").read_bytes())
+
+    def test_first_run_and_cached_xml_and_pdf_share_state_and_verification_events(self):
+        jats = f"""<article><front><article-meta><article-id pub-id-type="doi">{DOI}</article-id>
+          </article-meta></front><body><sec><title>Results</title><p>Verified text.</p></sec></body></article>""".encode()
+        tei = f"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><fileDesc><titleStmt>
+          <title>{PAPER_TITLE}</title><author><persName><surname>Example</surname></persName></author></titleStmt>
+          <sourceDesc><biblStruct><analytic><title>{PAPER_TITLE}</title><idno type="DOI">{DOI}</idno>
+          <author><persName><surname>Example</surname></persName></author></analytic></biblStruct></sourceDesc>
+          </fileDesc></teiHeader><text><body><div><head>Results</head><p>Verified text.</p></div></body></text></TEI>""".encode()
+        opts = {"discovery_hints": {"openalex_id": "W100", "has_content": {"grobid_xml": True}}}
+        raw = self.paper_pdf()
+        for state, saved, flags, options in (
+            ("verified_main", "fetched", [], {"known_oa_url": REPOSITORY}),
+            ("fetched_jats", "jats_saved", ["--prefer-xml", "--jats-fallback"],
+             {"discovery_hints": {"pmcid": "PMC100"}}),
+            ("fetched_tei", "jats_saved", ["--prefer-xml"], opts),
+        ):
+            with self.subTest(state=state):
+                self.out = self.root / state
+                client = Mock(download_stream=Mock(side_effect=lambda url, **kwargs:
+                    self.pdf_response(url, tei if "grobid-xml" in url else raw, **kwargs)))
+                with patch.dict("os.environ", {"OPENALEX_API_KEY": "fixture"}), \
+                        patch.object(fetch, "resolve_pmc_s3_assets", return_value={}), \
+                        patch.object(fetch, "fetch_jats_xml_markdown", side_effect=lambda pmc, meta, out, slug, **kw:
+                                     fetch.render_xml_markdown(jats, meta, out, slug, "https://europepmc.org/a", "europepmc-jats")):
+                    first = self.run_fetch(client=client, options=options, flags=flags)[saved][0]
+                    cached = self.run_fetch(options=options, flags=flags)["existing"][0]
+                for field in ("acquisition_state", "access_state", "discovery_coverage", "retry_pending",
+                              "source_observations", "sha256", "source_url"):
+                    self.assertEqual(first[field], cached[field], field)
+                self.assertEqual(first["acquisition_state"], state)
+                verifies = [row for row in event_rows(self.out) if row["operation"].startswith("verify_")]
+                self.assertEqual(len(verifies), 2)
+                self.assertEqual(verifies[0]["operation"], verifies[1]["operation"])
+                self.assertEqual(verifies[0]["artifact_sha256"], verifies[1]["artifact_sha256"])
+                self.assertEqual(verifies[1]["phase"], "local")
+
+    def test_cshl_denies_openrxiv_direct_redirect_extraction_and_hunter(self):
+        cshl = "10.1101/SQB.1957.022.01.039"
+        openrxiv = "https://www.biorxiv.org/content/fixture.full.pdf"
+        landing = "https://zenodo.org/records/10"
+        self.write_leads(dict(doi=cshl, url=openrxiv), dict(doi=cshl, url=REPOSITORY), dict(doi=cshl, url=landing))
+        redirect = Message()
+        redirect["Location"] = openrxiv
+        client = Transport()
+        seen = []
+
+        def response(req, timeout):
+            seen.append(req.full_url)
+            if req.full_url == REPOSITORY:
+                return contextlib.nullcontext((302, redirect, io.BytesIO()))
+            body = f'<meta name="citation_pdf_url" content="{openrxiv}">'.encode()
+            return contextlib.nullcontext((200, Message(), io.BytesIO(body)))
+
+        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "fixture"}), \
+                patch.object(fetch, "hunt_single_item_deepseek", return_value=fetch.HunterResult("ok", (openrxiv,))), \
+                patch("socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]), \
+                patch.object(client, "_stream_response", side_effect=response):
+            self.run_fetch(client=client, options={"doi": cshl}, flags=[
+                "--leads", str(self.leads), "--hunter", "deepseek", "--allow-agent"])
+        self.assertEqual(seen, [REPOSITORY, landing])
+
+    def test_later_registry_source_is_attributed_without_downloading_twice(self):
+        self.write_leads(dict(doi=DOI, url=REPOSITORY))
+
+        def registries(url, **kwargs):
+            if urlsplit(url).hostname == "api.archives-ouvertes.fr":
+                return 200, {"response": {"docs": [{"fileMain_s": REPOSITORY}]}}, None
+            return fake_registries(url, **kwargs)
+
+        client = Mock(download_stream=Mock(return_value=StreamResult(404, REPOSITORY, Message())))
+        self.run_fetch(client=client, registry=registries, flags=["--leads", str(self.leads)])
+        client.download_stream.assert_called_once()
+        rows = event_rows(self.out)
+        download = next(row for row in rows if row["operation"] == "download")
+        evidence = next(row for row in rows if row["operation"] == "source_attribution")
+        self.assertEqual(download["candidate_id"], evidence["candidate_id"])
+        self.assertEqual(set(evidence["discovered_by"]), {"external-lead", "hal-repo"})
+
+    def test_cn_tei_and_si_share_retry_owner(self):
+        headers = Message()
+        headers["Retry-After"] = "1"
+        stream = Mock(side_effect=lambda url, **kwargs: StreamResult(503, url, headers))
+        client = Mock(download_stream=stream)
+        fetch._probe_state.run = (2, None, "fixture", "")
+        try:
+            with patch.object(fetch, "transport", return_value=client), patch.object(fetch.time, "sleep"):
+                self.assertEqual(fetch.probe_cn_oa_pdf(DOI), (None, "network"))
+                self.assertEqual(stream.call_count, 3)
+                stream.reset_mock()
+                self.assertIsNone(fetch.download_openalex_tei_xml("W100", "fixture", self.root, "fixture"))
+                self.assertEqual(stream.call_count, 3)
+        finally:
+            fetch._probe_state.__dict__.clear()
+
+        supplement = "https://pmc-oa-opendata.s3.amazonaws.com/fixture-si.pdf"
+        pdf = self.paper_pdf()
+        stream.reset_mock()
+        stream.side_effect = lambda url, **kwargs: (StreamResult(503, url, headers) if url == supplement
+                                                    else self.pdf_response(url, pdf, **kwargs))
+        with patch.object(fetch, "resolve_pmc_s3_assets", return_value={"supplementary_pdfs": [supplement]}), \
+                patch.object(fetch.time, "sleep"):
+            self.run_fetch(client=client, retries=2, flags=["--fetch-si"],
+                           options={"known_oa_url": REPOSITORY, "discovery_hints": {"pmcid": "PMC100"}})
+        self.assertEqual(sum(call.args[0] == supplement for call in stream.call_args_list), 3)
 
     @staticmethod
     def paper_pdf(pages=1):

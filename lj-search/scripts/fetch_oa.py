@@ -52,7 +52,8 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
 
 from _lj.store import atomic_write, copy_frozen, digest_or_missing, sha256_file
 from pdf_facts import PdfFacts, scan_stream
-from transport import PublisherCircuitBreaker, compute_retry_delay, retry_after, retry_after_header, transport
+from transport import (PublisherCircuitBreaker, StreamResult, compute_retry_delay, denial_outcome,
+                       public_ip_address, retry_after, retry_after_header, transport)
 from local_cache import ENTITY_TTL, SEARCH_TTL, metadata_get
 from corpus_schema import (  # noqa: E402
     FetchStateStore,
@@ -84,10 +85,13 @@ from verify_pdf import (  # noqa: E402
 )
 from acquisition_policy import (HunterResult, circuit_key, classify_item_outcome, inspect_capabilities,
                                 next_retry_iso, openrxiv_excluded, resolve_openrxiv_route, retryable_attempt)
-from attempt_ledger import AttemptLedger, candidate_id, canonical_url, merge_candidates, project_state, redact_url
-from book_leads import corpus_book_records, find_book_leads, ia_book_state, ia_open_pdf, local_book_matches, normalize_isbn
+from attempt_ledger import AttemptLedger, candidate_id, merge_candidates, project_state
+from console import console_print as print
+from url_policy import canonical_url, redact_url as redact_source_url, redact_urls, scholar_host
+from book_leads import (book_edition, corpus_book_records, find_book_leads, ia_book_state, ia_open_pdf,
+                        local_book_matches, matching_book_rights, normalize_isbn)
 from retrieval_leads import ARCHIVE_HOSTS, BROWSER_ONLY, build_handoff, host_in, load_leads, safe_public_url
-from wayback_cdx import COMMERCIAL, archive_url_allowed, authoritative_nxdomain, eligible as wayback_eligible, query_snapshots
+from wayback_cdx import COMMERCIAL, authoritative_nxdomain, eligible as wayback_eligible, pinned_snapshot_url, query_snapshots
 
 TIMEOUT = 25
 MAX_PDF_BYTES = 80 * 1024 * 1024
@@ -164,11 +168,7 @@ def _is_tun_fake_ip(ip_str: str) -> bool:
 
 
 def _is_non_public_ip(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-        return bool(not ip.is_global or ip.is_multicast or ip.is_reserved)
-    except ValueError:
-        return True
+    return not public_ip_address(ip_str)
 
 
 def is_unsafe_or_forbidden_url(url: str, resolve_dns: bool = False) -> bool:
@@ -177,10 +177,11 @@ def is_unsafe_or_forbidden_url(url: str, resolve_dns: bool = False) -> bool:
         if parsed.scheme.lower() not in ("http", "https"):
             return True
         host = (parsed.hostname or "").lower()
-        if not host or parsed.username is not None:
+        if not host or parsed.username is not None or not _item_host_allowed(url):
             return True
         low = url.lower()
-        if any(bad in host or bad in low for bad in FORBIDDEN_DOMAINS) or host_in(host, BROWSER_ONLY | ARCHIVE_HOSTS | {"scholar.google.com"}):
+        if (any(bad in host or bad in low for bad in FORBIDDEN_DOMAINS)
+                or host_in(host, BROWSER_ONLY | ARCHIVE_HOSTS) or scholar_host(host)):
             return True
         if re.search(r"/(?:cdn-cgi/challenge-platform|anubis-challenge|captcha)(?:/|$)", parsed.path, re.I):
             return True
@@ -268,6 +269,22 @@ def _untrusted_live_url(url):
     return safe_public_url(url) and not is_unsafe_or_forbidden_url(url)
 
 
+def _item_host_allowed(url):
+    try:
+        return not (getattr(_probe_state, "block_openrxiv", False)
+                    and host_in(urllib.parse.urlsplit(url).hostname, {"biorxiv.org", "medrxiv.org"}))
+    except ValueError:
+        return False
+
+
+def _bind_item_hosts(doi, meta):
+    _probe_state.block_openrxiv = doi.lower().startswith(("10.1101/", "10.64898/")) and openrxiv_excluded(doi, meta)
+
+
+def _item_url_validator(url):
+    return _item_host_allowed(url) and public_url_validator(url)
+
+
 def _validate_local_pdf(*args, **kwargs):
     # PyMuPDF validation is serialized in the parent. Conversion fans out
     # safely across separate processes instead of calling PyMuPDF in threads.
@@ -301,14 +318,6 @@ def _append_query(url, **values):
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
-def redact_source_url(url):
-    parts = urllib.parse.urlsplit(url)
-    query = [part for part in parts.query.split("&")
-             if not re.search(r"key|token|signature|credential|session|password|^(?:sig|email|mailto)$|^x-amz-|^x-goog-",
-                              urllib.parse.unquote_plus(part.partition("=")[0]), re.I)]
-    return urllib.parse.urlunsplit(parts._replace(query="&".join(query), fragment=""))
-
-
 def http_get_json(url: str, timeout: int = TIMEOUT, email: str = "", *, data=None, headers=None,
                   ttl=None) -> tuple[int, Any | None, str | None]:
     host = urllib.parse.urlsplit(url).hostname
@@ -322,17 +331,25 @@ def http_get_json(url: str, timeout: int = TIMEOUT, email: str = "", *, data=Non
                and "filter=doi%3A" not in url else ENTITY_TTL)
 
     def retrieve():
+        def registry_redirect(target):
+            target_host = urllib.parse.urlsplit(target).hostname
+            return _item_host_allowed(target) and (target_host == host or not host_in(target_host, {"biorxiv.org", "medrxiv.org"}))
+
         def attempt():
             response_headers = {}
             status, raw, error = transport().get(url, timeout=timeout, headers=hdrs, data=data,
-                                                response_headers=response_headers, retries=0)
+                                                response_headers=response_headers, retries=0, redirect_validator=registry_redirect)
             wait = retry_after(response_headers.get("retry-after"))
-            outcome = "ok" if status == 200 else ("network" if status == 0 else "http-error")
+            outcome = ("ok" if status == 200 else denial_outcome(status, response_headers, raw or b"")
+                       or (error if error in {"waf-html", "paywall-html"} else "network" if status == 0 else "http-error"))
+            if outcome in {"waf-html", "paywall-html"}:
+                error = outcome
             return (status, raw, error, response_headers), status, outcome, wait
 
         status, raw, error, response_headers = _run_source_attempts(
-            attempt, url=url, source=host, operation="metadata", replayable=data is None or host == "api.semanticscholar.org")
-        if host == "api.openalex.org":
+            attempt, url=url, source=host, operation="metadata", replayable=data is None or host == "api.semanticscholar.org",
+            deferred=(429, None, "cooldown", {}))
+        if host == "api.openalex.org" and error != "cooldown":
             _update_openalex_quota(status, response_headers)
         return status, raw, error
 
@@ -349,8 +366,21 @@ _probe_pool = concurrent.futures.ThreadPoolExecutor(recommended_io_workers(), th
 _probe_state = threading.local()
 
 
-def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=None, replayable=True):
+def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=None, replayable=True, deferred=None):
     budget, event_log, phase, item_key = getattr(_probe_state, "run", (0, None, "standalone", ""))
+    key = ctx["state_key"] if ctx else item_key
+    host_scope = "host:" + (urllib.parse.urlsplit(url).hostname or "")
+    route_scope = ("metadata:" + source) if operation == "metadata" else ("url:" + str(candidate_id(url)))
+    state_store = event_log.state_store if event_log is not None else None
+    if state_store is not None and (deadline := state_store.cooldown((host_scope, route_scope), next_retry_iso(0))):
+        event_log.record_retry(key, source, deadline)
+        event_log.append(item_key=key, phase=phase, source=source, operation=operation, url=url,
+                         attempt=0, outcome="cooldown", retryable=True)
+        if ctx is not None:
+            ctx["next_retry_at"] = max(ctx.get("next_retry_at") or "", deadline)
+        elif operation != "metadata" and getattr(_probe_state, "observations", None) is not None:
+            _probe_state.observations.append((source, "quota_exhausted", 429))
+        return deferred
     for attempt in range(1, budget + 2):
         started = time.monotonic()
         value, status, outcome, retry_after_s = call()
@@ -363,6 +393,9 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
                              attempt=attempt, http_status=status or None, outcome=outcome, retryable=retryable,
                              retry_after_s=retry_after_s, elapsed_ms=elapsed, access_basis=route.get("oa_status"),
                              discovered_by=route.get("discovered_by", ()), wayback=route.get("wayback"))
+        if state_store is not None and retry_after_s and status in {429, 503} and outcome not in {"waf-html", "paywall-html"}:
+            state_store.record_cooldown((route_scope, host_scope) if status == 429 else (route_scope,),
+                                        next_retry_iso(retry_after_s))
         if not retryable:
             return value
         delay = compute_retry_delay(attempt, retry_after_s)
@@ -379,12 +412,15 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
 def start_probe(url, **kwargs):
     run = getattr(_probe_state, "run", (0, None, "standalone", ""))
 
+    block_openrxiv = getattr(_probe_state, "block_openrxiv", False)
+
     def probe():
         _probe_state.run = run
+        _probe_state.block_openrxiv = block_openrxiv
         try:
             return http_get_json(url, **kwargs)
         finally:
-            del _probe_state.run
+            _probe_state.__dict__.clear()
 
     return url, _probe_pool.submit(probe)
 
@@ -482,38 +518,8 @@ def _parse_retry_after(raw_headers):
 
 
 def classify_html(html_text: str, status_code: int = 200, raw_headers: str = "") -> str:
-    low = (html_text or "")[:16000].lower()
-    hdr_low = (raw_headers or "").lower()
-    # Anubis proof-of-work JS challenge (HAL / DUMAS / CNRS etc., often HTTP 200)
-    if any(
-        k in low or k in hdr_low
-        for k in (
-            "anubis",
-            "making sure you're not a bot",
-            "making sure you&#39;re not a bot",
-            "making sure you&rsquo;re not a bot",
-            "x-anubis",
-            "anubis_challenge",
-        )
-    ):
-        return "waf-html"
-    if status_code in (403, 503) and any(
-        k in low for k in ("cloudflare", "just a moment", "cf-mitigated", "challenge-platform", "attention required")
-    ):
-        return "waf-html"
-    if "cf-mitigated: challenge" in hdr_low or any(k in low for k in (
-            "cf-mitigated", "just a moment", "challenge-platform", "enable javascript and cookies",
-            "attention required", "captcha", "slider verification", "滑块验证", "安全验证")):
-        return "waf-html"
-    if any(k in low for k in ("institutional login", "sign in to access", "purchase pdf", "subscribe to read", "buy this article", "access through your institution", "get access")):
-        return "paywall-html"
-    if status_code in (401, 402):
-        return "paywall-html"
-    if status_code == 403:
-        return "waf-html"
-    if status_code == 429:
-        return "rate-limited"
-    return "landing-html"
+    return denial_outcome(status_code, raw_headers, html_text or "") or (
+        "rate-limited" if status_code == 429 else "landing-html")
 
 
 def extract_signposting_links(raw_headers: str, base_url: str) -> list[str]:
@@ -591,7 +597,7 @@ def try_download_pdf(
 
     def run(dest):
         result = transport().download_stream(url, headers=headers, timeout=timeout, dest_path=dest,
-                                             max_bytes=MAX_PDF_BYTES, url_validator=url_policy or public_url_validator,
+                                             max_bytes=MAX_PDF_BYTES, url_validator=url_policy or _item_url_validator,
                                              strict_public=bool(url_policy))
         _probe_state.download_status = result.status
         _probe_state.download_retry_after = retry_after_header(result.headers)
@@ -620,7 +626,7 @@ def try_download_pdf(
         if status in {408, 425, 500, 502, 503, 504} and fclass not in {"paywall-html", "waf-html"}:
             return None, "network", f"transient HTTP {status}", []
         links = []
-        if fclass == "landing-html" and status == 200 and url_policy is not archive_url_allowed:
+        if fclass == "landing-html" and status == 200 and not host_in(host, ARCHIVE_HOSTS):
             links = list(dict.fromkeys(extract_signposting_links(raw, result.url)
                                        + extract_pdf_links_from_html(html, result.url)))[:6]
         return None, fclass, f"{fclass} (HTTP {status})", links
@@ -637,17 +643,43 @@ def try_download_pdf(
         return result, cls, detail, links
 
 
+def _stream_attempts(url, *, source, operation, ctx=None, candidate=None, **options):
+    def attempt():
+        result = transport().download_stream(url, **options)
+        outcome = denial_outcome(result.status, result.headers, result.preview) or result.error or (
+            "ok" if result.status == 200 else "http-error")
+        return result, result.status, outcome, retry_after_header(result.headers)
+
+    return _run_source_attempts(attempt, url=url, source=source, operation=operation, ctx=ctx, candidate=candidate,
+                                deferred=StreamResult(status=429, url=url, error="cooldown"))
+
+
+def _pdf_attempts(url, *, destination, source, ctx, candidate=None, admit=None, **options):
+    def attempt():
+        if admit is not None and not admit():
+            _probe_state.download_status = 429
+            return (None, "rate-limited", "run download cap or quota exhausted", []), 429, "quota-exhausted", 0.
+        _probe_state.download_status = 0
+        _probe_state.download_retry_after = 0.0
+        _probe_state.effective_url = url
+        destination.unlink(missing_ok=True)
+        result = try_download_pdf(url, **options)
+        return result, _probe_state.download_status, result[1], _probe_state.download_retry_after
+
+    _probe_state.download_status = 429
+    _probe_state.effective_url = url
+    return _run_source_attempts(attempt, url=url, source=source,
+                                operation="archive_download" if candidate and candidate.get("wayback") else "download",
+                                ctx=ctx, candidate=candidate, deferred=(None, "rate-limited", "server cooldown", []))
+
+
 def _xml_payload(url, limit=25*1024*1024, headers=None):
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
         path = Path(tmp.name)
     try:
-        def attempt():
-            result = transport().download_stream(url, dest_path=path, headers=headers, timeout=TIMEOUT,
-                                                 max_bytes=limit, url_validator=public_url_validator)
-            outcome = result.error or classify_html(result.preview.decode("utf-8", "replace"), result.status, str(result.headers))
-            return result, result.status, outcome, retry_after_header(result.headers)
-
-        result = _run_source_attempts(attempt, url=url, source=urllib.parse.urlsplit(url).hostname, operation="fetch_xml")
+        result = _stream_attempts(url, source=urllib.parse.urlsplit(url).hostname, operation="fetch_xml",
+                                  dest_path=path, headers=headers, timeout=TIMEOUT, max_bytes=limit,
+                                  url_validator=_item_url_validator)
         return path.read_bytes() if result.status == 200 and result.facts else b""
     finally:
         path.unlink(missing_ok=True)
@@ -826,50 +858,6 @@ class _HostRateLimiter:
             self._oa_exhausted = True
 
 
-class _StripAuthHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Allow bounded HTTPS redirects (e.g. content.openalex.org -> signed cloud storage),
-    stripping Authorization/api_key on cross-host hops and capping redirect body reads to 64 KiB."""
-
-    max_redirections = 3
-
-    def http_error_302(self, req, fp, code, msg, headers):
-        if fp is not None:
-            try:
-                fp.read(65536)
-            except Exception:
-                pass
-            try:
-                fp.close()
-            except Exception:
-                pass
-        loc = headers.get("location") or headers.get("uri")
-        if not loc:
-            raise urllib.error.HTTPError(req.full_url, code, msg, headers, None)
-        orig = urllib.parse.urlsplit(req.full_url)
-        newurl = urllib.parse.urljoin(req.full_url, loc)
-        nxt = urllib.parse.urlsplit(newurl)
-        if nxt.scheme != "https" or (nxt.port not in (None, 443)) or is_unsafe_or_forbidden_url(newurl, resolve_dns=True):
-            raise urllib.error.HTTPError(newurl, 403, "Rejected unsafe redirect", headers, None)
-        orig_origin = (orig.scheme, (orig.hostname or "").lower(), orig.port or 443)
-        nxt_origin = (nxt.scheme, (nxt.hostname or "").lower(), nxt.port or 443)
-        cross_origin = nxt_origin != orig_origin
-        hdrs = dict(req.header_items())
-        if cross_origin:
-            # Strip credentials and api_key on ANY origin change
-            hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ("authorization", "cookie", "x-api-key")}
-            qs = urllib.parse.parse_qsl(nxt.query, keep_blank_values=True)
-            clean_qs = [(k, v) for k, v in qs if k.lower() != "api_key"]
-            newurl = urllib.parse.urlunsplit((nxt.scheme, nxt.netloc, nxt.path, urllib.parse.urlencode(clean_qs), ""))
-        visited = getattr(req, "_lj_redirects", 0) + 1
-        if visited > self.max_redirections:
-            raise urllib.error.HTTPError(newurl, code, "Exceeded max redirects", headers, None)
-        new_req = urllib.request.Request(newurl, headers=hdrs)
-        new_req._lj_redirects = visited  # type: ignore[attr-defined]
-        return self.parent.open(new_req, timeout=req.timeout)
-
-    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
-
-
 def download_openalex_tei_xml(
     work_id: str,
     api_key: str,
@@ -898,36 +886,56 @@ def download_openalex_tei_xml(
     md_path = out_dir / f"{slug}.md"
     if not overwrite and (md_path.exists() or xml_path.exists()):
         return {"status": "exists_skip", "md_path": str(md_path), "xml_path": str(xml_path)}
-    if rate_limiter is not None:
-        if not rate_limiter.reserve_openalex_download():
-            return None
-        rate_limiter.wait("content.openalex.org")
-
     url = _append_query(f"https://content.openalex.org/works/{wid}.grobid-xml", api_key=api_key)
-    req = urllib.request.Request(url, headers={"User-Agent": build_api_ua(), "Accept-Encoding": "identity"})
-    local_opener = opener or urllib.request.build_opener(_StripAuthHttpsRedirectHandler())
-    buf = bytearray()
-    try:
-        with local_opener.open(req, timeout=timeout) as resp:
-            if getattr(resp, "status", 200) == 429:
-                if rate_limiter is not None:
-                    rate_limiter.mark_openalex_exhausted()
-                return None
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                buf.extend(chunk)
-                if len(buf) > max_bytes:
-                    return None
-    except urllib.error.HTTPError as exc:
-        if exc.code == 429 and rate_limiter is not None:
-            rate_limiter.mark_openalex_exhausted()
-        return None
-    except Exception:
-        return None
+    headers = {"User-Agent": build_api_ua(), "Accept-Encoding": "identity"}
 
-    raw = bytes(buf)
+    def attempt():
+        if rate_limiter is not None:
+            if not rate_limiter.reserve_openalex_download():
+                return b"", 0, "quota-exhausted", 0.
+            rate_limiter.wait("content.openalex.org")
+        if opener is not None:
+            try:
+                with opener.open(urllib.request.Request(url, headers=headers), timeout=timeout) as reply:
+                    status = getattr(reply, "status", 200)
+                    body = reply.read(max_bytes + 1)
+                    response_headers = getattr(reply, "headers", {})
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    status, response_headers = exc.code, exc.headers
+                    try:
+                        body = exc.read(16000) if exc.fp is not None else b""
+                    except OSError:
+                        body = b""
+            except OSError:
+                return b"", 0, "network", 0.
+        else:
+            with tempfile.TemporaryDirectory(prefix="ljfetch-tei-") as directory:
+                destination = Path(directory) / "body"
+
+                def tei_validator(target):
+                    parts = urllib.parse.urlsplit(target)
+                    return parts.scheme == "https" and parts.port in (None, 443) and _item_url_validator(target)
+
+                reply = transport().download_stream(url, headers=headers, timeout=timeout, dest_path=destination,
+                                                     max_bytes=max_bytes, url_validator=tei_validator)
+                status, response_headers = reply.status, reply.headers
+                if reply.error:
+                    return b"", status, reply.error, retry_after_header(response_headers)
+                body = destination.read_bytes() if status == 200 and reply.facts else reply.preview
+        outcome = denial_outcome(status, response_headers, body) or ("ok" if status == 200 else "http-error")
+        if status == 429:
+            _update_openalex_quota(status, {k.lower(): v for k, v in (response_headers or {}).items()})
+            if rate_limiter is not None:
+                rate_limiter.mark_openalex_exhausted()
+            if outcome == "http-error":
+                outcome = "quota-exhausted"
+            if getattr(_probe_state, "observations", None) is not None:
+                _probe_state.observations.append(("content.openalex.org", "quota_exhausted", status))
+        return (body if status == 200 and outcome == "ok" and len(body) <= max_bytes else b"",
+                status, outcome, retry_after_header(response_headers))
+
+    raw = _run_source_attempts(attempt, url=url, source="content.openalex.org", operation="fetch_tei", deferred=b"")
     head_l = raw[:1024].lstrip().lower()
     if not raw or head_l.startswith((b"<!doctype html", b"<html")):
         return None
@@ -2052,13 +2060,18 @@ class _CitationPDF(HTMLParser):
 
 
 def probe_cn_oa_pdf(doi):
-    """Read the public DOI landing page once. Never execute challenge scripts."""
+    """Read the public DOI landing page without executing challenge scripts."""
     url = "https://doi.org/" + urllib.parse.quote(doi, safe="/")
-    response = transport().download_stream(url, max_bytes=2*1024*1024, timeout=TIMEOUT,
-                                           url_validator=public_url_validator)
+    response = _stream_attempts(url, source="doi.org", operation="cn_landing", max_bytes=2*1024*1024,
+                                timeout=TIMEOUT, url_validator=_item_url_validator)
     raw = response.preview.decode("utf-8", errors="replace")
     cls = classify_html(raw, response.status, str(response.headers))
     if response.error or response.status != 200 or cls != "landing-html":
+        final_host = urllib.parse.urlsplit(response.url).hostname
+        if cls in {"waf-html", "paywall-html"} and (not final_host or not host_in(final_host, COMMERCIAL - {"doi.org"})):
+            return None, "repository-blocked"
+        if cls == "landing-html" and (response.status >= 500 or response.error in {"timeout", "network"}):
+            return None, "network"
         return None, response.status if response.status in (403, 429) else cls
     parser = _CitationPDF()
     parser.feed(raw)
@@ -2288,13 +2301,27 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_dir, state_store, t_fetch_start, converters):
     report_path = acq_dir / "acquisition-report.json"
-    event_log = AttemptLedger(acq_dir / "acquisition-events.jsonl")
+    event_log = AttemptLedger(acq_dir / "acquisition-events.jsonl", state_store)
 
     def set_phase(phase, key=""):
         _probe_state.run = (args.max_retries, event_log, phase, key)
 
     def source_observations(probes):
         return [dict(source=source, outcome=outcome, http_status=status) for source, outcome, status in probes]
+
+    def verified_record(key, state, digest, observations, *, source, url="", verification=None,
+                        phase="verify", candidate=None):
+        candidate = candidate or {}
+        evidence = verification or {"status": state}
+        probes = [(row["source"], row["outcome"], row["http_status"]) for row in observations]
+        fields = classify_item_outcome(probes, acquisition_state=state)
+        operation = {"verified_main": "verify_pdf", "fetched_jats": "verify_jats", "fetched_tei": "verify_tei"}[state]
+        event_log.append(item_key=key, phase=phase, source=source, operation=operation, url=url,
+                         outcome=evidence["status"], artifact_sha256=digest, verification=evidence,
+                         parent_candidate_id=candidate.get("parent_candidate_id"),
+                         discovered_by=candidate.get("discovered_by", ()), wayback=candidate.get("wayback"))
+        return {**fields, "source_observations": observations, "sha256": digest,
+                "source_url": redact_source_url(url), "source_api": source}
 
     set_phase("batch", "batch")
     report_before = digest_or_missing(report_path)
@@ -2383,6 +2410,22 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
     sage_next = 0.
     default_pipeline = discover_oa_candidates is _standalone_discovery
 
+    def _commit_xml(ctx, rec, result, state):
+        fields = verified_record(ctx["state_key"], state, result["xml_sha256"],
+                                 source_observations(ctx["probes"]), source=rec["source_api"], url=rec["source_url"])
+        rec.update(fields)
+        _fetch_supplements(ctx)
+        with state_lock:
+            append_provenance(ctx["item_ledger"], rec)
+            state_store.update(ctx["state_key"], state, slug=ctx["slug"], doi=ctx["doi"], title=ctx["title"],
+                               attempts=ctx["attempts"], artifact_path=result["md_path"], si_paths=ctx["si_paths"],
+                               sha256=result["xml_sha256"], detail=result["md_sha256"],
+                               outcome={**fields, "pmcid": rec.get("pmcid") or ""})
+            if ctx["item"].get("wanted_note") and not ctx["doi_corrected_from"]:
+                atomic_check_off_wanted(Path(ctx["item"]["wanted_note"]), ctx["slug"], ctx["doi"])
+            jats_saved.append(rec)
+        ctx["saved"] = True
+
     def _save_xml(ctx, jres, candidate=None):
         item, meta = ctx["item"], ctx["meta"]
         doi, slug = ctx["doi"], ctx["slug"]
@@ -2399,20 +2442,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             "retrieval_status": "fetched_jats", "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
             "redistribution_note": "Structured full-text XML (no physical PDF page anchors).",
         }
-        outcome = classify_item_outcome(ctx["probes"], acquisition_state="fetched_jats")
-        rec.update(outcome, source_observations=source_observations(ctx["probes"]))
-        event_log.append(item_key=ctx["state_key"], phase="verify", source=rec["source_api"], operation="verify_jats",
-                         url=rec["source_url"], outcome="fetched_jats", artifact_sha256=jres["xml_sha256"])
-        _fetch_supplements(ctx)
-        with state_lock:
-            append_provenance(ctx["item_ledger"], rec)
-            state_store.update(ctx["state_key"], "fetched_jats", slug=slug, doi=doi, title=ctx["title"],
-                               attempts=ctx["attempts"], artifact_path=jres["md_path"], si_paths=ctx["si_paths"],
-                               sha256=jres["xml_sha256"], detail=jres["md_sha256"], outcome=outcome)
-            if item.get("wanted_note") and not ctx["doi_corrected_from"]:
-                atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
-            jats_saved.append(rec)
-        ctx["saved"] = True
+        _commit_xml(ctx, rec, jres, "fetched_jats")
         print(f"[JATS]  {slug}.md <- {rec['source_api']} ({jres['sections']} sections)")
 
     def _try_jats(ctx):
@@ -2475,14 +2505,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
             "redistribution_note": "Machine-extracted Grobid TEI XML prose fast-track; verify table cells against PDF.",
         }
-        _fetch_supplements(ctx)
-        with state_lock:
-            append_provenance(ctx["item_ledger"], rec)
-            state_store.update(ctx["state_key"], "fetched_tei", slug=ctx["slug"], doi=ctx["doi"], title=ctx["title"],
-                               attempts=ctx["attempts"], artifact_path=tres["md_path"], si_paths=ctx["si_paths"],
-                               sha256=tres["xml_sha256"], detail=tres["md_sha256"])
-            jats_saved.append(rec)
-        ctx["saved"] = True
+        _commit_xml(ctx, rec, tres, "fetched_tei")
         print(f"[TEI]   {ctx['slug']}.md <- openalex-grobid-tei ({tres['sections']} sections, heuristic)")
         return True
 
@@ -2492,7 +2515,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 temp = ctx["target_dir"] / f".{ctx['slug']}.{os.getpid()}.{threading.get_ident()}.si.tmp"
                 _probe_state.pdf_destination = temp
                 try:
-                    data, outcome, _, _ = try_download_pdf(url)
+                    data, outcome, _, _ = _pdf_attempts(url, destination=temp, source="pmc-s3-si", ctx=ctx)
                     if outcome != "ok":
                         continue
                     if isinstance(data, bytes):
@@ -2542,6 +2565,12 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         finally:
             tmp.unlink(missing_ok=True)
 
+    def _reserve_openalex_pdf():
+        if not openalex_quota_available() or not rate_limiter.reserve_openalex_download():
+            return False
+        rate_limiter.wait("content.openalex.org")
+        return True
+
     def _try_candidate_list(ctx: dict[str, Any], max_extra: int = 28) -> bool:
         nonlocal wiley_next, sage_next
         expanded_cands: list[dict[str, Any]] = ctx["expanded_cands"]
@@ -2567,6 +2596,18 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         doi_corrected_from: str = ctx["doi_corrected_from"]
         state_key: str = ctx["state_key"]
 
+        known_attribution = ctx.setdefault("attempt_attribution", {})
+        for prior in expanded_cands[:ctx["idx"]]:
+            key = canonical_url(prior["url"])
+            if key not in known_attribution:
+                continue
+            sources = tuple(prior.get("discovered_by") or [prior["source_api"]])
+            if set(sources) - set(known_attribution[key]):
+                event_log.append(item_key=state_key, phase="discovery", source=prior["source_api"],
+                                 operation="source_attribution", url=prior["url"],
+                                 outcome="rediscovered", attempt=0, discovered_by=sources)
+                known_attribution[key] = sources
+
         idx = ctx["idx"]
         limit = idx + max_extra
         while idx < len(expanded_cands) and idx < limit:
@@ -2578,9 +2619,13 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 continue
             tried_urls.add(url_key)
             archive = cand.get("wayback")
-            if not (archive_url_allowed(u) if archive and args.wayback == "verified-oa" else not is_unsafe_or_forbidden_url(u)):
+            if archive:
+                if args.wayback != "verified-oa" or not pinned_snapshot_url(u, archive["archive_url"]):
+                    continue
+            elif is_unsafe_or_forbidden_url(u):
                 continue
             source = cand["source_api"]
+            known_attribution[url_key] = tuple(cand.get("discovered_by") or [source])
             primary = cand.get("primary", False)
             host = urllib.parse.urlsplit(u).hostname
             publisher_route = primary or host_in(host, COMMERCIAL)
@@ -2589,18 +2634,14 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     continue
                 cand["version"] = "submittedVersion"
             breaker_key = circuit_key(u, "tdm" if "tdm-api" in source else "publisher")
-            if source == "openalex-content":
-                if not openalex_quota_available() or not rate_limiter.reserve_openalex_download():
-                    attempts.append("openalex-content: skipped (run download cap or quota exhausted)")
-                    continue
-                rate_limiter.wait("content.openalex.org")
-            elif source == "pmc-s3-pdf":
+            if source == "pmc-s3-pdf":
                 rate_limiter.wait("pmc-oa-opendata.s3.amazonaws.com")
 
             tmp_pdf = target_dir / f".{slug}.{os.getpid()}.{threading.get_ident()}.tmp.pdf"
             _probe_state.pdf_destination = tmp_pdf
             guarded_live = cand.get("strict_public") or (args.wayback != "off" and wayback_eligible(cand, 404, "not-found"))
-            _probe_state.url_policy = archive_url_allowed if archive else _untrusted_live_url if guarded_live else None
+            _probe_state.url_policy = ((lambda url: pinned_snapshot_url(url, archive["archive_url"])) if archive
+                                       else _untrusted_live_url if guarded_live else None)
             try:
                 with (publisher_locks[breaker_key] if primary else nullcontext()):
                     if primary and not publisher_breaker.available(breaker_key):
@@ -2623,17 +2664,9 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     if _probe_state.url_policy:
                         download_options["referer"] = ""
 
-                    def download():
-                        _probe_state.download_status = 0
-                        _probe_state.download_retry_after = 0.0
-                        _probe_state.effective_url = u
-                        tmp_pdf.unlink(missing_ok=True)
-                        value = try_download_pdf(u, **download_options)
-                        return value, _probe_state.download_status, value[1], _probe_state.download_retry_after
-
-                    data, fclass, detail, scraped = _run_source_attempts(
-                        download, url=u, source=source, operation="archive_download" if archive else "download",
-                        ctx=ctx, candidate=cand)
+                    data, fclass, detail, scraped = _pdf_attempts(u, destination=tmp_pdf, source=source,
+                          ctx=ctx, candidate=cand, admit=_reserve_openalex_pdf if source == "openalex-content" else None,
+                          **download_options)
                     status = _probe_state.download_status
                     if primary and (status or fclass in ("waf-html", "rate-limited", "ok", "tdm-xml")):
                         publisher_breaker.record(breaker_key, fclass if fclass == "waf-html" else status if status in (403, 429) else fclass)
@@ -2642,6 +2675,8 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             finally:
                 _probe_state.pdf_destination = None
                 _probe_state.url_policy = None
+            if archive and fclass == "ok" and not pinned_snapshot_url(_probe_state.effective_url or "", archive["archive_url"]):
+                data, fclass, detail = None, "rejected", "snapshot redirect mismatch"
             attempts.append(f"{cand['source_api']}: {detail}")
             if fclass == "tdm-xml":
                 try:
@@ -2660,15 +2695,19 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 tmp_pdf.unlink(missing_ok=True)
                 failure_classes.append(fclass)
                 if fclass in {"paywall-html", "waf-html"} and not archive:
-                    if publisher_route or not ctx.get("publisher_denial"):
+                    effective_host = urllib.parse.urlsplit(_probe_state.effective_url or u).hostname
+                    if (host_in(effective_host, COMMERCIAL - {"doi.org"})
+                            or (primary and effective_host == host and host != "doi.org")):
                         ctx["publisher_denial"] = fclass
+                    else:
+                        ctx["probes"].append((effective_host or source, "repository_blocked", status))
                 if retryable_attempt(status, fclass):
                     if not publisher_route:
                         ctx["transient_candidate"] = True
                     else:
                         ctx["probes"].append((breaker_key[0], "failed", status))
                 log_url = redact_source_url(u)
-                if fclass == "waf-html" and log_url not in waf_urls and not cand.get("headers") and log_url == u:
+                if fclass in {"waf-html", "paywall-html"} and log_url and log_url not in waf_urls and not cand.get("headers"):
                     waf_urls.append(log_url)
                 effective_url = _probe_state.effective_url or u
                 archive_outcome = fclass
@@ -2682,15 +2721,9 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                         and (canonical_url(effective_url) == url_key or
                              wayback_eligible({**cand, "url": effective_url}, status, fclass))):
                     def cdx_request(endpoint, **options):
-                        def attempt():
-                            response = transport().download_stream(endpoint, **options)
-                            outcome = response.error or classify_html(response.preview.decode("utf-8", "replace"),
-                                                                      response.status, str(response.headers))
-                            return response, response.status, outcome, retry_after_header(response.headers)
-
-                        return _run_source_attempts(attempt, url=endpoint, source="web.archive.org", operation="cdx_lookup",
-                                                    ctx=ctx, candidate={"parent_candidate_id": candidate_id(u),
-                                                                        "oa_status": "public_repository"})
+                        return _stream_attempts(endpoint, source="web.archive.org", operation="cdx_lookup", ctx=ctx,
+                                                candidate={"parent_candidate_id": candidate_id(u),
+                                                           "oa_status": "public_repository"}, **options)
 
                     cdx_status, snapshots = query_snapshots(u, cdx_request)
                     if cdx_status != 200:
@@ -2709,7 +2742,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                         idx -= len(snapshots)
                         limit += len(snapshots)
                 for su in (() if archive or source == "cn-citation-pdf" or cand.get("headers") else scraped):
-                    if canonical_url(su) not in tried_urls:
+                    if not is_unsafe_or_forbidden_url(su) and canonical_url(su) not in tried_urls:
                         expanded_cands.insert(
                             idx,
                             {
@@ -2737,17 +2770,21 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             if not v.get("jav_version") and (cand.get("version") or "").lower() in {"submittedversion", "ao"}:
                 v.update(jav_version="AO", coar_version="AO", version_confidence="source_hint",
                          version_evidence=["candidate version"], citation_ready=False)
-            event_log.append(item_key=state_key, phase="verify", source=source, operation="verify_pdf", url=u,
-                             parent_candidate_id=cand.get("parent_candidate_id"), outcome=v["status"],
-                             artifact_sha256=v.get("sha256"), verification=v, discovered_by=cand.get("discovered_by", ()),
-                             access_basis=cand.get("oa_status"), wayback=archive)
+            if v["status"] != "verified":
+                event_log.append(item_key=state_key, phase="verify", source=source, operation="verify_pdf", url=u,
+                                 parent_candidate_id=cand.get("parent_candidate_id"), outcome=v["status"],
+                                 artifact_sha256=v.get("sha256"), verification=v, discovered_by=cand.get("discovered_by", ()),
+                                 access_basis=cand.get("oa_status"), wayback=archive)
 
             if v["status"] == "verified":
                 commit_payload(tmp_pdf, pdf_path, v["sha256"])
                 _fetch_supplements(ctx)
                 digest = v["sha256"]
                 ver_str = (cand.get("version") or "").strip()
-                is_non_vor = bool(cand.get("from_twin_search")) or (ver_str.lower() in ("acceptedversion", "accepted", "submittedversion", "submitted", "workingpaper", "repository"))
+                ver_str = {"AO": "submittedVersion", "AM": "acceptedVersion", "PF": "proof", "VoR": "publishedVersion"}.get(
+                    v.get("jav_version"), ver_str)
+                is_non_vor = bool(cand.get("from_twin_search")) or ver_str.lower() in (
+                    "acceptedversion", "accepted", "submittedversion", "submitted", "workingpaper", "repository", "proof")
                 rec = {
                     "slug": slug,
                     "doi": doi,
@@ -2767,10 +2804,10 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     "pages": v["pages"],
                     "sha256": digest,
                     "bytes": v["bytes"],
-                    "source_url": redact_url(u) if guarded_live or archive else redact_source_url(u),
+                    "source_url": redact_source_url(u),
                     "source_api": cand["source_api"],
                     "oa_status": cand["oa_status"],
-                    "version": "proof" if v.get("jav_version") == "PF" else ver_str or ("acceptedVersion" if is_non_vor else "publishedVersion"),
+                    "version": ver_str or ("acceptedVersion" if is_non_vor else "publishedVersion"),
                     "pagination_differs_from_vor": is_non_vor,
                     "license": cand["license"],
                     "retrieval_status": "verified_main",
@@ -2781,14 +2818,18 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                     "redistribution_note": "Local research copy only; OA access does not grant public redistribution unless license permits.",
                 }
-                rec.update(classify_item_outcome(ctx["probes"], acquisition_state="verified_main"))
-                rec["source_observations"] = source_observations(ctx["probes"])
+                fields = verified_record(state_key, "verified_main", digest, source_observations(ctx["probes"]),
+                                         source=source, url=u, verification=v, candidate=cand)
+                rec.update(fields)
                 if archive:
                     rec.update(wayback_original_url=archive["original_url"], wayback_timestamp=archive["timestamp"],
                                wayback_archive_url=archive["archive_url"], artifact_sha256=digest)
                 if kind == "book":
-                    book_state = "institutional_or_purchase_required" if cand.get("oa_status") == "tdm-authorized" else "verified_open_book"
+                    evidence = cand.get("book_rights")
+                    book_state = ("verified_open_book" if evidence else
+                                  "institutional_or_purchase_required" if cand.get("oa_status") == "tdm-authorized" else "rights_unknown")
                     rec["book"] = {**ctx.get("book", {}), "state": book_state}
+                    rec["book_rights"] = {**evidence, "artifact_sha256": digest, "edition": book_edition(item)} if evidence else None
                     rec["isbn"] = normalize_isbn(item.get("isbn"))
                     rec["year"] = year
                     rec["open_access"] = book_state == "verified_open_book"
@@ -2797,8 +2838,9 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     append_provenance(item_ledger, rec)
                     state_store.update(state_key, "verified_main", slug=slug, doi=doi, title=title, attempts=attempts,
                                        artifact_path=str(pdf_path), si_paths=si_paths, sha256=digest,
-                                       outcome={**classify_item_outcome(ctx["probes"], acquisition_state="verified_main"),
-                                                **({"book_state": rec["book"]["state"]} if kind == "book" else {})})
+                                       outcome={**fields,
+                                                **({"book_state": rec["book"]["state"], "book_rights": rec["book_rights"]}
+                                                   if kind == "book" else {})})
                     if item.get("wanted_note") and not doi_corrected_from:
                         atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
                     fetched.append({**rec, "pdf_path": str(pdf_path)})
@@ -2834,7 +2876,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
 
             if v["status"] == "needs-review":
                 review_dir.mkdir(parents=True, exist_ok=True)
-                dest = review_dir / f"{slug}.pdf"
+                dest = review_dir / f"{slug}.{v['sha256']}.pdf"
                 commit_payload(tmp_pdf, dest, v["sha256"])
                 attempts.append(f"{cand['source_api']}: needs-review ({v['reason']})")
                 failure_classes.append("needs-review")
@@ -2844,15 +2886,78 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     "slug": slug, "doi": doi, "title": title, "path": str(dest),
                     "reason": v["reason"], "source_api": cand["source_api"], "source_url": redact_source_url(u),
                 }
+                with state_lock:
+                    needs_review.append(ctx["review_item"])
                 continue
 
             rejected_dir.mkdir(parents=True, exist_ok=True)
-            commit_payload(tmp_pdf, rejected_dir / f"{slug}.{re.sub(r'[^a-z0-9_-]+', '-', cand['source_api'])}.pdf", v["sha256"])
+            commit_payload(tmp_pdf, rejected_dir / f"{slug}.{v['sha256']}.pdf", v["sha256"])
             attempts.append(f"{cand['source_api']}: rejected ({v['reason']})")
             failure_classes.append("wrong-article" if "wrong-article" in v["reason"] else "truncated-no-eof")
 
         ctx["idx"] = idx
         return False
+
+    def _cached_pdf(item, local, key, title, doi, kind, v, receipt, corpus_receipt=None):
+        digest = v["sha256"]
+        prior = receipt if digest == receipt.get("sha256") else {}
+        fields = verified_record(key, "verified_main", digest, prior.get("source_observations") or [],
+                                 source=prior.get("source_api") or "corpus", url=prior.get("source_url") or "",
+                                 verification=v, phase="local")
+        if kind == "book":
+            evidence = matching_book_rights(item, digest, prior) or matching_book_rights(item, digest, corpus_receipt or {})
+            fields.update(book_state="verified_open_book" if evidence else "rights_unknown", book_rights=evidence)
+        state_store.update(key, "verified_main", slug=local.stem, doi=doi, title=title,
+                           artifact_path=str(local), sha256=digest, outcome=fields)
+        row = {**fields, "doi": doi, "slug": local.stem, "title": title or prior.get("title"), "pdf_path": str(local)}
+        if kind == "book":
+            row["book"] = {"state": fields["book_state"]}
+            row["open_access"] = fields["book_state"] == "verified_open_book"
+        existing.append(row)
+        if args.convert and enqueue((local, {**prior, **item, **row})):
+            drain_conversions()
+        if item.get("wanted_note"):
+            atomic_check_off_wanted(Path(item["wanted_note"]), local.stem, doi)
+        print(f"[EXIST] {local.name} verified (sha256={digest[:12]})")
+
+    def _cached_xml(item, md, receipt, key, doi, title):
+        state = receipt.get("state")
+        if state not in {"fetched_jats", "fetched_tei"} or (title and title != receipt.get("title")):
+            return False
+        xml = md.with_suffix(".tei.xml" if state == "fetched_tei" else ".jats.xml")
+        if (not md.is_file() or not xml.is_file() or md.is_symlink() or xml.is_symlink()
+                or receipt.get("doi", "").lower() != doi.lower()
+                or Path(receipt.get("artifact_path") or "").resolve() != md.resolve()
+                or digest_or_missing(xml) != receipt.get("sha256") or digest_or_missing(md) != receipt.get("detail")):
+            return False
+        raw = xml.read_bytes()
+        if sha256_bytes(raw) != receipt["sha256"]:
+            return False
+        if state == "fetched_tei":
+            from oa_assets import extract_tei_header, validate_tei_identity
+            if not (doi or (title and item.get("authors_year"))):
+                return False
+            try:
+                valid, _ = validate_tei_identity(extract_tei_header(raw), expected_doi=doi, expected_title=title,
+                                                 expected_authors_year=item.get("authors_year") or "")
+            except (ValueError, ET.ParseError):
+                return False
+        else:
+            pmcid = receipt.get("pmcid") or item.get("pmcid") or ""
+            valid = bool((doi or pmcid) and _matched_article(raw, doi, pmcid))
+        if not valid:
+            return False
+        fields = verified_record(key, state, receipt["sha256"], receipt.get("source_observations") or [],
+                                 source=receipt.get("source_api") or "corpus",
+                                 url=receipt.get("source_url") or "", phase="local")
+        state_store.update(key, state, slug=md.stem, doi=doi, title=title, artifact_path=str(md),
+                           sha256=receipt["sha256"], detail=receipt["detail"],
+                           outcome={**fields, "pmcid": receipt.get("pmcid") or ""})
+        existing.append({**fields, "doi": doi, "title": title, "slug": md.stem, "md_path": str(md),
+                         "xml_sha256": receipt["sha256"], "md_sha256": receipt["detail"]})
+        if item.get("wanted_note"):
+            atomic_check_off_wanted(Path(item["wanted_note"]), md.stem, doi)
+        return True
 
     def _stage0(item):
         if args.force or args.dry_run:
@@ -2873,18 +2978,8 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             if Path(slug).name != slug or "/" in slug or chr(92) in slug:
                 continue
             local = target_dir / f"{slug}.pdf"
-            if (receipt.get("state") == "fetched_jats" and (not title or title == receipt.get("title"))):
-                md, xml = local.with_suffix(".md"), local.with_suffix(".jats.xml")
-                if (md.is_file() and xml.is_file()
-                        and receipt.get("doi", "").lower() == doi.lower()
-                        and digest_or_missing(xml) == receipt.get("sha256")
-                        and digest_or_missing(md) == receipt.get("detail")
-                        and Path(receipt.get("artifact_path") or "").resolve() == md.resolve()
-                        and doi and _matched_article(xml.read_bytes(), doi, "")):
-                    existing.append({"doi": doi, "title": title, "slug": slug, "md_path": str(md), "sha256": receipt["sha256"]})
-                    if item.get("wanted_note"):
-                        atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
-                    return True
+            if _cached_xml(item, local.with_suffix(".md"), receipt, key, doi, title):
+                return True
             if not local.is_file():
                 continue
             # A receipt is a hint. Reclassify the actual bytes under today's identity rules.
@@ -2893,25 +2988,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             v = _validate_local_pdf(local, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind)
             if v["status"] != "verified":
                 continue
-            digest = v["sha256"]
-            outcome = classify_item_outcome(acquisition_state="verified_main")
-            if kind == "book":
-                outcome["book_state"] = receipt.get("book_state") or (
-                    "verified_open_book" if corpus_matches.get(local, {}).get("open_access") is True else "rights_unknown")
-            state_store.update(key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(local), sha256=digest,
-                               outcome=outcome)
-            event_log.append(item_key=key, phase="local", source="corpus", operation="verify_pdf", outcome="verified",
-                             artifact_sha256=digest, verification=v)
-            row = {**outcome, "doi": doi, "slug": slug, "title": title or receipt.get("title"), "pdf_path": str(local), "sha256": digest}
-            if kind == "book":
-                row["book"] = {"state": outcome["book_state"]}
-            existing.append(row)
-            if args.convert:
-                if enqueue((local, {**receipt, **item, "slug": slug, "sha256": digest})):
-                    drain_conversions()
-            if item.get("wanted_note"):
-                atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
-            print(f"[EXIST] {slug}.pdf verified (sha256={digest[:12]})")
+            _cached_pdf(item, local, key, title, doi, kind, v, receipt, corpus_matches.get(local))
             return True
         return False
 
@@ -2920,6 +2997,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         event_key = doi.lower() or item.get("slug") or item.get("arxiv_id") or ""
         set_phase("fast", event_key)
         hints = item.get("discovery_hints") or {}
+        _bind_item_hosts(doi, {**item, **hints})
         arxiv_id = hints.get("arxiv_id") or extract_arxiv_id(item.get("arxiv_id")) or extract_arxiv_id(doi)
         known_url = item.get("known_oa_url")
         title_in = item.get("title") or ""
@@ -3043,6 +3121,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                     return None
 
         state_key = doi.lower() if doi else slug.lower()
+        _bind_item_hosts(doi, {**item, **meta})
 
         if meta.get("is_retracted"):
             print(f"[WARN]  {slug} is flagged RETRACTED in OpenAlex!")
@@ -3051,18 +3130,8 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         if not args.dry_run and pdf_path.exists() and not args.force:
             v = _validate_local_pdf(pdf_path, title=title, doi=doi, authors_year=authors_year, year=year, kind=kind)
             if v["status"] == "verified":
-                digest = v["sha256"]
-                should_drain = False
-                with state_lock:
-                    state_store.update(state_key, "verified_main", slug=slug, doi=doi, title=title, artifact_path=str(pdf_path), sha256=digest)
-                    if args.convert:
-                        should_drain = enqueue((pdf_path, {**item, **meta, "slug": slug, "title": title, "authors_year": authors_year, "venue": venue, "doi": doi, "sha256": digest}))
-                    if item.get("wanted_note"):
-                        atomic_check_off_wanted(Path(item["wanted_note"]), slug, doi)
-                    existing.append({"doi": doi, "title": title, "slug": slug, "pdf_path": str(pdf_path), "sha256": digest})
-                if should_drain:
-                    drain_conversions()
-                print(f"[EXIST] {slug}.pdf verified ({v['pages']}p, role={v['role']}, sha256={digest[:12]})")
+                _cached_pdf({**item, "title": title, "doi": doi, "authors_year": authors_year, "year": year, "venue": venue},
+                            pdf_path, state_key, title, doi, kind, v, state_store.get(state_key) or {})
                 return None
             # Never relocate or replace an existing user file based on a classification.
             raise RuntimeError("CAS 409: cached PDF failed identity checks")
@@ -3145,8 +3214,15 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                         if status in (403, "waf-html"):
                             ctx["failure_classes"].append("waf-html")
                             ctx["publisher_denial"] = "waf-html"
+                        elif status == "paywall-html":
+                            ctx["publisher_denial"] = "paywall-html"
+                        elif status == "repository-blocked":
+                            ctx["probes"].append(("doi.org", "repository_blocked", 0))
+                        elif status == "network":
+                            ctx["probes"].append(("doi.org", "failed", 0))
                         elif status == 429:
                             ctx["failure_classes"].append("rate-limited")
+                            ctx["probes"].append(("doi.org", "quota_exhausted", 429))
                         if url:
                             merge_candidates(ctx["expanded_cands"], [_candidate(url, "cn-citation-pdf", 65, primary=True)])
                 if _try_candidate_list(ctx):
@@ -3158,6 +3234,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         if args.hunter_only:
             return ctx
         set_phase("tail", ctx["state_key"])
+        _bind_item_hosts(ctx["doi"], {**ctx["item"], **ctx["meta"]})
         _probe_state.observations = ctx["probes"]
         doi, title, year = ctx["doi"], ctx["title"], ctx["year"]
         if default_pipeline:
@@ -3167,6 +3244,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             for k, v in residual_meta.items():
                 if v is not None and (k not in ctx["meta"] or ctx["meta"][k] in (None, "", [])):
                     ctx["meta"][k] = v
+            _bind_item_hosts(doi, {**ctx["item"], **ctx["meta"]})
             # Crossref may be the first registry to supply canonical identity.
             canonical = ctx["meta"].get("doi_resolved_title")
             if doi and title and canonical and detect_doi_title_mismatch(
@@ -3192,9 +3270,10 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         if ctx["kind"] == "book" and default_pipeline:
             book = find_book_leads({**ctx["item"], "title": title,
                                     "publisher_url": ctx["item"].get("publisher_url") or ctx["meta"].get("landing_url")}, probe_json)
-            ctx["book"] = {key: value for key, value in book.items() if key != "candidates"}
+            ctx["book"] = {key: value for key, value in book.items() if key not in {"candidates", "rights_evidence"}}
             merge_candidates(ctx["expanded_cands"], ({**_candidate(u, src, 70, version="open-book", oa_status="oa"),
-                                                       "strict_public": True} for u, src in book["candidates"]))
+                                                       "strict_public": True, "book_rights": book["rights_evidence"].get(u)}
+                                                      for u, src in book["candidates"]))
             if _try_candidate_list(ctx):
                 return None
         elif default_pipeline and str(year).isdigit() and int(year) < 1995:
@@ -3207,6 +3286,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
     # Run local preflight for every item before any registry request.
     items = [i for i in items if not _stage0(i)]
     set_phase("batch", "batch")
+    _probe_state.block_openrxiv = False
     if items and default_pipeline and not args.hunter_only and not args.dry_run:
         items = batch_enrich_items(items, email)
     items = list(interleave_by_prefix(items))
@@ -3263,6 +3343,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             if ctx["saved"] or not ctx["title"]:
                 return ctx
             set_phase("hunter", ctx["state_key"])
+            _bind_item_hosts(ctx["doi"], {**ctx["item"], **ctx["meta"]})
             hunt_kwargs: dict[str, Any] = {
                 "title": ctx["title"],
                 "authors_year": ctx["authors_year"],
@@ -3314,6 +3395,8 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         item_ledger = ctx["item_ledger"]
         state_key = ctx["state_key"]
         set_phase("final", state_key)
+        _bind_item_hosts(doi, {**item, **meta})
+        _probe_state.observations = ctx["probes"]
         attempts = ctx["attempts"]
         failure_classes = ctx["failure_classes"]
         si_paths = ctx["si_paths"]
@@ -3327,13 +3410,14 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
 
         probes = ctx.get("probes", [])
         attempts.extend(f"{host}: {outcome} (HTTP {status})" for host, outcome, status in probes)
-        if review_item:
-            needs_review.append(review_item)
         deadline = max(ctx.get("next_retry_at") or "", event_log.next_retry_at(state_key, {host for host, _, _ in probes}))
         outcome = classify_item_outcome(probes, acquisition_state="needs_review" if review_item else "unresolved",
                                        publisher_denial=ctx["publisher_denial"], transient_candidate=ctx["transient_candidate"],
                                        has_identifier=bool(doi or arxiv_id or ctx["expanded_cands"]),
                                        retry_at=deadline or next_retry_iso(0))
+        if (outcome["legacy_state"] == "no_oa" and not outcome["retry_pending"] and waf_urls
+                and any(status == "repository_blocked" for _, status, _ in probes)):
+            outcome.update(access_state="waf_blocked", legacy_state="waf_blocked")
         handoff = build_handoff(doi, publisher_landing=meta.get("landing_url") or "", waf_urls=waf_urls,
                                 browser_leads=ctx["browser_leads"], wayback_leads=ctx["wayback_leads"],
                                 isbn=(ctx.get("book") or {}).get("isbn") or "")
@@ -3398,7 +3482,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
         "retry_pending": retry_pending,
         "wanted": wanted,
     }
-    atomic_write(report_path, json.dumps(report_payload, ensure_ascii=False, indent=2) + "\n", report_before)
+    atomic_write(report_path, json.dumps(redact_urls(report_payload), ensure_ascii=False, indent=2) + "\n", report_before)
     try:
         from cli_runner import log_stage_telemetry  # noqa: E402
         log_stage_telemetry(
