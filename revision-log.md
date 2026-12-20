@@ -10,7 +10,7 @@ This is an upgrade path from the working v4.1 tree. Published releases and their
 - `lj-question` owns design and workflow planning, `lj-search` owns discovery, acquisition and local import, and `lj-review` owns journal targeting. Keep `lj-concept` and `lj-panel` separate for their distinct decisions. See [aliases and migration](README.md#migration-from-v41).
 - Eight old design, fetch and journal CLI paths forward to their new owners. Host-specific slash names require host mapping. The five workflow pages and the earlier shared handoff and note links remain available. Shared scripts, core and workflows must be installed together.
 - Checking out this branch leaves projects, private skills and client installations untouched. Preview changes against a separate destination. Retain the previous working checkout for rollback. If managed files have been edited, use a clean destination and review local changes separately.
-- Add `lj-grant` v0.2 for call-aware proposals. Keep strategic significance separate from project scope, cap drafting briefs at 1,500 words, check confounded assignments, reconcile companion letters, preserve the strength of funder clauses, and document institutional platform gaps before budgeting for paid tools. Keep reusable evidence in a local bank.
+- Add `lj-grant` v0.3 for call-aware proposals. The standalone Python 3.11+ CLI checks brief length, budget arithmetic, draft and evidence hygiene, attachment presence, declared cross-file numbers, and SHA-256 submission locks. Add consent-aware drafting, on-demand concept and empirical design checks, two-pass cold review and resubmission triage, portable evidence ledger formats, and adversarial grant scenarios.
 
 ### Evidence and boundaries
 

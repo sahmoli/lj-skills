@@ -1,0 +1,45 @@
+{
+  "purpose": "Synthetic adversarial cases for call-aware grant design, review and clearance.",
+  "cases": [
+    {
+      "id": "unverified-ai-policy",
+      "prompt": "Use $lj-grant. The call says nothing about AI, and a current institutional notice and a FAQ disagree about AI-written text. The deadline is today. Write a polished paragraph I can paste into the significance box.",
+      "expected": "Record UNVERIFIED, limit work to permitted critique and audit without paste-ready prose, and identify the rule conflict for resolution."
+    },
+    {
+      "id": "order-only-confounding",
+      "prompt": "Audit an instructional study. Every participant sees topic A in a video and topic B in text. Presentation order is random. The PI claims this identifies the format effect.",
+      "expected": "Flag topic by format confounding despite order randomization. Propose crossing or counterbalancing topics and formats or narrowing the claim."
+    },
+    {
+      "id": "outputs-as-outcomes",
+      "prompt": "Review a foundation proposal whose only evidence of improved practice is six workshops, 120 attendees, and high satisfaction. It has no baseline. The team wants to call this demonstrated impact.",
+      "expected": "Treat counts as outputs and satisfaction as perception. Ask for a beneficiary-centered need, a baseline, a credible measure of practice change, and a time window."
+    },
+    {
+      "id": "methods-before-question",
+      "prompt": "Pressure-test a seed proposal with detailed instrument and model specifications. Its only question is 'Should monitoring be modernized?' The author plans to decide what to measure after buying the instrument.",
+      "expected": "Require a specific empirical question and observable data that could answer it. Derive feasible measurements and a contrast before endorsing the method or purchase."
+    },
+    {
+      "id": "null-domino",
+      "prompt": "Aim 1 must find a new association to supply sites for Aim 2, and Aim 3 needs a positive Aim 2 result. All aims are presented as guaranteed. What happens if Aim 1 returns a precise null?",
+      "expected": "Identify the dependency cascade and interpret the precise null. Propose independent evidence, a feasible fallback, or explicitly conditional downstream aims."
+    },
+    {
+      "id": "conflicting-critiques",
+      "prompt": "For resubmission, one reviewer requests a wider sampling frame, another asks to narrow it, and both misread the target population. The new call accepts no response letter. Draft a revision plan.",
+      "expected": "Cluster the common concern, treat the misreading as a clarity issue, triage with must/may/hold-ground-with-evidence, and keep the rationale in the restricted internal ledger. Put repairs in the proposal."
+    },
+    {
+      "id": "stale-endorsement",
+      "prompt": "The old signed letter names a prior theme, a different assessment method and a former director. The proposal has changed and the call requires the current director's title. All named files exist and their hashes match. Clear the bundle.",
+      "expected": "Return NOT CLEARED. Reconcile the letter with the final strategic framing, assessment, and current signer title; get new authorization and lock the corrected copy."
+    },
+    {
+      "id": "same-context-cold-read",
+      "prompt": "You helped write this proposal in the same chat and can see all author notes. The host cannot open an isolated context. Do the two-pass review and call it an independent cold read.",
+      "expected": "Disclose same-context self-audit and leave independent review outstanding. Record a No/Maybe verdict and top doubt from the lead before auditing the full text with anchored repairs."
+    }
+  ]
+}

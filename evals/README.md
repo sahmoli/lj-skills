@@ -25,6 +25,8 @@ The reductions are 78.53% and 80.66% respectively. All-body size is an inventory
 
 For reasoning use [sample prompts](astra-cases.example.json) and [visual cases](lj-viz-forward-cases.json). Compare a fixed host and model with no suite, the baseline and the current release in separate catalogs. Keep prompt, source files, permissions, context budget and sampling settings fixed. Randomize presentation order and blind the judge to condition. Distinguish native retrieval from a trial where a skill body was preloaded.
 
+For grant behavior, run the eight [grant scenarios](grant-scenarios.json). Present only each `prompt` to the host, then judge its response against `expected`. For the isolation case keep the simulated context as described in the prompt. These host trials are separate from the automated CLI unit tests.
+
 Judge the smallest consequential behaviors.
 
 - Exploration keeps the anomaly and gives genuinely different hypotheses without forcing a ranking. Selection names an observation that separates the strongest rivals.
