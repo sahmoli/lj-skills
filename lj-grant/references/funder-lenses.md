@@ -6,7 +6,9 @@ Read only the family and sub-program relevant to the request. Use these prompts 
 
 - **Route.** Identify investigator-led projects, career awards, exploratory calls, and student or international programmes. Verify the cycle, track, template, funding model, and stage.
 - **Evidence.** Lead with the mechanism or knowledge gap for investigator discovery. Explain the question, competing explanations, and what the work could establish. Check that representative work and preliminary results support the team and system.
-- **Audit.** Check application codes, overlapping awards and quota roles, AI-use and disclosure conditions, and the distinction between itemized and lump-sum budgets. Give research tasks, aims, and scientific questions separate work in compartmentalized forms.
+- **2026 form (面上 / 青年 C).** Four parts: 立项依据 / 研究内容 (no fixed subheadings; include innovation and annual plans) / 研究基础 / 其他需要说明的情况. The body including figures and tables should normally stay within 30 pages; retain the fixed template text. [Reform notice](https://www.nsfc.gov.cn/p1/3381/2821/99242.html) and current portal template.
+- **Track and CV.** 青年 A/B/C are lump-sum without an application budget; 面上/重点 require equipment, operating and labour budgets. Select 自由探索类基础研究 or 目标导向类基础研究 as applicable. At most five representative publications; give the actual authorship and specific personal contribution to each, and upload required full texts. [2026 application notice](https://www.nsfc.gov.cn/p1/3381/2824/99667.html).
+- **Audit and authorship.** Verify codes, overlapping awards and quotas. NSFC is `critique-and-audit-only`: never generate proposal prose or use unverified generated material. Verify all AI-assisted information and references by hand, disclose location and use in （四）5 for 面上/青年 C, and label as required. Give aims, tasks and scientific questions distinct roles.
 
 ## 2. Ministries, Regional Programmes, and Open Funds
 
