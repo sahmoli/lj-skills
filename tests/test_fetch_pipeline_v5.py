@@ -13,6 +13,8 @@ import unittest
 from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
+import urllib.request
+from urllib.response import addinfourl
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(ROOT / "lj-search/scripts")]
@@ -27,7 +29,8 @@ from acquisition_policy import circuit_key, classify_item_outcome, resolve_openr
 from attempt_ledger import AttemptLedger, merge_candidates
 from pdf_facts import scan_stream
 from retrieval_leads import load_leads
-from transport import PublisherCircuitBreaker, StreamResult, Transport, host_policy, public_ip_address
+from transport import (PooledHTTP, PooledHTTPS, PublisherCircuitBreaker, SafeRedirect, StreamResult,
+                       Transport, host_policy, public_ip_address)
 from test_fetch_v4_and_transcribe import make_pdf_bytes
 
 
@@ -516,7 +519,7 @@ class PipelineV5(unittest.TestCase):
         row = report["retry_pending"][0]
         self.assertEqual(row["discovery_coverage"], "insufficient")
         self.assertEqual(row["handoff"]["waf_urls"], [REPOSITORY])
-        self.assertTrue(any(obs["outcome"] == "repository_blocked" for obs in row["source_observations"]))
+        self.assertTrue(any(obs["outcome"] == "repository_waf" for obs in row["source_observations"]))
 
     def test_body_and_second_page_ocr_doi_are_observations_only(self):
         pdf = self.root / "citation.pdf"
@@ -741,6 +744,218 @@ class PipelineV5(unittest.TestCase):
             self.run_fetch(client=client, retries=2, flags=["--fetch-si"],
                            options={"known_oa_url": REPOSITORY, "discovery_hints": {"pmcid": "PMC100"}})
         self.assertEqual(sum(call.args[0] == supplement for call in stream.call_args_list), 3)
+
+    def test_registry_metadata_redirects_reject_cross_origin_before_a_second_request(self):
+        original = "https://api.openalex.org/works/fixture"
+        public_answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
+
+        class Wire:
+            def __init__(self, destination):
+                self.destination = destination
+                self.requests = []
+
+            def open(self, req):
+                self.requests.append(req)
+                headers = Message()
+                initial = urlsplit(req.full_url).path == urlsplit(original).path
+                if initial:
+                    headers["Location"] = self.destination
+                response = addinfourl(io.BytesIO(b"" if initial else b'{"id":"fixture"}'), headers,
+                                      req.full_url, 302 if initial else 200)
+                response.msg = "fixture"
+                return response
+
+        client = Transport()
+        disallowed = ("http://127.0.0.1/private", "https://[::1]/private", "https://[fe80::1]/private",
+                      "https://[fec0::1]/private", "https://web.archive.org/private",
+                      "https://other.example.org/path", "http://api.openalex.org/downgrade")
+        with patch.object(fetch, "transport", return_value=client), \
+                patch.object(fetch, "metadata_get", side_effect=lambda tag, url, headers, call, **kw: call()):
+            for target in (*disallowed, "https://api.openalex.org/works/fixture-normalized"):
+                with self.subTest(target=target):
+                    wire = Wire(target)
+                    client.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                                                PooledHTTP(wire), PooledHTTPS(wire), SafeRedirect())
+                    with patch("socket.getaddrinfo", return_value=public_answer) as dns:
+                        status, result, _ = fetch.http_get_json(original, headers={"Proxy-Authorization": "fixture"})
+                    if target in disallowed:
+                        self.assertEqual(status, 403)
+                        self.assertEqual(len(wire.requests), 1)
+                        dns.assert_not_called()
+                    else:
+                        self.assertEqual(status, 200)
+                        self.assertEqual(result["id"], "fixture")
+                        self.assertEqual(len(wire.requests), 2)
+                        self.assertEqual(wire.requests[1]._lj_addresses, ("93.184.215.14",))
+                        self.assertIsNone(wire.requests[1].get_header("Proxy-authorization"))
+            wire = Wire("https://api.openalex.org/works/private-dns")
+            client.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                                        PooledHTTP(wire), PooledHTTPS(wire), SafeRedirect())
+            with patch("socket.getaddrinfo", return_value=[*public_answer, (socket.AF_INET6, socket.SOCK_STREAM, 6,
+                        "", ("fec0::1", 443, 0, 0))]):
+                self.assertEqual(fetch.http_get_json(original)[0], 403)
+            self.assertEqual(len(wire.requests), 1)
+
+    def test_manifest_export_import_preserves_public_resource_queries_and_drops_signed_candidates(self):
+        signed = REPOSITORY + "?X-Amz-Signature=fixture-signature"
+        pmc = "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC1234&blobtype=pdf"
+        video = "https://www.youtube.com/watch?v=abcdefghijk"
+        records = [
+            dict(doi=DOI, title=PAPER_TITLE, work_type="article", oa_pdf_url=signed, routes=["fixture"]),
+            dict(doi="10.1234/pmc", title="A separate record from Europe PMC", work_type="article",
+                 oa_pdf_url=pmc, routes=["fixture"]),
+            dict(title="Public talk", work_type="video-talk", source_url=video, routes=["fixture"]),
+        ]
+        for record in records:
+            record["is_retracted"] = False
+        media = self.root / "media.json"
+        log = {"source": "europepmc", "route": "fixture", "http_status": 200, "status": "ok", "count": 3}
+        with patch.object(discover_sources, "search_europepmc", return_value=(records, log)):
+            code = discover_sources.main(["--online", "--privacy", "published", "--query", "fixture",
+                                          "--sources", "europepmc", "--no-cache", "--no-relevance-filter",
+                                          "--local-dir", "", "--manifest-out", str(self.manifest),
+                                          "--media-manifest-out", str(media)])
+        self.assertEqual(code, 0, self.log.getvalue())
+        saved = json.loads(self.manifest.read_bytes())["papers"]
+        rows = {row["doi"]: row for row in saved}
+        self.assertFalse(rows[DOI]["known_oa_url"])
+        self.assertEqual(rows[DOI]["retrieval_leads"], [])
+        self.assertEqual(rows["10.1234/pmc"]["known_oa_url"], pmc)
+        self.assertEqual(json.loads(media.read_bytes())["items"][0]["url"], video)
+        client = Mock(download_stream=Mock(return_value=StreamResult(404, pmc, Message())))
+        with patch.object(fetch, "http_get_json", side_effect=fake_registries), patch.object(fetch, "transport", return_value=client):
+            code = fetch.main([*GRANT, "--manifest", str(self.manifest), "--out-dir", str(self.out),
+                               "--wayback", "leads", "--max-retries", "0"])
+        self.assertEqual(code, 0, self.log.getvalue())
+        self.assertEqual([call.args[0] for call in client.download_stream.call_args_list], [pmc])
+        self.assertEqual(parse_qs(urlsplit(client.download_stream.call_args.args[0]).query),
+                         {"accid": ["PMC1234"], "blobtype": ["pdf"]})
+
+    def test_malformed_doi_entrypoints_cannot_leak_credentials_into_any_output(self):
+        marker = "SECRET_MARKER"
+        for bad in (
+            f"https://doi.org/{DOI}?auth={marker}", f"https://doi.org/{DOI}#{marker}",
+            f"https://{marker}@doi.org/{DOI}", f"{DOI}%253Fauth={marker}",
+            "10.123/foo", "10.1234/embedded space", "10.1234/control\x7f",
+        ):
+            with self.subTest(bad=bad):
+                self.write_leads(dict(doi=bad, url=REPOSITORY))
+                self.manifest.write_text(json.dumps({"papers": [{"doi": DOI,
+                    "retrieval_leads": [{"source_doi": bad, "url": REPOSITORY}]}]}), encoding="utf-8")
+                with patch.object(fetch, "http_get_json") as network, patch.object(fetch, "transport") as client:
+                    for flag, value in (("--leads", str(self.leads)), ("--doi", bad), ("--manifest", str(self.manifest))):
+                        code = fetch.main([*GRANT, flag, value, "--out-dir", str(self.out),
+                                           "--wanted-out", str(self.root / "wanted.md")])
+                        self.assertEqual(code, 13)
+                    network.assert_not_called()
+                    client.assert_not_called()
+                self.assertFalse(self.out.exists())
+                self.assertFalse((self.root / "wanted.md").exists())
+                self.assertNotIn(marker, self.log.getvalue())
+        self.write_leads(dict(doi=f"https://doi.org/{DOI}", source_doi=f"https://dx.doi.org/{DOI}", url=REPOSITORY))
+        self.assertEqual(load_leads(self.leads, fetch.is_unsafe_or_forbidden_url)[0]["source_doi"], DOI)
+
+    def test_tei_retry_after_is_pending_on_first_run_and_resume(self):
+        headers = Message()
+        headers["Retry-After"] = "3600"
+        endpoint = "https://content.openalex.org/works/W100.grobid-xml"
+        client = Mock(download_stream=Mock(return_value=StreamResult(503, endpoint, headers)))
+        opts = {"discovery_hints": {"openalex_id": "W100", "has_content": {"grobid_xml": True}}}
+        at = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
+        with patch.dict("os.environ", {"OPENALEX_API_KEY": "fixture"}), patch.object(
+            fetch, "next_retry_iso", side_effect=lambda seconds: (at + dt.timedelta(seconds=seconds)).isoformat()
+        ):
+            first, resume = [self.run_fetch(client=client, options=opts, flags=["--prefer-xml"]) for _ in range(2)]
+        client.download_stream.assert_called_once()
+        for report in first, resume:
+            self.assertFalse(report["wanted"])
+            row = report["retry_pending"][0]
+            self.assertTrue(row["retry_pending"])
+            self.assertEqual(row["next_retry_at"], "2026-12-21T01:00:00+00:00")
+        self.assertTrue(json.loads((self.out / "_acquisition/fetch-state.json").read_bytes())["cooldowns"])
+
+    def test_final_repository_service_transient_and_paywall_are_attributed_independently(self):
+        publisher = "https://link.springer.com/article/example"
+        resolver = f"https://doi.org/{DOI}"
+
+        def stream(url, **kwargs):
+            return StreamResult(401, publisher, Message()) if url == publisher else StreamResult(503, REPOSITORY, Message())
+
+        self.write_leads(dict(doi=DOI, url=resolver))
+        client = Mock(download_stream=Mock(side_effect=stream))
+        report = self.run_fetch(client=client, options={"known_oa_url": publisher}, flags=["--leads", str(self.leads)])
+        row = report["wanted"][0]
+        self.assertEqual(row["access_state"], "publisher_paywall")
+        self.assertTrue(row["retry_pending"])
+        self.assertTrue(any(urlsplit(probe["source"]).hostname == "zenodo.org" and probe["outcome"] == "repository_transient"
+                            for probe in row["source_observations"]))
+        event = next(row for row in event_rows(self.out) if row.get("resolved_url_redacted"))
+        self.assertEqual(event["resolved_origin"], "https://zenodo.org")
+
+        self.out = self.root / "repository-only"
+        client.download_stream.side_effect = None
+        client.download_stream.return_value = StreamResult(401, REPOSITORY, Message())
+        report = self.run_fetch(client=client, options={"known_oa_url": REPOSITORY})
+        row = report["wanted"][0]
+        self.assertEqual(row["access_state"], "no_oa_found")
+        self.assertNotEqual(row["failure_class"], "waf_blocked")
+        self.assertFalse(row["handoff"]["waf_urls"])
+        self.assertEqual(row["handoff"]["browser_only_leads"][0]["source_kind"], "repository_paywall")
+
+    def test_body_standalone_doi_remains_observational(self):
+        pdf = self.root / "body-doi.pdf"
+        for heading in (f"{PAPER_TITLE}\nExample 2023\nAbstract", f"Summary\n{PAPER_TITLE}"):
+            with self.subTest(heading=heading):
+                text = f"{heading}\nWe cite a different study below.\nDOI: {DOI}\n"
+                pdf.write_bytes(make_pdf_bytes([text + "Published study observations and citations.\n" * 8]))
+                verdict = verify_pdf.validate(pdf, title=PAPER_TITLE, doi=DOI, authors_year="Example 2023")
+                self.assertIn(DOI, verdict["detected_dois"])
+                self.assertEqual(verdict["header_dois"], [])
+                self.assertEqual(verdict["status"], "needs-review")
+                self.assertFalse(verdict["citation_ready"])
+
+    def test_five_page_pdf_query_form_on_interior_page_is_proof(self):
+        pdf = self.root / "interior-proof.pdf"
+        first = f"{PAPER_TITLE}\n{DOI}\nExample 2023\nAbstract and ecological sampling data.\n" * 2
+        pdf.write_bytes(make_pdf_bytes([first, "Methods", "Results", "Author Query Form", "Appendix"]))
+        verdict = verify_pdf.validate(pdf, title=PAPER_TITLE, doi=DOI, authors_year="Example 2023")
+        self.assertEqual(verdict["pages"], 5)
+        self.assertEqual((verdict["jav_version"], verdict["coar_version"]), ("PF", "P"))
+        self.assertFalse(verdict["citation_ready"])
+        self.assertEqual(verdict["role_warning"], "contains_author_query_form")
+
+    def test_doi_backfill_keeps_repository_lead_unbound_in_both_orders(self):
+        known = {"doi": DOI, "title": PAPER_TITLE, "work_type": "article", "routes": ["registry"]}
+        unknown = {"title": PAPER_TITLE, "work_type": "article", "oa_pdf_url": REPOSITORY, "routes": ["repo"]}
+        manifests = []
+        for rows in ((unknown, known), (known, unknown)):
+            paper = discover_sources.build_fetch_manifest(discover_sources.deduplicate(copy.deepcopy(list(rows))))["papers"][0]
+            self.assertEqual(paper["doi"], DOI)
+            self.assertFalse(paper["known_oa_url"])
+            self.assertEqual([(lead["url"], lead["source_doi"]) for lead in paper["retrieval_leads"]], [(REPOSITORY, "")])
+            manifests.append(paper["retrieval_leads"])
+        self.assertEqual(manifests[0], manifests[1])
+
+    def test_ia_detail_edition_mismatch_blocks_public_domain_book_receipt(self):
+        wanted_isbn, other_isbn = "9780306406157", "9780261103573"
+
+        def registries(url, **kwargs):
+            if urlsplit(url).path == "/rest/search":
+                return 200, [{"metadata": [{"value": "missing catalog field name"}]}], None
+            if urlsplit(url).path == "/advancedsearch.php":
+                return 200, {"response": {"docs": [{"identifier": "edition", "title": PAPER_TITLE,
+                    "creator": "A. Example", "isbn": wanted_isbn}]}}, None
+            if urlsplit(url).path == "/metadata/edition":
+                return 200, {"metadata": {"isbn": [other_isbn], "rights": "public domain"},
+                             "files": [{"name": "open.pdf"}]}, None
+            return fake_registries(url, **kwargs)
+
+        self.assertEqual(book_leads.normalize_isbn(other_isbn), other_isbn)
+        client = Mock(download_stream=Mock(side_effect=AssertionError("incorrect book edition downloaded")))
+        report = self.run_fetch(client=client, options={"kind": "book", "isbn": wanted_isbn}, registry=registries)
+        client.download_stream.assert_not_called()
+        self.assertEqual(report["wanted"][0]["book"]["state"], "edition_mismatch")
+        self.assertFalse(report["fetched"])
 
     @staticmethod
     def paper_pdf(pages=1):

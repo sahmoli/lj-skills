@@ -287,27 +287,52 @@ class PooledHTTPS(urllib.request.HTTPSHandler):
         self.https_open = pool.open
 
 
+def _blocked_metadata_redirect_host(host):
+    host = (host or "").rstrip(".").lower()
+    return scholar_host(host) or any(host == name or host.endswith("." + name)
+                                     for name in ("localhost", "local", "internal", "web.archive.org", "wayback.archive.org"))
+
+
+class _MetadataProxyHandler(urllib.request.ProxyHandler):
+    def proxy_open(self, req, proxy, type):
+        if getattr(req, "_lj_addresses", ()):
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         validator = getattr(req, "_lj_redirect_validator", None)
-        if scholar_host(urllib.parse.urlsplit(newurl).hostname) or (validator and not validator(newurl)):
+        allowed = False
+        try:
+            old, new = map(urllib.parse.urlsplit, (req.full_url, newurl))
+            host = (new.hostname or "").rstrip(".").lower()
+            same_origin = (old.hostname == new.hostname and (443 if old.port is None else old.port)
+                           == (443 if new.port is None else new.port))
+            allowed = (
+                old.scheme == new.scheme == "https" and same_origin and new.username is None and bool(host)
+                and not _blocked_metadata_redirect_host(host)
+                and (validator is None or validator(newurl))
+            )
+            addresses = resolve_public_addresses(newurl) if allowed else ()
+        except (OSError, ValueError):
+            addresses = ()
+        if not addresses:
             raise urllib.error.HTTPError(req.full_url, 403, "Blocked redirect", {}, None)
         target = super().redirect_request(req, fp, code, msg, headers, newurl)
         if target:
+            # The follow-up is pinned and direct, so proxy credentials have no destination here.
+            target.remove_header("Proxy-authorization")
             target._lj_redirect_validator = validator
             target._lj_no_replay = getattr(req, "_lj_no_replay", False)
-        old, new = map(urllib.parse.urlsplit, (req.full_url, newurl))
-        if target and (old.scheme, old.netloc) != (new.scheme, new.netloc):
-            for key in tuple(target.headers):
-                if key.lower() not in {"user-agent", "accept", "accept-language"}:
-                    target.remove_header(key)
+            target._lj_addresses = addresses
         return target
 
 
 class Transport:
     def __init__(self):
         pool = Connections()
-        self.opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), SafeRedirect())
+        self.opener = urllib.request.build_opener(_MetadataProxyHandler(), PooledHTTP(pool), PooledHTTPS(pool), SafeRedirect())
         self.stream_opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
         self.public_stream_opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
@@ -341,7 +366,7 @@ class Transport:
     async def request(self, url, *, headers, timeout, retries, interval, data, response_headers=None,
                       redirect_validator=None):
         host = urllib.parse.urlsplit(url).hostname
-        if scholar_host(host) or (redirect_validator and not redirect_validator(url)):
+        if _blocked_metadata_redirect_host(host) or (redirect_validator and not redirect_validator(url)):
             return 403, None, "forbidden-redirect"
         slots, default_interval = host_policy(host)
         interval = default_interval if interval is None else interval

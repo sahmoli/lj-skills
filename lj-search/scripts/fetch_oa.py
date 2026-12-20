@@ -64,6 +64,7 @@ from corpus_schema import (  # noqa: E402
     parse_wanted_note,
     sha256_bytes,
     slugify_paper,
+    strict_doi,
 )
 from cpu_guard import apply_cpu_guard, pdf_pool_options, recommended_io_workers, recommended_pdf_workers  # noqa: E402
 from provider_tools import (  # noqa: E402
@@ -90,7 +91,7 @@ from console import console_print as print
 from url_policy import canonical_url, redact_url as redact_source_url, redact_urls, scholar_host
 from book_leads import (book_edition, corpus_book_records, find_book_leads, ia_book_state, ia_open_pdf,
                         local_book_matches, matching_book_rights, normalize_isbn)
-from retrieval_leads import ARCHIVE_HOSTS, BROWSER_ONLY, build_handoff, host_in, load_leads, safe_public_url
+from retrieval_leads import ACADEMIC_REPOSITORIES, ARCHIVE_HOSTS, BROWSER_ONLY, build_handoff, host_in, load_leads, safe_public_url
 from wayback_cdx import COMMERCIAL, authoritative_nxdomain, eligible as wayback_eligible, pinned_snapshot_url, query_snapshots
 
 TIMEOUT = 25
@@ -331,14 +332,10 @@ def http_get_json(url: str, timeout: int = TIMEOUT, email: str = "", *, data=Non
                and "filter=doi%3A" not in url else ENTITY_TTL)
 
     def retrieve():
-        def registry_redirect(target):
-            target_host = urllib.parse.urlsplit(target).hostname
-            return _item_host_allowed(target) and (target_host == host or not host_in(target_host, {"biorxiv.org", "medrxiv.org"}))
-
         def attempt():
             response_headers = {}
             status, raw, error = transport().get(url, timeout=timeout, headers=hdrs, data=data,
-                                                response_headers=response_headers, retries=0, redirect_validator=registry_redirect)
+                                                response_headers=response_headers, retries=0, redirect_validator=_item_host_allowed)
             wait = retry_after(response_headers.get("retry-after"))
             outcome = ("ok" if status == 200 else denial_outcome(status, response_headers, raw or b"")
                        or (error if error in {"waf-html", "paywall-html"} else "network" if status == 0 else "http-error"))
@@ -372,13 +369,21 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
     host_scope = "host:" + (urllib.parse.urlsplit(url).hostname or "")
     route_scope = ("metadata:" + source) if operation == "metadata" else ("url:" + str(candidate_id(url)))
     state_store = event_log.state_store if event_log is not None else None
-    if state_store is not None and (deadline := state_store.cooldown((host_scope, route_scope), next_retry_iso(0))):
-        event_log.record_retry(key, source, deadline)
-        event_log.append(item_key=key, phase=phase, source=source, operation=operation, url=url,
-                         attempt=0, outcome="cooldown", retryable=True)
+
+    def mark_pending(deadline):
+        if event_log is not None:
+            event_log.record_retry(key, source, deadline)
         if ctx is not None:
             ctx["next_retry_at"] = max(ctx.get("next_retry_at") or "", deadline)
-        elif operation != "metadata" and getattr(_probe_state, "observations", None) is not None:
+            if operation in {"fetch_tei", "fetch_xml"}:
+                ctx["transient_candidate"] = True
+                ctx["probes"].append((source, "candidate_retry_pending", 0))
+
+    if state_store is not None and (deadline := state_store.cooldown((host_scope, route_scope), next_retry_iso(0))):
+        mark_pending(deadline)
+        event_log.append(item_key=key, phase=phase, source=source, operation=operation, url=url,
+                         attempt=0, outcome="cooldown", retryable=True)
+        if ctx is None and operation != "metadata" and getattr(_probe_state, "observations", None) is not None:
             _probe_state.observations.append((source, "quota_exhausted", 429))
         return deferred
     for attempt in range(1, budget + 2):
@@ -388,23 +393,26 @@ def _run_source_attempts(call, *, url, source, operation, ctx=None, candidate=No
         elapsed = round((time.monotonic() - started) * 1000)
         if event_log is not None:
             route = candidate or {}
+            resolved_url = (_probe_state.effective_url if operation in {"download", "archive_download"}
+                            else getattr(value, "url", ""))
             event_log.append(item_key=ctx["state_key"] if ctx else item_key, phase=phase, source=source,
-                             operation=operation, url=url, parent_candidate_id=route.get("parent_candidate_id"),
+                             operation=operation, url=url, resolved_url=resolved_url,
+                             parent_candidate_id=route.get("parent_candidate_id"),
                              attempt=attempt, http_status=status or None, outcome=outcome, retryable=retryable,
                              retry_after_s=retry_after_s, elapsed_ms=elapsed, access_basis=route.get("oa_status"),
                              discovered_by=route.get("discovered_by", ()), wayback=route.get("wayback"))
-        if state_store is not None and retry_after_s and status in {429, 503} and outcome not in {"waf-html", "paywall-html"}:
-            state_store.record_cooldown((route_scope, host_scope) if status == 429 else (route_scope,),
-                                        next_retry_iso(retry_after_s))
+        server_deadline = ""
+        if retry_after_s and status in {429, 503} and outcome not in {"waf-html", "paywall-html"}:
+            server_deadline = next_retry_iso(retry_after_s)
+            if state_store is not None:
+                state_store.record_cooldown((route_scope, host_scope) if status == 429 else (route_scope,), server_deadline)
         if not retryable:
+            if server_deadline and outcome == "quota-exhausted":
+                mark_pending(server_deadline)
             return value
         delay = compute_retry_delay(attempt, retry_after_s)
         if attempt > budget or delay > 30:
-            deadline = next_retry_iso(delay)
-            if event_log is not None:
-                event_log.record_retry(ctx["state_key"] if ctx else item_key, source, deadline)
-            if ctx is not None:
-                ctx["next_retry_at"] = max(ctx.get("next_retry_at") or "", deadline)
+            mark_pending(server_deadline or next_retry_iso(delay))
             return value
         time.sleep(delay)
 
@@ -673,13 +681,13 @@ def _pdf_attempts(url, *, destination, source, ctx, candidate=None, admit=None, 
                                 ctx=ctx, candidate=candidate, deferred=(None, "rate-limited", "server cooldown", []))
 
 
-def _xml_payload(url, limit=25*1024*1024, headers=None):
+def _xml_payload(url, limit=25*1024*1024, headers=None, *, ctx=None):
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
         path = Path(tmp.name)
     try:
         result = _stream_attempts(url, source=urllib.parse.urlsplit(url).hostname, operation="fetch_xml",
                                   dest_path=path, headers=headers, timeout=TIMEOUT, max_bytes=limit,
-                                  url_validator=_item_url_validator)
+                                  url_validator=_item_url_validator, ctx=ctx)
         return path.read_bytes() if result.status == 200 and result.facts else b""
     finally:
         path.unlink(missing_ok=True)
@@ -872,6 +880,7 @@ def download_openalex_tei_xml(
     rate_limiter: _HostRateLimiter | None = None,
     opener: Any | None = None,
     timeout: int = TIMEOUT,
+    ctx: dict | None = None,
 ) -> dict[str, Any] | None:
     """Opt-in OpenAlex Grobid TEI XML fast track with strict header-only identity & security guards.
 
@@ -935,7 +944,7 @@ def download_openalex_tei_xml(
         return (body if status == 200 and outcome == "ok" and len(body) <= max_bytes else b"",
                 status, outcome, retry_after_header(response_headers))
 
-    raw = _run_source_attempts(attempt, url=url, source="content.openalex.org", operation="fetch_tei", deferred=b"")
+    raw = _run_source_attempts(attempt, url=url, source="content.openalex.org", operation="fetch_tei", ctx=ctx, deferred=b"")
     head_l = raw[:1024].lstrip().lower()
     if not raw or head_l.startswith((b"<!doctype html", b"<html")):
         return None
@@ -992,7 +1001,8 @@ def download_openalex_tei_xml(
     }
 
 
-def fetch_jats_xml_markdown(pmcid: str, meta: dict[str, Any], out_dir: Path, slug: str, email: str = "") -> dict[str, Any] | None:
+def fetch_jats_xml_markdown(pmcid: str, meta: dict[str, Any], out_dir: Path, slug: str, email: str = "",
+                            *, ctx: dict | None = None) -> dict[str, Any] | None:
     """Fetch full text from an official OA route with no fabricated PDF pages."""
     headers = {"User-Agent": build_api_ua(email), "Accept": "application/xml,text/xml"}
     if not re.fullmatch(r"PMC\d+", pmcid or "", re.I):
@@ -1006,7 +1016,7 @@ def fetch_jats_xml_markdown(pmcid: str, meta: dict[str, Any], out_dir: Path, slu
                                    db="pmc", id=pmcid[3:], retmode="xml", api_key=os.environ.get("NCBI_API_KEY", "")),
                      "ncbi-efetch-xml"))
     for url, api in urls:
-        xml = _xml_payload(url, headers=headers)
+        xml = _xml_payload(url, headers=headers, ctx=ctx)
         if rec := render_xml_markdown(xml, meta, out_dir, slug, url, api, pmcid):
             return rec
     return None
@@ -1408,7 +1418,10 @@ def resolve_suggested_doi_by_metadata(
     target_yr = int(yr_str) if yr_str.isdigit() else None
 
     def score_candidate(cand_title: str, cand_authors: list[str], cand_year: int | None, cand_doi: str, venue: str, src: str) -> dict[str, Any] | None:
-        cdoi = clean_doi(cand_doi)
+        try:
+            cdoi = strict_doi(cand_doi)
+        except ValueError:
+            return None
         if not cdoi or not cand_title:
             return None
         nt = normalize_text(cand_title)
@@ -2012,7 +2025,10 @@ def batch_enrich_items(items, email):
                 if not isinstance(rec, dict):
                     continue
                 for item, hint in by_id.get(str(rec.get(field) or "").upper(), []):
-                    matched_doi = clean_doi(rec.get("doi"))
+                    try:
+                        matched_doi = strict_doi(rec.get("doi"))
+                    except ValueError:
+                        continue
                     if matched_doi and item.get("doi") and matched_doi.lower() != clean_doi(item["doi"]).lower():
                         continue
                     if rec.get(other):
@@ -2219,8 +2235,9 @@ def main(argv: list[str] | None = None) -> int:
     items: list[dict[str, Any]] = []
     if args.manifest:
         raw = public_json(Path(args.manifest).read_bytes())
-        rows = raw if isinstance(raw, list) else raw.get("papers", [])
-        if any(not isinstance(row, dict) or row.get("wanted_note") or "_external_leads" in row or "_batch_probes" in row for row in rows):
+        rows = raw.get("papers") if isinstance(raw, dict) else raw
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("wanted_note")
+                or "_external_leads" in row or "_batch_probes" in row for row in rows):
             raise Denied()
         items.extend(rows)
     for wn in args.wanted_note:
@@ -2233,9 +2250,21 @@ def main(argv: list[str] | None = None) -> int:
             for wp in sorted(inbox.glob("*wanted*.md")):
                 items.extend(parse_wanted_note(wp, for_remote=True))
     for d in args.doi:
-        items.append({"doi": clean_doi(d)})
+        if not d:
+            raise Denied()
+        items.append({"doi": d})
     for a in args.arxiv:
         items.append({"arxiv_id": a.strip()})
+
+    try:
+        for item in items:
+            for row in (item, *(item.get("retrieval_leads") or []), *((item.get("discovery_hints") or {}).get("oa_urls") or [])):
+                if isinstance(row, dict):
+                    for field in ("doi", "source_doi"):
+                        if field in row:
+                            row[field] = strict_doi(row[field])
+    except (AttributeError, TypeError, ValueError):
+        raise Denied() from None
 
     if args.leads:
         for lead in load_leads(args.leads, is_unsafe_or_forbidden_url):
@@ -2454,7 +2483,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             ctx["jats_attempted"] = pmcid
             res = fetch_jats_xml_markdown(pmcid, {**ctx["item"], **meta, "title": ctx["title"],
                                           "authors_year": ctx["authors_year"], "venue": ctx["venue"], "doi": ctx["doi"]},
-                                          ctx["target_dir"], ctx["slug"], email=email)
+                                          ctx["target_dir"], ctx["slug"], email=email, ctx=ctx)
             if res:
                 _save_xml(ctx, res)
                 return True
@@ -2481,6 +2510,7 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             expected_authors_year=ctx["authors_year"],
             overwrite=bool(args.overwrite),
             rate_limiter=rate_limiter,
+            ctx=ctx,
         )
         if not tres:
             return False
@@ -2628,7 +2658,6 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
             known_attribution[url_key] = tuple(cand.get("discovered_by") or [source])
             primary = cand.get("primary", False)
             host = urllib.parse.urlsplit(u).hostname
-            publisher_route = primary or host_in(host, COMMERCIAL)
             if host_in(host, {"biorxiv.org", "medrxiv.org"}):
                 if openrxiv_excluded(doi, meta):
                     continue
@@ -2668,9 +2697,15 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                           ctx=ctx, candidate=cand, admit=_reserve_openalex_pdf if source == "openalex-content" else None,
                           **download_options)
                     status = _probe_state.download_status
-                    if primary and (status or fclass in ("waf-html", "rate-limited", "ok", "tdm-xml")):
-                        publisher_breaker.record(breaker_key, fclass if fclass == "waf-html" else status if status in (403, 429) else fclass)
-                    if source == "wiley-tdm-api" and status == 500:
+                    effective_url = _probe_state.effective_url or u
+                    effective_host = urllib.parse.urlsplit(effective_url).hostname
+                    final_publisher = (host_in(effective_host, COMMERCIAL - {"doi.org"})
+                                       or (primary and effective_host == host and host != "doi.org"))
+                    final_service = breaker_key[1] if effective_host == host else "publisher"
+                    effective_origin = circuit_key(effective_url, final_service)
+                    if final_publisher and (status or fclass in ("waf-html", "rate-limited", "ok", "tdm-xml")):
+                        publisher_breaker.record(effective_origin, fclass if fclass == "waf-html" else status if status in (403, 429) else fclass)
+                    if source == "wiley-tdm-api" and effective_host == host and status == 500:
                         wiley_next = time.monotonic() + 1800
             finally:
                 _probe_state.pdf_destination = None
@@ -2695,21 +2730,25 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 tmp_pdf.unlink(missing_ok=True)
                 failure_classes.append(fclass)
                 if fclass in {"paywall-html", "waf-html"} and not archive:
-                    effective_host = urllib.parse.urlsplit(_probe_state.effective_url or u).hostname
-                    if (host_in(effective_host, COMMERCIAL - {"doi.org"})
-                            or (primary and effective_host == host and host != "doi.org")):
+                    if final_publisher:
                         ctx["publisher_denial"] = fclass
                     else:
-                        ctx["probes"].append((effective_host or source, "repository_blocked", status))
+                        ctx["probes"].append((effective_origin[0], "repository_waf" if fclass == "waf-html" else "repository_paywall", status))
                 if retryable_attempt(status, fclass):
-                    if not publisher_route:
+                    if not final_publisher:
                         ctx["transient_candidate"] = True
+                        observation = "repository_transient" if host_in(effective_host, ACADEMIC_REPOSITORIES) else "candidate_transient"
+                        ctx["probes"].append((effective_origin[0], observation, status))
                     else:
-                        ctx["probes"].append((breaker_key[0], "failed", status))
-                log_url = redact_source_url(u)
-                if fclass in {"waf-html", "paywall-html"} and log_url and log_url not in waf_urls and not cand.get("headers"):
+                        ctx["probes"].append((effective_origin[0], "failed", status))
+                log_url = redact_source_url(effective_url)
+                if fclass == "waf-html" and log_url and log_url not in waf_urls and not cand.get("headers") and not archive:
                     waf_urls.append(log_url)
-                effective_url = _probe_state.effective_url or u
+                if fclass == "paywall-html" and log_url and not cand.get("headers") and not archive:
+                    if final_publisher:
+                        meta["landing_url"] = meta.get("landing_url") or log_url
+                    else:
+                        ctx["browser_leads"].append({"url": log_url, "source_kind": "repository_paywall"})
                 archive_outcome = fclass
                 if (args.wayback != "off" and fclass == "dns-not-found" and not archive
                         and canonical_url(effective_url) == url_key and wayback_eligible(cand, 404, "not-found")):
@@ -3415,8 +3454,8 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                                        publisher_denial=ctx["publisher_denial"], transient_candidate=ctx["transient_candidate"],
                                        has_identifier=bool(doi or arxiv_id or ctx["expanded_cands"]),
                                        retry_at=deadline or next_retry_iso(0))
-        if (outcome["legacy_state"] == "no_oa" and not outcome["retry_pending"] and waf_urls
-                and any(status == "repository_blocked" for _, status, _ in probes)):
+        if (outcome["legacy_state"] == "no_oa" and not outcome["retry_pending"]
+                and any(status == "repository_waf" for _, status, _ in probes)):
             outcome.update(access_state="waf_blocked", legacy_state="waf_blocked")
         handoff = build_handoff(doi, publisher_landing=meta.get("landing_url") or "", waf_urls=waf_urls,
                                 browser_leads=ctx["browser_leads"], wayback_leads=ctx["wayback_leads"],

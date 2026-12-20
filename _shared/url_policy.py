@@ -1,6 +1,6 @@
 """Normalize public HTTP URLs and remove access material from saved URLs."""
 import re
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 
 def scholar_host(host):
@@ -49,12 +49,48 @@ def redact_url(url):
     return urlunsplit(parts._replace(query=""))[:2048]
 
 
-def redact_urls(value):
+_RESOURCE_QUERY_FIELDS = {
+    ("europepmc.org", "/backend/ptpmcrender.fcgi"): {"accid", "blobtype"},
+    ("journals.plos.org", "/plosone/article/file"): {"id", "type"},
+    ("youtube.com", "/watch"): {"v"},
+    ("drive.google.com", "/open"): {"id"},
+}
+_PUBLIC_QUERY_VALUE = re.compile(r"[A-Za-z0-9_./:-]{1,256}")
+
+
+def executable_url(url):
+    """Keep an intact public resource URL or omit it when its query is opaque."""
+    normalized = canonical_url(url)
+    parts = urlsplit(normalized)
+    if not parts.hostname or credential_path(parts.path) or scholar_host(parts.hostname):
+        return ""
+    if not parts.query:
+        return normalized
+    host = parts.hostname.removeprefix("www.")
+    allowed = _RESOURCE_QUERY_FIELDS.get((host, parts.path))
+    if not allowed and host == "journals.plos.org" and re.fullmatch(r"/plos[a-z]+/article/file", parts.path):
+        allowed = {"id", "type"}
+    if not allowed and host == "bilibili.com" and parts.path.startswith("/video/"):
+        allowed = {"p"}
+    if not allowed:
+        return ""
+    try:
+        fields = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True,
+                           errors="strict", max_num_fields=len(allowed))
+    except ValueError:
+        return ""
+    names = {name for name, _ in fields}
+    if len(fields) != len(names) or not names <= allowed or any(not _PUBLIC_QUERY_VALUE.fullmatch(value) for _, value in fields):
+        return ""
+    return normalized
+
+
+def redact_urls(value, *, url_redactor=redact_url):
     """Sanitize URL values in nested export records without modifying input rows."""
     if isinstance(value, dict):
-        return {key: redact_urls(item) for key, item in value.items()}
+        return {key: redact_urls(item, url_redactor=url_redactor) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [redact_urls(item) for item in value]
+        return [redact_urls(item, url_redactor=url_redactor) for item in value]
     if isinstance(value, str) and value.lower().startswith(("http://", "https://")):
-        return redact_url(value)
+        return url_redactor(value)
     return value

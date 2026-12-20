@@ -43,7 +43,7 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
 
 from pdf_facts import PdfFacts, scan_stream
 from console import console_print as print
-from corpus_schema import clean_doi
+from corpus_schema import clean_doi, strict_doi
 from cpu_guard import OCR_RUN_LOCK, apply_cpu_guard, get_shared_rapidocr  # noqa: E402
 
 STOPWORDS = {
@@ -172,6 +172,13 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
             info["tail_top"] = tail[:600]
         else:
             tail = ""
+        interior_proofs = {}
+        for index in range(3, min(n_pages - 1, 53)):
+            for marker, evidence in _proof_evidence(doc[index].get_text("text") or "").items():
+                interior_proofs.setdefault(marker, evidence)
+            if len(interior_proofs) == len(PROOF_MARKERS):
+                break
+        info["interior_proofs"] = interior_proofs
         head = "\n".join(chunks)
         info["metadata_dois"] = [clean_doi(m.group()) for m in DOI_RE.finditer(meta_doi_str)]
         extracted_chars = len(re.sub(r"\s+", "", head))
@@ -246,6 +253,15 @@ VISIBLE_VERSIONS = {
     "AM": r"(?im)^\s*(?:article version:\s*)?(?:author accepted manuscript|accepted manuscript)\s*$",
     "VoR": r"(?im)^\s*(?:article version:\s*)?version of record\s*$",
 }
+
+
+REFERENCE_HEADING = r"(?im)^\s*(?:references|bibliography|literature cited)\b"
+
+
+def _proof_evidence(text):
+    body = re.split(REFERENCE_HEADING, text, 1)[0]
+    return {marker: " ".join(match[0].split()) for marker, pattern in PROOF_MARKERS.items()
+            if (match := re.search(pattern, body, re.I))}
 
 
 def validate(
@@ -332,11 +348,16 @@ def validate(
     head_raw = head_info["head_text"]
     first_top = head_info["first_page_top"]
     first_page = head_info.get("first_page_text") or first_top
-    before_references = r"(?im)^\s*(?:references|bibliography|literature cited)\b"
-    visible = re.split(before_references, first_page, 1)[0]
-    header_zone = re.split(r"(?im)^\s*(?:abstract|introduction|summary)\b", visible[:900], 1)[0]
-    identifier_lines = re.findall(r"(?im)^\s*(?:article\s+)?doi\s*:\s*(?:https?://doi\.org/)?10\.\d{4,9}/[^\s]+", visible)
-    header = re.sub(r"-\s*\n\s*", "-", header_zone + "\n" + "\n".join(identifier_lines))
+    visible = re.split(REFERENCE_HEADING, first_page, 1)[0]
+    header_zone = re.split(r"(?im)^\s*(?:abstract|introduction|summary|methods|results)\b", visible[:900], 1)[0]
+    # Some short articles use Summary as a banner above the title and article DOI.
+    banner = re.match(
+        r"(?im)\s*summary[^\S\n]*\n([^\n]+)\n[^\S\n]*doi:[^\S\n]*" rf"{DOI_RE.pattern}[^\S\n]*$",
+        visible[:900],
+    )
+    if banner and title and normalize_text(banner[1]) == normalize_text(title):
+        header_zone = banner[0]
+    header = re.sub(r"-\s*\n\s*", "-", header_zone)
     primary = {clean_doi(m.group()).lower() for m in DOI_RE.finditer(header)} - {""}
     metadata = {d.lower() for d in head_info.get("metadata_dois", ()) if d}
     target_doi = clean_doi(doi).lower()
@@ -344,11 +365,13 @@ def validate(
                   doi_found=bool(target_doi and target_doi in primary),
                   text_layer_quality="good" if result["extracted_chars"] >= 200 else "low")
     sampled = head_info.get("sampled_pages") or [head_raw, head_info["tail_top"]]
-    proof_text = "\n".join(re.split(before_references, page, 1)[0] for page in sampled)
-    for marker, pattern in PROOF_MARKERS.items():
-        if match := re.search(pattern, proof_text, re.I):
+    proofs = dict(head_info.get("interior_proofs") or {})
+    for page in sampled:
+        proofs.update(_proof_evidence(page))
+    for marker in PROOF_MARKERS:
+        if marker in proofs:
             result["proof_markers"].append(marker)
-            result["version_evidence"].append(" ".join(match[0].split()))
+            result["version_evidence"].append(proofs[marker])
     if result["proof_markers"]:
         result.update(jav_version="PF", coar_version="P", version_confidence="high")
     else:
@@ -486,6 +509,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--kind", choices=["paper", "book"], default="paper")
     ap.add_argument("--json-out", type=Path)
     args = ap.parse_args(argv)
+    try:
+        args.doi = strict_doi(args.doi)
+    except ValueError:
+        ap.error("Invalid DOI")
 
     res = validate(
         args.pdf,

@@ -4,6 +4,7 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 
 from _lj.policy import Denied, PUBLIC, public_json
+from corpus_schema import strict_doi
 from url_policy import canonical_url, redact_url, scholar_host
 from transport import public_ip_address
 
@@ -67,6 +68,10 @@ def load_leads(path, forbidden_url, *, max_entries=500):
                        or any(ord(ch) < 32 or ord(ch) == 127 for ch in v) for k, v in row.items())):
             raise Denied()
         url = row.get("url", "")
+        try:
+            row = {**row, **{field: strict_doi(row[field]) for field in ("doi", "source_doi") if field in row}}
+        except ValueError:
+            raise Denied() from None
         if not safe_public_url(url) or row.get("url_kind", "landing") not in URL_KINDS:
             raise Denied()
         host = urlsplit(url).hostname

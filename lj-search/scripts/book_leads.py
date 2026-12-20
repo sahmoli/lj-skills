@@ -8,11 +8,11 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / "_shared")]
-from _lj.policy import boundary, external_args, public_json, require_external
+from _lj.policy import Denied, boundary, external_args, public_json, require_external
 from retrieval_leads import build_handoff, host_in, safe_public_url
 from verify_pdf import normalize_text, extract_author_surname, validate as validate_pdf
 from console import console_print as print
-from corpus_schema import clean_doi
+from corpus_schema import clean_doi, strict_doi
 from url_policy import redact_url, redact_urls
 
 
@@ -34,6 +34,12 @@ def normalize_isbn(value):
 
 def _isbns(value):
     return {isbn for raw in value if (isbn := normalize_isbn(raw))} if isinstance(value, list) else {normalize_isbn(value)} - {""}
+
+
+def _detail_isbns(metadata):
+    return set().union(*(_isbns(value) for field, value in metadata.items()
+                        if isinstance(field, str)
+                        and re.fullmatch(r"(?:dc\.identifier\.)?isbn(?:[-_ ]?(?:10|13))?", field, re.I)))
 
 
 def _matching_book(target_isbn, title, author, source_isbns, source_title, source_author):
@@ -171,7 +177,11 @@ def find_book_leads(item, fetch_json, *, local_records=()):
             for field in row.get("metadata") or []:
                 if isinstance(field, dict):
                     fields.setdefault(field.get("key"), []).append(field.get("value"))
-            if not _matching_book(isbn, title, author, _isbns(fields.get("dc.identifier.isbn")),
+            detail_isbns = _detail_isbns(fields)
+            if isbn and detail_isbns and isbn not in detail_isbns:
+                states.add("edition_mismatch")
+                continue
+            if not _matching_book(isbn, title, author, detail_isbns,
                                   row.get("name"), fields.get("dc.contributor.author")):
                 continue
             handle = row.get("handle")
@@ -206,7 +216,8 @@ def find_book_leads(item, fetch_json, *, local_records=()):
 
     expression = (f'isbn:"{isbn}"' if isbn else 'title:"' + re.sub(r'["\\]', " ", title) + '"')
     query = urlencode({"q": f"mediatype:texts AND {expression}", "fl[]": (
-        "identifier,title,creator,isbn,lending___status,access-restricted-item,preview_only"), "rows": 5, "output": "json"})
+        "identifier,title,creator,isbn,openlibrary_edition,lending___status,access-restricted-item,preview_only"),
+        "rows": 5, "output": "json"})
     _, archive, _ = fetch_json("https://archive.org/advancedsearch.php?" + query)
     response = archive.get("response") if isinstance(archive, dict) else None
     for doc in (response.get("docs") or [])[:5] if isinstance(response, dict) else ():
@@ -220,10 +231,17 @@ def find_book_leads(item, fetch_json, *, local_records=()):
         if state == "rights_unknown":
             _, snapshot, _ = fetch_json(f"https://archive.org/metadata/{identifier}")
             if isinstance(snapshot, dict) and isinstance(snapshot.get("metadata"), dict):
-                state = ia_book_state(snapshot["metadata"])
+                detail = snapshot["metadata"]
+                detail_isbns = _detail_isbns(detail)
+                search_edition, detail_edition = doc.get("openlibrary_edition"), detail.get("openlibrary_edition")
+                if ((isbn and detail_isbns and isbn not in detail_isbns)
+                        or (search_edition and detail_edition and search_edition != detail_edition)):
+                    states.add("edition_mismatch")
+                    continue
+                state = ia_book_state(detail)
                 if pdf := ia_open_pdf(identifier, snapshot):
                     result["candidates"].append((pdf, "internet-archive-open"))
-                    result["rights_evidence"][pdf] = ia_open_rights(identifier, snapshot["metadata"])
+                    result["rights_evidence"][pdf] = ia_open_rights(identifier, detail)
         if state in {"borrow_required", "borrow_unavailable", "preview_only"}:
             routes["ia_borrow_url"] = f"https://archive.org/details/{identifier}"
         states.add(state)
@@ -246,6 +264,10 @@ def main(argv=None):
     external_args(parser)
     args = parser.parse_args(argv)
     require_external(args)
+    try:
+        args.doi = strict_doi(args.doi)
+    except ValueError:
+        raise Denied() from None
     if not (args.title or args.isbn):
         parser.error("supply --title or --isbn")
     from fetch_oa import http_get_json

@@ -54,7 +54,7 @@ class AttemptLedger:
             return max((self.retry_hints.get((key, source), "") for key in (item_key, "batch") for source in sources),
                        default="")
 
-    def append(self, *, item_key, phase, source, operation, url="", parent_candidate_id=None,
+    def append(self, *, item_key, phase, source, operation, url="", resolved_url="", parent_candidate_id=None,
                attempt=1, http_status=None, outcome="", retryable=False, retry_after_s=0.0,
                elapsed_ms=0, access_basis=None, artifact_sha256=None, verification=None,
                discovered_by=(), wayback=None):
@@ -72,6 +72,11 @@ class AttemptLedger:
                          "status", "role", "doi_found", "jav_version", "citation_ready")
                          if key in verification} if verification else None,
                      discovered_by=list(discovered_by))
+        if resolved_url and canonical_url(url) != canonical_url(resolved_url):
+            safe_resolved = redact_url(resolved_url)
+            resolved = urlsplit(canonical_url(resolved_url))
+            event.update(resolved_url_redacted=safe_resolved or None,
+                         resolved_origin=f"{resolved.scheme}://{resolved.netloc}" if resolved.hostname else None)
         if wayback:
             event.update(wayback_original_url=redact_url(wayback["original_url"]),
                          wayback_timestamp=wayback["timestamp"],

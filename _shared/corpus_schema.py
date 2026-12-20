@@ -78,6 +78,42 @@ def clean_doi(doi: str | None) -> str:
     return s.strip().rstrip(".,;)>]")
 
 
+def strict_doi(value: str | None) -> str:
+    """Normalize a standalone DOI or a credential-free DOI resolver URL."""
+    from urllib.parse import unquote, urlsplit
+
+    if value is None or value == "":
+        return ""
+
+    def unsafe(text):
+        return any(ch in "?#\\" or ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in text)
+
+    if not isinstance(value, str) or unsafe(value):
+        raise ValueError("Invalid DOI")
+    if re.match(r"^https?://", value, re.I):
+        parts = urlsplit(value)
+        standard_port = 443 if parts.scheme == "https" else 80
+        if (parts.hostname not in {"doi.org", "dx.doi.org"} or parts.username is not None
+                or parts.port not in (None, standard_port)):
+            raise ValueError("Invalid DOI resolver")
+        value = unquote(parts.path.removeprefix("/"), errors="strict")
+    else:
+        value = re.sub(r"^doi:", "", value, flags=re.I)
+    decoded = value
+    for _ in range(5):
+        if unsafe(decoded):
+            raise ValueError("Invalid DOI")
+        following = unquote(decoded, errors="strict")
+        if following == decoded:
+            break
+        decoded = following
+    else:
+        raise ValueError("Invalid DOI")
+    if not re.fullmatch(r"10\.[0-9]{4,9}/\S+", value):
+        raise ValueError("Invalid DOI")
+    return value
+
+
 def extract_arxiv_id(text: str | None) -> str | None:
     if not text:
         return None
@@ -331,8 +367,19 @@ def parse_wanted_note(note_path: Path, *, for_remote: bool = False) -> list[dict
     """Parse unchecked `- [ ]` entries from house-format `*wanted*.md` notes."""
     text = note_path.read_text(encoding="utf-8-sig")
     if for_remote:
-        from _lj.policy import check_agent_source
+        from urllib.parse import urlsplit
+        from _lj.policy import Denied, check_agent_source
         check_agent_source(text)
+        for url in re.findall(r"""https?://[^\s<>`"'\]]+""", text, re.I):
+            try:
+                host = urlsplit(url).hostname
+            except ValueError:
+                continue
+            if host in {"doi.org", "dx.doi.org"}:
+                try:
+                    strict_doi(url)
+                except ValueError:
+                    raise Denied() from None
     lines = text.splitlines()
     items: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
