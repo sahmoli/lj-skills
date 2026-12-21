@@ -61,7 +61,10 @@ from transport import transport
 from console import console_print as print
 from url_policy import executable_url, redact_url as _redact_url, redact_urls
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper, strict_doi  # noqa: E402
-from corpus_index import FOLDERS, MEDIA_FOLDERS, MEDIA_WORK_TYPES, SCHOLARLY_FOLDERS, is_scholarly_source
+from corpus_index import (
+    FOLDERS, MEDIA_FOLDERS, MEDIA_WORK_TYPES, SCHOLARLY_FOLDERS,
+    is_scholarly_source, matched_provenance, read_provenance,
+)
 
 MEDIA_SOURCES = {"podcasts", "itunes"}
 
@@ -1301,19 +1304,7 @@ def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache, scholar
         wtype, venue_lbl = FOLDERS[relative]
         if not folder.is_dir():
             continue
-        prov_map: dict[str, dict[str, Any]] = {}
-        prov_p = folder / "_provenance.jsonl"
-        if prov_p.is_file():
-            for ln in prov_p.read_text(encoding="utf-8", errors="replace").splitlines():
-                if not ln.strip():
-                    continue
-                try:
-                    obj = json.loads(ln)
-                    sl = str(obj.get("slug") or "").lower()
-                    if sl:
-                        prov_map[sl] = obj
-                except Exception:
-                    continue
+        prov_map = read_provenance(folder / "_provenance.jsonl")
         for md in sorted(folder.rglob("*.md")):
             if (_is_excluded_md(md) or _is_excluded_md(md.resolve())
                     or not md.resolve().is_relative_to(folder.resolve())):
@@ -1324,9 +1315,11 @@ def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache, scholar
             except OSError:
                 continue
             head = raw[:20000].decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")[:4000]
-            prov = prov_map.get(slug.lower()) or {}
-            if scholarly and not is_scholarly_source({**prov, **parse_frontmatter(head)[0]}):
+            meta, _ = parse_frontmatter(head)
+            receipts = matched_provenance(prov_map, md, meta)
+            if scholarly and not is_scholarly_source(meta, *receipts):
                 continue
+            prov = receipts[0] if receipts else {}
             if heads is not None:
                 heads[md] = head
             h1_m = re.search(r"(?m)^#\s+(.+)$", head)
@@ -1922,41 +1915,38 @@ def _holding_maps(scan_dirs, heads, scholarly):
             known_cores.setdefault(ct, path_s)
 
     for sdir in scan_dirs:
-        ledger = sdir / "_provenance.jsonl"
-        if not ledger.is_symlink() and ledger.is_file():
-            root = sdir.resolve()
-            for ln in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
-                if not ln.strip():
+        provenance = read_provenance(sdir / "_provenance.jsonl")
+        root = sdir.resolve()
+        for obj in provenance.values():
+            try:
+                slug = obj["slug"]
+                if Path(slug).name != slug or "/" in slug or "\\" in slug:
                     continue
-                try:
-                    obj = json.loads(ln)
-                    slug = str(obj.get("slug") or "")
-                    if not slug or Path(slug).name != slug or "/" in slug or "\\" in slug:
-                        continue
-                    md = sdir / f"{slug}.md"
-                    if not md.resolve().is_relative_to(root):
-                        continue
-                    if scholarly:
-                        if not is_scholarly_source(obj):
+                md = sdir / f"{slug}.md"
+                if not md.resolve().is_relative_to(root):
+                    continue
+                if scholarly:
+                    meta = {}
+                    if md.is_file():
+                        meta, _ = parse_frontmatter(read_head(md))
+                    else:
+                        pdf = md.with_suffix(".pdf")
+                        if pdf.is_symlink() or not pdf.is_file():
                             continue
-                        if md.is_file():
-                            if not is_scholarly_source(parse_frontmatter(read_head(md))[0]):
-                                continue
-                        else:
-                            pdf = md.with_suffix(".pdf")
-                            if pdf.is_symlink() or not pdf.is_file():
-                                continue
-                    p_str = str(md)
-                    if obj.get("doi"):
-                        known_dois.setdefault(clean_doi(obj["doi"]).lower(), p_str)
-                    if obj.get("slug"):
-                        known_slugs.setdefault(str(obj["slug"]).lower(), p_str)
-                    if obj.get("title"):
-                        _reg_title(str(obj["title"]), p_str)
-                except Exception:
-                    continue
+                    if not is_scholarly_source(meta, *matched_provenance(provenance, md, meta)):
+                        continue
+                p_str = str(md)
+                if obj.get("doi"):
+                    known_dois.setdefault(clean_doi(obj["doi"]).lower(), p_str)
+                known_slugs.setdefault(slug.lower(), p_str)
+                if obj.get("title"):
+                    _reg_title(str(obj["title"]), p_str)
+            except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+                continue
         for p in sdir.glob("*.pdf"):
             if p.is_file() and not p.is_symlink():
+                if scholarly and not is_scholarly_source(*matched_provenance(provenance, p, {})):
+                    continue
                 known_slugs.setdefault(p.stem.lower(), str(p))
         for md in _iter_md_files([sdir], recursive=True):
             p_str = str(md)
@@ -1964,8 +1954,10 @@ def _holding_maps(scan_dirs, heads, scholarly):
                 head = read_head(md)
             except OSError:
                 continue
-            if scholarly and not is_scholarly_source(parse_frontmatter(head)[0]):
-                continue
+            if scholarly:
+                meta, _ = parse_frontmatter(head)
+                if not is_scholarly_source(meta, *matched_provenance(provenance, md, meta)):
+                    continue
             head = head[:3000]
             known_slugs.setdefault(md.stem.lower(), p_str)
             for dm in re.findall(r"(?m)^doi:\s*[\"']?([^\"'\r\n]+)[\"']?\s*$", head):

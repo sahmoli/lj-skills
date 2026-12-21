@@ -265,7 +265,11 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
         missing_shared = (needs_provider_tools and "_shared" not in only
                           and any(not (dest / "_shared" / name).is_file()
                                   for name in ("provider_tools.py", "url_policy.py")))
-        if promoted or missing_shared:
+        # Discovery and its shared corpus index must agree on the role filter and cache schema.
+        corpus_index = Path("_shared/corpus_index.py")
+        stale_index = ("lj-search" in only and "_shared" not in only
+                       and digest_or_missing(dest / corpus_index) != digest_or_missing(ROOT / corpus_index))
+        if promoted or missing_shared or stale_index:
             raise ProfileUpgradeRequired(
                 "--only would leave an incompatible skill layout or shared resources. "
                 "Run a complete upgrade with --profile core or --profile full."

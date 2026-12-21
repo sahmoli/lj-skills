@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -22,6 +23,78 @@ import semantic_screen  # noqa: E402
 
 
 class SearchV4Tests(unittest.TestCase):
+    def test_provenance_only_transcripts_refresh_local_roles_and_keep_acquisition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw, cache = Path(tmp) / "raw", Path(tmp) / "cache"
+            papers = raw / "papers"
+            papers.mkdir(parents=True)
+            study = papers / "study.md"
+            study.write_text("# Independent forest census\n\nField detection.\n", encoding="utf-8")
+            title = "Forest census field detection"
+            rows = []
+            for number in range(85):
+                slug = f"episode-{number}"
+                caption_title = title if number == 0 else f"{title} episode {number}"
+                # The ledger key may be the frontmatter slug or the file stem.
+                filename = "recording" if number == 0 else slug
+                (papers / f"{filename}.md").write_text(
+                    f"---\nslug: {slug}\ntitle: {caption_title}\n---\n{caption_title}\n", encoding="utf-8")
+                label = {"role": "transcript"} if number == 0 else {"source_kind": "youtube_captions"}
+                rows.append({"slug": slug, "title": caption_title, **label})
+            rows.append({"slug": "recording", "title": title, "kind": "paper"})
+
+            ledger = papers / "_provenance.jsonl"
+
+            def write_ledger(entries):
+                ledger.write_text("\n".join(json.dumps(row) for row in entries) + "\n", encoding="utf-8")
+
+            write_ledger(rows)
+            terms = ["forest census", "field detection"]
+            paper = {"title": title, "doi": "10.1000/detection", "work_type": "journal-article"}
+            with (
+                mock.patch.object(corpus_index, "cache_home", return_value=cache),
+                mock.patch("local_cache.cache_home", return_value=cache),
+            ):
+                # Build the old snapshot against these same ledger and Markdown timestamps.
+                legacy_path = cache / "corpus-fts-v2.sqlite"
+                with (
+                    mock.patch.object(corpus_index, "CORPUS_DB_NAME", legacy_path.name),
+                    mock.patch.object(corpus_index, "is_scholarly_source", return_value=True),
+                ):
+                    stale = corpus_index.recall_all_media_fts(raw, terms, 40, scholarly=True)
+                self.assertEqual(len(stale), 40)
+                self.assertNotIn(str(study), {item["local_path"] for item in stale})
+                with closing(sqlite3.connect(legacy_path)) as db:
+                    db.execute("ALTER TABLE sources DROP COLUMN scholarly")
+                    db.commit()
+
+                with mock.patch.object(discover_sources, "_recall_local", side_effect=AssertionError("FTS bypassed")):
+                    refreshed = discover_sources.recall_local_all_media(raw, terms, 40)
+                self.assertEqual([Path(item["local_path"]) for item in refreshed], [study])
+                self.assertTrue((cache / corpus_index.CORPUS_DB_NAME).is_file())
+                self.assertTrue(legacy_path.is_file())
+
+                with mock.patch.object(corpus_index, "recall_all_media_fts", side_effect=sqlite3.OperationalError):
+                    fallback = discover_sources.recall_local_all_media(raw, terms, 40)
+                self.assertEqual([Path(item["local_path"]) for item in fallback], [study])
+                for heads in (None, {}):
+                    with self.subTest(fallback=heads is not None):
+                        records = [dict(paper)]
+                        discover_sources.mark_local_holdings(records, papers, raw, heads=heads)
+                        self.assertFalse(records[0]["in_local_corpus"])
+                        self.assertEqual([row["doi"] for row in discover_sources.build_fetch_manifest(records)["papers"]],
+                                         [paper["doi"]])
+
+                # On a warm v3 cache, changing only the ledger must update eligibility.
+                write_ledger([{"slug": rows[0]["slug"], "title": title}, *rows[1:]])
+                with mock.patch.object(corpus_index, "_source", side_effect=AssertionError("body re-indexed")):
+                    updated = corpus_index.recall_all_media_fts(raw, terms, 40, scholarly=True)
+                    self.assertEqual({Path(item["local_path"]) for item in updated}, {study, papers / "recording.md"})
+                    write_ledger(rows)
+                    records = [dict(paper)]
+                    discover_sources.mark_local_holdings(records, papers, raw)
+                    self.assertFalse(records[0]["in_local_corpus"])
+
     def test_local_recall_scopes_both_pools_before_ranking_and_limits(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "raw"

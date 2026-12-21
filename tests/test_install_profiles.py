@@ -287,6 +287,17 @@ class InstallProfileTests(unittest.TestCase):
             for script in scripts:
                 self.run_cli(entrypoints / f"{script}.py", "--help", cwd=tmp)
 
+            (dest / "_shared/corpus_index.py").write_text("CORPUS_DB_NAME = 'corpus-fts-v2.sqlite'\n",
+                                                       encoding="utf-8")
+            state = installer.read_state(dest)
+            state["managed"]["_shared"]["digest"] = installer.tree_digest(dest / "_shared")
+            (dest / installer.STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+            before = installer.tree_digest(dest)
+            failed = self.run_cli(SUITE / "scripts/install_skills.py", "copy", "--only", "lj-search",
+                                  "--dest", dest, cwd=tmp, expected=1)
+            self.assertIn("--profile core", failed.stderr)
+            self.assertEqual(installer.tree_digest(dest), before)
+
     def test_cli_install_core_with_missing_optional_capture(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "skills"

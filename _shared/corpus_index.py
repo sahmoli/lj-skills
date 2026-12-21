@@ -24,21 +24,23 @@ SCHOLARLY_FOLDERS = ("books", "papers")
 MEDIA_FOLDERS = tuple(folder for folder in FOLDERS if folder not in SCHOLARLY_FOLDERS)
 MEDIA_WORK_TYPES = frozenset({"podcast-interview", "video-talk", "audio"})
 NON_SCHOLARLY_TYPES = MEDIA_WORK_TYPES | {"talk-essay", "web-guide", "web", "transcript", "caption"}
-NON_SCHOLARLY_FORMATS = {"audio_asr", "youtube_captions", "bilibili_subtitles", "vtt", "srt"}
-SCHOLARLY_SQL = """AND scholarly_source((SELECT meta FROM sources
-                          WHERE sources.root_key = files.root_key AND sources.path = files.path))"""
+NON_SCHOLARLY_FORMATS = {"audio_asr", "youtube_captions", "bilibili_audio_asr", "bilibili_subtitles", "vtt", "srt"}
+ROLE_FIELDS = ("role", "text_role", "kind", "work_type", "source_format", "source_kind")
+NON_SCHOLARLY_LABELS = NON_SCHOLARLY_TYPES | NON_SCHOLARLY_FORMATS | {"catalog", "abstract", "guide"}
+PROVENANCE_FIELDS = ("title", "doi", "year", "authors", "source_url", *ROLE_FIELDS)
+# Separate the cache from older clients that index roles using frontmatter alone.
+CORPUS_DB_NAME = "corpus-fts-v3.sqlite"
+SCHOLARLY_SQL = """AND EXISTS(SELECT 1 FROM sources WHERE sources.root_key = files.root_key
+                              AND sources.path = files.path AND sources.scholarly)"""
 HAN = re.compile(r"[\u4e00-\u9fff]+")
 WORDS = re.compile(r"[\u4e00-\u9fff]+|[^\W_\u4e00-\u9fff]+", re.UNICODE)
 
 
-def is_scholarly_source(meta):
-    """Exclude explicitly labelled captures and reference-only text from holdings."""
-    role = str(meta.get("text_role") or "").strip().lower()
-    if role in {"catalog", "abstract", "guide"}:
-        return False
-    kinds = {str(meta.get(field) or "").strip().lower() for field in ("kind", "work_type")}
-    formats = {str(meta.get(field) or "").strip().lower() for field in ("source_format", "source_kind")}
-    return not (kinds & NON_SCHOLARLY_TYPES or formats & NON_SCHOLARLY_FORMATS)
+def is_scholarly_source(*metadata):
+    """An explicit capture or reference-only role in either source excludes the file."""
+    labels = {str(source.get(field) or "").strip().lower()
+              for source in metadata for field in ROLE_FIELDS}
+    return not (labels & NON_SCHOLARLY_LABELS)
 
 
 def norm_title(title):
@@ -72,7 +74,7 @@ def _fts_term(term):
 @contextmanager
 def _db(*, readonly=False):
     root = cache_home()
-    path = root / "corpus-fts-v2.sqlite"
+    path = root / CORPUS_DB_NAME
     if readonly:
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
             db.row_factory = sqlite3.Row
@@ -81,8 +83,6 @@ def _db(*, readonly=False):
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=5)) as db:
         db.row_factory = sqlite3.Row
-        db.create_function("scholarly_source", 1, lambda raw: is_scholarly_source(json.loads(raw or "{}")),
-                           deterministic=True)
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
@@ -100,7 +100,8 @@ def _db(*, readonly=False):
                 root_key TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, records TEXT
             );
             CREATE TABLE IF NOT EXISTS sources (
-                root_key TEXT, path TEXT, meta TEXT, fts_rowid INTEGER, PRIMARY KEY(root_key, path)
+                root_key TEXT, path TEXT, meta TEXT, fts_rowid INTEGER,
+                scholarly INTEGER NOT NULL, PRIMARY KEY(root_key, path)
             );
         """)
         for key in ("doi", "slug", "title_norm", "title_core", "url_norm"):
@@ -136,31 +137,49 @@ def _scan(folder, recursive):
                 continue
 
 
-def _provenance(path, row):
-    if path.is_symlink():
-        path = None
+def _provenance_stamp(path):
     try:
-        if path is None:
-            raise FileNotFoundError
-        stat = path.stat()
-        stamp = stat.st_mtime_ns, stat.st_size
+        if not path.is_symlink():
+            stat = path.stat()
+            return stat.st_mtime_ns, stat.st_size
     except FileNotFoundError:
-        stamp = (0, 0)
-    if row and tuple(row)[:2] == stamp:
-        return stamp, json.loads(row[2]), False
+        pass
+    return (0, 0)
+
+
+def read_provenance(path):
+    """Read the per-slug metadata used by local discovery and holdings."""
     entries = {}
-    if stamp[0]:
+    if path.is_symlink():
+        return entries
+    try:
         with path.open(encoding="utf-8-sig", errors="replace") as reader:
             for line in reader:
                 try:
                     value = json.loads(line)
-                    slug = str(value.get("slug") or "").lower()
+                    slug = str(value.get("slug") or "")
                     if slug:
-                        entries.setdefault(slug, {}).update({k: value[k] for k in
-                            ("title", "doi", "year", "authors", "source_url") if value.get(k)})
+                        entry = entries.setdefault(slug.lower(), {})
+                        entry.update({key: value[key] for key in PROVENANCE_FIELDS if value.get(key)})
+                        entry["slug"] = slug
                 except (ValueError, AttributeError):
                     continue
-    return stamp, entries, True
+    except FileNotFoundError:
+        pass
+    return entries
+
+
+def matched_provenance(entries, path, metadata):
+    slug = str(metadata.get("slug") or "").lower()
+    keys = dict.fromkeys((path.stem.lower(), slug))
+    return tuple(entries[key] for key in keys if key in entries)
+
+
+def _provenance(path, row):
+    stamp = _provenance_stamp(path)
+    if row and tuple(row)[:2] == stamp:
+        return stamp, json.loads(row[2]), False
+    return stamp, read_provenance(path), True
 
 
 def _source(raw):
@@ -194,11 +213,7 @@ def _sync(db, directory, recursive=True):
     scanned = list(_scan(folder, recursive))
     snapshot = db.execute("SELECT mtime_ns,size,records FROM snapshots WHERE root_key=?", (root,)).fetchone()
     prov_path = folder / "_provenance.jsonl"
-    try:
-        prov_stat = None if prov_path.is_symlink() else prov_path.stat()
-        prov_stamp = (prov_stat.st_mtime_ns, prov_stat.st_size) if prov_stat else (0, 0)
-    except FileNotFoundError:
-        prov_stamp = (0, 0)
+    prov_stamp = _provenance_stamp(prov_path)
     if snapshot and tuple(snapshot)[:2] == prov_stamp:
         existing = {r["path"]: (r["mtime_ns"], r["size"]) for r in db.execute(
             "SELECT path, mtime_ns, size FROM files WHERE root_key=?", (root,))}
@@ -233,7 +248,8 @@ def _sync(db, directory, recursive=True):
             else:
                 base = json.loads(source[0])
             slug = base.get("slug") or path.stem
-            prov = provenance.get(path.stem.lower()) or provenance.get(slug.lower()) or {}
+            receipts = matched_provenance(provenance, path, base)
+            prov = receipts[0] if receipts else {}
             title = str(prov.get("title") or base.get("title") or base.get("heading") or slug.replace("-", " "))
             doi = clean_doi(prov.get("doi") or base.get("doi")).lower()
             year = re.search(r"\b(?:19|20)\d\d\b", str(prov.get("year") or base.get("year") or slug))
@@ -255,8 +271,9 @@ def _sync(db, directory, recursive=True):
             elif rowid is not None:
                 db.execute("UPDATE docs_fts SET title=? WHERE rowid=? AND title<>?",
                            (_expand(title), rowid, _expand(title)))
-            db.execute("INSERT OR REPLACE INTO sources VALUES (?,?,?,?)",
-                       (root, key, json.dumps(base, ensure_ascii=False), rowid))
+            db.execute("INSERT OR REPLACE INTO sources VALUES (?,?,?,?,?)",
+                       (root, key, json.dumps(base, ensure_ascii=False), rowid,
+                        is_scholarly_source(base, *receipts)))
         for key in old:
             db.execute("DELETE FROM docs_fts WHERE rowid=(SELECT fts_rowid FROM sources WHERE root_key=? AND path=?)", (root, key))
             db.execute("DELETE FROM sources WHERE root_key=? AND path=?", (root, key))
