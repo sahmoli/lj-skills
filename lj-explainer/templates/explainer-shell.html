@@ -1,0 +1,1096 @@
+<!doctype html>
+<html lang="__EX_LANG__" data-explainer-mode="__EX_MODE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__EX_TITLE__</title>
+<style>
+  :root {
+    --ex-bg: #FBF9F6;
+    --ex-surface: #F2EEE7;
+    --ex-border: #D9D1C4;
+    --ex-ink: #1F1D1A;
+    --ex-muted: #5C554C;
+    --ex-accent: #9E4A24;
+    --ex-c1: #0072B2;
+    --ex-c2: #D55E00;
+    --ex-c3: #009E73;
+    --ex-c4: #CC79A7;
+    --ex-c5: #56B4E9;
+    --ex-c6: #E69F00;
+    --ex-font-sans: system-ui, -apple-system, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --ex-font-serif: Georgia, "Times New Roman", "Noto Serif SC", "Songti SC", serif;
+    --ex-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace;
+  }
+  /* __EX_BRAND_CSS__ */
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--ex-bg);
+    color: var(--ex-ink);
+    font-family: var(--ex-font-sans);
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  .ex-app {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 16px 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ex-banner {
+    display: none;
+    padding: 8px 12px;
+    background: #F6E6D4;
+    color: #5C2B10;
+    border: 1px solid #C89B73;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .ex-banner.visible { display: block; }
+  .ex-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    border-bottom: 1px solid var(--ex-border);
+    padding-bottom: 8px;
+  }
+  .ex-title {
+    margin: 0;
+    font-family: var(--ex-font-serif);
+    font-size: clamp(18px, 2vw, 24px);
+    font-weight: 400;
+  }
+  .ex-mode-tag {
+    font-family: var(--ex-font-mono);
+    font-size: 12px;
+    color: var(--ex-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+  #capture-frame {
+    display: flex;
+    flex-direction: column;
+    background: var(--ex-bg);
+  }
+  .ex-stage-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: var(--ex-bg);
+    border: 1px solid var(--ex-border);
+    overflow: hidden;
+  }
+  #master-stage {
+    width: 100%;
+    height: 100%;
+    display: block;
+    font-family: var(--ex-font-sans);
+  }
+  #master-stage text { font-synthesis: none; }
+  .ex-caption-dock {
+    min-height: 58px;
+    padding: 10px 14px;
+    font-size: 16px;
+    line-height: 1.48;
+    color: var(--ex-ink);
+    background: var(--ex-bg);
+    border: 1px solid var(--ex-border);
+    border-top: 0;
+  }
+  .ex-caption-footer {
+    margin-top: 4px;
+    font-size: 13px;
+    color: var(--ex-muted);
+    font-family: var(--ex-font-mono);
+  }
+  .ex-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+  }
+  .ex-btn {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--ex-font-sans);
+    background: var(--ex-surface);
+    color: var(--ex-ink);
+    border: 1px solid var(--ex-border);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ex-btn:hover { border-color: var(--ex-ink); }
+  .ex-btn:focus-visible, .ex-beat-pill:focus-visible { outline: 2px solid var(--ex-accent); outline-offset: 2px; }
+  .ex-scrub {
+    flex: 1 1 auto;
+    min-width: 100px;
+    accent-color: var(--ex-accent);
+  }
+  .ex-time {
+    font-family: var(--ex-font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    color: var(--ex-muted);
+    min-width: 92px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .ex-workbench {
+    background: var(--ex-surface);
+    border: 1px solid var(--ex-border);
+    padding: 12px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+  }
+  .ex-workbench.collapsed { display: none; }
+  .ex-param {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .ex-param output {
+    font-family: var(--ex-font-mono);
+    font-variant-numeric: tabular-nums;
+    min-width: 44px;
+    color: var(--ex-ink);
+  }
+  .ex-beat-strip {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .ex-beat-pill {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--ex-font-mono);
+    background: var(--ex-bg);
+    color: var(--ex-muted);
+    border: 1px solid var(--ex-border);
+    cursor: pointer;
+  }
+  .ex-beat-pill.active {
+    color: var(--ex-bg);
+    background: var(--ex-accent);
+    border-color: var(--ex-accent);
+  }
+  .ex-brand-badge {
+    display: none;
+    position: absolute;
+    right: 10px;
+    bottom: 6px;
+    font-size: 12px;
+    color: var(--ex-muted);
+    font-family: var(--ex-font-mono);
+    pointer-events: none;
+  }
+  .ex-help-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(31, 29, 26, 0.45);
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+  }
+  .ex-help-modal.open { display: flex; }
+  .ex-help-card {
+    background: var(--ex-bg);
+    border: 1px solid var(--ex-border);
+    padding: 20px 24px;
+    max-width: 420px;
+    width: calc(100% - 32px);
+    font-size: 14px;
+    line-height: 1.7;
+  }
+  .ex-help-card kbd {
+    display: inline-block;
+    padding: 1px 6px;
+    border: 1px solid var(--ex-border);
+    font-family: var(--ex-font-mono);
+    font-size: 12px;
+    margin-right: 4px;
+  }
+  /* Deterministic 1600x900 capture layout: fits stage + caption dock cleanly inside viewport */
+  html[data-capture="1"], html[data-capture="1"] body {
+    width: 1600px;
+    height: 900px;
+    overflow: hidden;
+  }
+  html[data-capture="1"] .ex-app {
+    max-width: 1600px;
+    width: 1600px;
+    height: 900px;
+    padding: 0;
+    gap: 0;
+  }
+  html[data-capture="1"] .ex-header,
+  html[data-capture="1"] .ex-controls,
+  html[data-capture="1"] .ex-beat-strip,
+  html[data-capture="1"] .ex-workbench,
+  html[data-capture="1"] .ex-help-modal {
+    display: none !important;
+  }
+  html[data-capture="1"] #capture-frame {
+    width: 1600px;
+    height: 900px;
+    display: flex;
+    flex-direction: column;
+  }
+  html[data-capture="1"] .ex-stage-wrap {
+    flex: 1 1 auto;
+    aspect-ratio: auto;
+    height: 790px;
+    border: 0;
+  }
+  html[data-capture="1"] .ex-caption-dock {
+    height: 110px;
+    min-height: 110px;
+    padding: 14px 48px;
+    font-size: 22px;
+    line-height: 1.4;
+    border: 0;
+    border-top: 1px solid var(--ex-border);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  html[data-capture="1"] .ex-caption-footer { font-size: 16px; }
+  @media (max-width: 640px) {
+    .ex-app { padding: 10px 12px 18px; }
+    .ex-caption-dock { font-size: 14px; min-height: 64px; padding: 8px 10px; }
+    .ex-controls { gap: 6px; flex-wrap: wrap; }
+    .ex-scrub { order: -1; flex: 1 1 100%; min-width: 0; }
+    .ex-btn { height: 28px; padding: 0 9px; font-size: 12px; }
+    .ex-time { min-width: 72px; font-size: 12px; margin-left: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<main class="ex-app">
+  <div id="ex-unverified-banner" class="ex-banner" role="alert">
+    STUDY SKETCH — SOURCE NOT FULLY VERIFIED (inspect original paper before trusting conclusions)
+  </div>
+  <div id="ex-unverified-num-banner" class="ex-banner" role="alert">
+    STUDY NOTE — CONTAINS UNVERIFIED QUANTITIES (marked in manifest ledger; verify against source before citing)
+  </div>
+
+  <header class="ex-header">
+    <h1 class="ex-title" id="ex-title">__EX_TITLE__</h1>
+    <span class="ex-mode-tag" id="ex-mode-tag">__EX_MODE__</span>
+  </header>
+
+  <div id="capture-frame">
+    <div id="ex-demo-banner" class="ex-banner" role="status">
+      DEMO STAGE — SYNTHETIC ILLUSTRATIVE DATA (not from a scientific paper)
+    </div>
+    <section class="ex-stage-wrap" aria-label="Explainer animation stage">
+      <svg id="master-stage" viewBox="0 0 1600 900" role="img" aria-labelledby="ex-title">
+        <g id="layer-bg"></g>
+        <g id="layer-entities"></g>
+        <g id="layer-annotations" data-text-layer="true"></g>
+        <g id="layer-legend" data-text-layer="true"></g>
+        <g id="layer-titles" data-text-layer="true"></g>
+      </svg>
+      <div id="ex-brand-badge" class="ex-brand-badge" data-has-badge="__EX_HAS_BADGE__">__EX_BRAND_BADGE__</div>
+    </section>
+
+    <section class="ex-caption-dock" id="domCap" aria-live="polite" data-text-layer="true">
+      <div id="cap-text"></div>
+      <div class="ex-caption-footer" id="cap-footer"></div>
+    </section>
+  </div>
+
+  <nav class="ex-controls" aria-label="Timeline controls">
+    <button type="button" class="ex-btn" id="btn-prev" aria-label="Previous beat">Prev</button>
+    <button type="button" class="ex-btn" id="btn-play" aria-label="Play or pause">Play</button>
+    <button type="button" class="ex-btn" id="btn-next" aria-label="Next beat">Next</button>
+    <input type="range" class="ex-scrub" id="ex-scrub" min="0" max="1" step="0.01" value="0" aria-label="Timeline scrubber">
+    <span class="ex-time" id="ex-time">0:00 / 0:00</span>
+    <button type="button" class="ex-btn" id="btn-reset" aria-label="Reset parameters">Reset</button>
+    <button type="button" class="ex-btn" id="btn-help" aria-label="Keyboard shortcuts">?</button>
+  </nav>
+
+  <div class="ex-beat-strip" id="ex-beat-strip" role="tablist" aria-label="Beats"></div>
+
+  <section class="ex-workbench" id="ex-workbench" aria-label="Interactive parameters"></section>
+
+  <div class="ex-help-modal" id="ex-help-modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+    <div class="ex-help-card">
+      <strong>Keyboard Shortcuts</strong>
+      <p><kbd>Space</kbd> Play / pause &nbsp; <kbd>←</kbd><kbd>→</kbd> Previous / next beat<br>
+      <kbd>Home</kbd><kbd>End</kbd> First / last beat &nbsp; <kbd>R</kbd> Replay from start<br>
+      <kbd>1</kbd>–<kbd>9</kbd> Jump to beat &nbsp; <kbd>?</kbd> / <kbd>Esc</kbd> Toggle help</p>
+      <button type="button" class="ex-btn" id="btn-help-close">Close</button>
+    </div>
+  </div>
+</main>
+
+<script type="application/json" id="explainer-manifest">__EX_MANIFEST_JSON__</script>
+
+<script>
+(() => {
+  "use strict";
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const DEMO_MODE = __EX_DEMO_FLAG__;
+  const manifest = Object.freeze(JSON.parse(document.getElementById("explainer-manifest").textContent));
+
+  /* ---------------- Pure Math, Easing & Color Helpers ---------------- */
+  const clamp = (v, lo, hi) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo);
+  const clamp01 = (v) => clamp(v, 0, 1);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+  const easeStage = (t) => {
+    const x = clamp01(t);
+    return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  };
+  const phase = (p, start, end, fn = easeStage) => {
+    if (!Number.isFinite(p) || end <= start) return p >= end ? 1 : 0;
+    return fn(clamp01((p - start) / (end - start)));
+  };
+
+  let _clipSeq = 0;
+  function nextClipId(prefix) {
+    _clipSeq += 1;
+    return `ex-clip-${String(prefix).replace(/[^A-Za-z0-9_-]/g, "")}-${_clipSeq}`;
+  }
+
+  function el(tag, attrs = {}, parent = null) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined) continue;
+      if (k === "href" || k === "xlink:href" || k === "src") {
+        const sv = String(v).trim();
+        if (/^(?:javascript:|https?:|\/\/)/i.test(sv)) continue;
+      }
+      node.setAttribute(k, String(v));
+    }
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+
+  function _relLum(r, g, b) {
+    const ch = (c) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+  }
+
+  function _hexToRgb(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  /* ---------------- Six Built-In Domain & Craft Primitives ---------------- */
+  const ExStage = {
+    clamp, clamp01, lerp, easeOutCubic, easeStage, phase, el,
+
+    /**
+     * Automatic WCAG ink deepening (PaperMotion heritage):
+     * Deepens any text color along its hue family toward dark ink until contrast vs bgHex >= targetRatio.
+     */
+    legible(colorHex, bgHex = "#FBF9F6", targetRatio = 7.0) {
+      const fg = _hexToRgb(colorHex);
+      const bg = _hexToRgb(bgHex);
+      if (!fg || !bg) return colorHex;
+      const lb = _relLum(bg[0], bg[1], bg[2]);
+      const cr = (r, g, b) => {
+        const l = _relLum(r, g, b);
+        return (Math.max(l, lb) + 0.05) / (Math.min(l, lb) + 0.05);
+      };
+      if (cr(fg[0], fg[1], fg[2]) >= targetRatio) return colorHex;
+      const target = lb > 0.5 ? [30, 26, 23] : [251, 249, 246];
+      let [r, g, b] = fg;
+      for (let step = 1; step <= 40 && cr(r, g, b) < targetRatio; step++) {
+        const f = step / 40;
+        r = Math.round(fg[0] + (target[0] - fg[0]) * f);
+        g = Math.round(fg[1] + (target[1] - fg[1]) * f);
+        b = Math.round(fg[2] + (target[2] - fg[2]) * f);
+      }
+      return "#" + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
+    },
+
+    bodyLengthScale(headBodyMeters, A = 80, exp = 0.6, minL = 22) {
+      const hb = Number(headBodyMeters);
+      if (!Number.isFinite(exp) || exp <= 0) throw new Error("bodyLengthScale requires positive exponent");
+      if (!Number.isFinite(hb) || hb <= 0) return minL;
+      // Strictly monotonic soft floor so tiny organisms remain ordered (2 cm < 10 cm)
+      return Math.max(minL + hb * 2.0, A * Math.pow(hb, exp));
+    },
+
+    /**
+     * Motivated logarithmic camera zoom/pan (ENV204 / van Wijk & Nuij 2003 heritage):
+     * Handles pure pan (k0 === k1) without 0/0 NaN; returns SVG transform string.
+     */
+    logCamera(W, H, fromCam, toCam, p) {
+      const [cx0, cy0, k0] = fromCam, [cx1, cy1, k1] = toCam;
+      if (![cx0, cy0, k0, cx1, cy1, k1].every(Number.isFinite) || k0 <= 0 || k1 <= 0) {
+        throw new Error("logCamera requires finite coordinates and positive zoom scales");
+      }
+      const e = easeStage(clamp01(p));
+      const sameScale = Math.abs(Math.log(k1) - Math.log(k0)) < 1e-6;
+      const k = sameScale ? k0 : Math.exp(lerp(Math.log(k0), Math.log(k1), e));
+      const g = sameScale ? e : ((1 / k0) - (1 / k)) / ((1 / k0) - (1 / k1));
+      const cx = lerp(cx0, cx1, g);
+      const cy = lerp(cy0, cy1, g);
+      return `translate(${(W / 2 - cx * k).toFixed(2)},${(H / 2 - cy * k).toFixed(2)}) scale(${k.toFixed(5)})`;
+    },
+
+    /**
+     * 1. domainAxisStage: validates non-degenerate finite domains & ticks,
+     *    tethers annotations mathematically to domain coordinates inside plot bounds.
+     */
+    domainAxisStage(parent, cfg) {
+      const x = Number(cfg.x ?? 140), y = Number(cfg.y ?? 150);
+      const w = Math.max(40, Number(cfg.w ?? 860)), h = Math.max(40, Number(cfg.h ?? 520));
+      const x0 = Number(cfg.xDomain?.[0]), x1 = Number(cfg.xDomain?.[1]);
+      const y0 = Number(cfg.yDomain?.[0]), y1 = Number(cfg.yDomain?.[1]);
+      if (![x0, x1, y0, y1].every(Number.isFinite) || x1 === x0 || y1 === y0) {
+        throw new Error("domainAxisStage requires finite non-degenerate xDomain and yDomain");
+      }
+      const ticks = Math.max(1, Math.min(20, Math.floor(Number(cfg.ticks ?? 4))));
+      const entityId = cfg.entityId || "axis-stage";
+      const g = el("g", { "data-entity": entityId }, parent);
+      const sx = (v) => x + ((Number(v) - x0) / (x1 - x0)) * w;
+      const sy = (v) => y + h - ((Number(v) - y0) / (y1 - y0)) * h;
+
+      el("line", { x1: x, y1: y + h, x2: x + w, y2: y + h, stroke: "#4A443C", "stroke-width": 2 }, g);
+      el("line", { x1: x, y1: y, x2: x, y2: y + h, stroke: "#4A443C", "stroke-width": 2 }, g);
+
+      for (let i = 0; i <= ticks; i++) {
+        const xv = lerp(x0, x1, i / ticks);
+        const px = sx(xv);
+        el("line", { x1: px, y1: y + h, x2: px, y2: y + h + 8, stroke: "#4A443C", "stroke-width": 1.5 }, g);
+        const xt = el("text", { x: px, y: y + h + 32, "text-anchor": "middle", "font-size": 22, fill: "#4A443C", "data-tick": "1" }, g);
+        xt.textContent = Number.isInteger(xv) ? String(xv) : xv.toFixed(1);
+
+        const yv = lerp(y0, y1, i / ticks);
+        const py = sy(yv);
+        el("line", { x1: x - 8, y1: py, x2: x, y2: py, stroke: "#4A443C", "stroke-width": 1.5 }, g);
+        el("line", { x1: x, y1: py, x2: x + w, y2: py, stroke: "#E6DFD3", "stroke-width": 1 }, g);
+        const yt = el("text", { x: x - 16, y: py + 7, "text-anchor": "end", "font-size": 22, fill: "#4A443C", "data-tick": "1" }, g);
+        yt.textContent = Number.isInteger(yv) ? String(yv) : yv.toFixed(1);
+      }
+
+      if (cfg.xLabel) {
+        const t = el("text", { x: x + w / 2, y: y + h + 68, "text-anchor": "middle", "font-size": 24, fill: "#1F1D1A" }, g);
+        t.textContent = cfg.xLabel;
+      }
+      if (cfg.yLabel) {
+        const t = el("text", {
+          x: x - 78, y: y + h / 2, "text-anchor": "middle", "font-size": 24, fill: "#1F1D1A",
+          transform: `rotate(-90 ${x - 78} ${y + h / 2})`
+        }, g);
+        t.textContent = cfg.yLabel;
+      }
+
+      return {
+        group: g,
+        sx,
+        sy,
+        attachAnnotationToDomain(annLayer, xVal, yVal, label, opts = {}) {
+          const ax = clamp(sx(xVal), x, x + w);
+          const ay = clamp(sy(yVal), y, y + h);
+          const dx = Number(opts.dx ?? 28);
+          const dy = Number(opts.dy ?? -32);
+          const estW = Math.max(60, String(label).length * 14);
+          let anchor = dx >= 0 ? "start" : "end";
+          let lx = ax + dx;
+          if (anchor === "start" && lx + estW > x + w - 8) { anchor = "end"; lx = ax - Math.abs(dx); }
+          if (anchor === "end" && lx - estW < x + 8) { anchor = "start"; lx = ax + Math.abs(dx); }
+          lx = clamp(lx, x + 16, x + w - 16);
+          const ly = clamp(ay + dy, y + 28, y + h - 18);
+          const color = ExStage.legible(opts.color || "#1F1D1A");
+          const ag = el("g", {
+            "data-entity": opts.entityId || "domain-note",
+            "data-domain-x": xVal,
+            "data-domain-y": yVal,
+            opacity: clamp01(opts.opacity ?? 1)
+          }, annLayer);
+          el("circle", { cx: ax, cy: ay, r: 6, fill: color }, ag);
+          el("line", { x1: ax, y1: ay, x2: lx, y2: ly, stroke: color, "stroke-width": 1.6 }, ag);
+          const txt = el("text", { x: lx + (anchor === "start" ? 6 : -6), y: ly + 7, "text-anchor": anchor, "font-size": 23, fill: color }, ag);
+          txt.textContent = label;
+          return ag;
+        }
+      };
+    },
+
+    /**
+     * 2. dotCohort: finite/non-negative validated unit array with unique clipPath IDs
+     *    and visible tiny-fraction indicator so positive decimals never vanish silently.
+     */
+    dotCohort(parent, cfg) {
+      const { x, y, cols = 10, size = 28, gap = 10, color = "#0072B2", entityId = "cohort", label = "", maxUnits = 200 } = cfg;
+      const isValidRaw = cfg.value !== null && cfg.value !== undefined && cfg.value !== "" && typeof cfg.value !== "boolean";
+      const rawVal = isValidRaw ? Number(cfg.value) : NaN;
+      const g = el("g", { "data-entity": entityId, "data-value": Number.isFinite(rawVal) ? rawVal : "invalid" }, parent);
+      if (!Number.isFinite(rawVal) || rawVal < 0) {
+        const t = el("text", { x, y: y + 22, "font-size": 22, fill: "#5C554C" }, g);
+        t.textContent = label ? `${label}: missing data` : "Missing data";
+        return g;
+      }
+      if (rawVal > maxUnits) {
+        throw new Error(`dotCohort(${entityId}): value ${rawVal} exceeds maxUnits=${maxUnits}; rescale unit size explicitly`);
+      }
+      const defs = el("defs", {}, g);
+      const fullCount = Math.floor(rawVal);
+      const frac = rawVal - fullCount;
+      const hasFrac = frac > 0;
+      const total = fullCount + (hasFrac ? 1 : 0);
+
+      for (let i = 0; i < total; i++) {
+        const col = i % Math.max(1, cols);
+        const row = Math.floor(i / Math.max(1, cols));
+        const rx = x + col * (size + gap);
+        const ry = y + row * (size + gap);
+        if (i < fullCount) {
+          el("rect", { x: rx, y: ry, width: size, height: size, rx: 4, fill: color }, g);
+        } else {
+          const cid = nextClipId(entityId);
+          const cp = el("clipPath", { id: cid }, defs);
+          el("rect", { x: rx, y: ry, width: size * frac, height: size }, cp);
+          el("rect", { x: rx, y: ry, width: size, height: size, rx: 4, fill: "#E6DFD3", stroke: color, "stroke-width": 1.2 }, g);
+          el("rect", { x: rx, y: ry, width: size, height: size, rx: 4, fill: color, "clip-path": `url(#${cid})` }, g);
+          if (frac <= 0.02) {
+            const note = el("text", { x: rx + size + 8, y: ry + size * 0.75, "font-size": 22, fill: "#5C554C" }, g);
+            note.textContent = `(${(frac * 100).toFixed(2)}% unit)`;
+          }
+        }
+      }
+      if (label) {
+        const t = el("text", { x, y: y - 14, "font-size": 23, fill: "#1F1D1A" }, g);
+        t.textContent = label;
+      }
+      return g;
+    },
+
+    dataSeries(parent, axis, cfg) {
+      const { points = [], color = "#0072B2", strokeWidth = 4, dash = "", entityId = "series", progress = 1, sourceType = "observed", band = null } = cfg;
+      const g = el("g", { "data-entity": entityId, "data-source": sourceType }, parent);
+      const validPts = Array.isArray(points) ? points.filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])) : [];
+      if (!validPts.length) {
+        const empty = el("text", { x: 200, y: 220, "font-size": 22, fill: "#5C554C" }, g);
+        empty.textContent = "No observed data for this series";
+        return g;
+      }
+      if (band !== null) {
+        if (!Array.isArray(band) || band.length !== validPts.length || !band.every((b) => Array.isArray(b) && b.length >= 2 && Number.isFinite(b[0]) && Number.isFinite(b[1]))) {
+          throw new Error(`dataSeries(${entityId}): band must match points length with finite [lo, hi] pairs`);
+        }
+      }
+
+      const pClamped = clamp01(progress);
+      const xs = validPts.map((p) => axis.sx(p[0]));
+      const ys = validPts.map((p) => axis.sy(p[1]));
+      if (band) {
+        for (const [lo, hi] of band) {
+          ys.push(axis.sy(lo), axis.sy(hi));
+        }
+      }
+      const minX = Math.min(...xs) - 12, maxX = Math.max(...xs) + 12;
+      const minY = Math.min(...ys) - 24, maxY = Math.max(...ys) + 24;
+      const cid = nextClipId(entityId);
+      const defs = el("defs", {}, g);
+      const cp = el("clipPath", { id: cid }, defs);
+      el("rect", { x: minX, y: minY, width: Math.max(0, (maxX - minX) * pClamped), height: Math.max(40, maxY - minY) }, cp);
+
+      const clipped = el("g", { "clip-path": `url(#${cid})` }, g);
+      if (band !== null) {
+        const upper = validPts.map((p, i) => `${i === 0 ? "M" : "L"}${axis.sx(p[0]).toFixed(1)},${axis.sy(band[i][1]).toFixed(1)}`).join(" ");
+        const lower = [...validPts].reverse().map((p, i) => {
+          const idx = validPts.length - 1 - i;
+          return `L${axis.sx(p[0]).toFixed(1)},${axis.sy(band[idx][0]).toFixed(1)}`;
+        }).join(" ");
+        el("path", { d: `${upper} ${lower} Z`, fill: color, opacity: 0.16 }, clipped);
+      }
+
+      const d = validPts.map((p, i) => `${i === 0 ? "M" : "L"}${axis.sx(p[0]).toFixed(1)},${axis.sy(p[1]).toFixed(1)}`).join(" ");
+      const strokeDash = dash || (sourceType === "model_estimate" ? "10 8" : (sourceType === "counterfactual" ? "4 6" : ""));
+      el("path", { d, fill: "none", stroke: color, "stroke-width": strokeWidth, ...(strokeDash ? { "stroke-dasharray": strokeDash } : {}) }, clipped);
+      for (const [xv, yv] of validPts) {
+        el("circle", { cx: axis.sx(xv), cy: axis.sy(yv), r: 6.5, fill: color }, clipped);
+      }
+      return g;
+    },
+
+    conservedFlow(parent, cfg) {
+      const { x1, y1, x2, y2, value, scale = 1.0, color = "#009E73", entityId = "flow", u = 0, label = "" } = cfg;
+      const isValidRaw = value !== null && value !== undefined && value !== "" && typeof value !== "boolean";
+      const numVal = isValidRaw ? Number(value) : NaN;
+      const g = el("g", { "data-entity": entityId, "data-value": Number.isFinite(numVal) ? numVal : "missing" }, parent);
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      if (!Number.isFinite(numVal) || numVal < 0) {
+        const t = el("text", { x: mx, y: my, "text-anchor": "middle", "font-size": 22, fill: "#5C554C" }, g);
+        t.textContent = label ? `${label}: missing` : "Missing flow";
+        return g;
+      }
+      const d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+      if (numVal === 0) {
+        el("path", { d, fill: "none", stroke: "#8C8378", "stroke-width": 2, "stroke-dasharray": "6 6" }, g);
+        const t = el("text", { x: mx, y: my - 16, "text-anchor": "middle", "font-size": 22, fill: "#5C554C" }, g);
+        t.textContent = label ? `${label} (0)` : "Zero flow";
+        return g;
+      }
+      const width = numVal * Math.max(0.01, Number(scale));
+      el("path", { d, fill: "none", stroke: color, "stroke-width": width, opacity: 0.28 }, g);
+      el("path", { d, fill: "none", stroke: color, "stroke-width": Math.min(3, Math.max(1, width * 0.25)) }, g);
+      const dots = 4;
+      for (let i = 0; i < dots; i++) {
+        const t = ((u * 0.65 + i / dots) % 1 + 1) % 1;
+        const inv = 1 - t;
+        const px = inv * inv * inv * x1 + 3 * inv * inv * t * mx + 3 * inv * t * t * mx + t * t * t * x2;
+        const py = inv * inv * inv * y1 + 3 * inv * inv * t * y1 + 3 * inv * t * t * y2 + t * t * t * y2;
+        el("circle", { cx: px, cy: py, r: Math.max(3, Math.min(8, width * 0.28)), fill: color }, g);
+      }
+      if (label) {
+        const txt = el("text", { x: mx, y: my - Math.max(18, width * 0.6 + 10), "text-anchor": "middle", "font-size": 22, fill: "#1F1D1A" }, g);
+        txt.textContent = label;
+      }
+      return g;
+    }
+  };
+
+  /* ---------------- Beat Timeline & Boundary Convention ---------------- */
+  const beats = Array.isArray(manifest.beats) ? manifest.beats : [];
+  const beatStarts = [];
+  let totalDuration = 0;
+  for (const b of beats) {
+    const rawDur = Number(b.durationSec || Math.max(Number(b.minHoldSec || 4.0), Number(b.audioDurSec || 0) + 0.35));
+    const dur = Number.isFinite(rawDur) && rawDur >= 2.8 ? rawDur : 4.0;
+    beatStarts.push({ start: totalDuration, end: totalDuration + dur, settledT: totalDuration + dur - 0.001, dur });
+    totalDuration += dur;
+  }
+
+  function tToBeatU(tSec) {
+    if (!beats.length) return 0;
+    const t = clamp(Number(tSec), 0, Math.max(0.001, totalDuration));
+    for (let i = 0; i < beatStarts.length; i++) {
+      const { start, end, dur } = beatStarts[i];
+      if (t < end || i === beatStarts.length - 1) {
+        return i + clamp01((t - start) / dur);
+      }
+    }
+    return beats.length - 0.0001;
+  }
+
+  function beatUToT(u) {
+    if (!beats.length || !Number.isFinite(Number(u))) return 0;
+    const clampedU = clamp(Number(u), 0, Math.max(0, beats.length - 0.0001));
+    const idx = Math.floor(clampedU);
+    const frac = clamp01(clampedU - idx);
+    const { start, dur } = beatStarts[idx];
+    return start + frac * dur;
+  }
+
+  /* ---------------- Typed Immutable Parameter State ---------------- */
+  const paramDefs = new Map();
+  const defaultParams = {};
+  for (const p of manifest.params || []) {
+    paramDefs.set(p.key, p);
+    defaultParams[p.key] = p.default;
+  }
+  let params = { ...defaultParams };
+
+  function coerceParamValue(def, value) {
+    if (def.type === "toggle") return Boolean(value);
+    if (def.type === "range") {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return def.default;
+      return clamp(n, Number(def.min ?? -Infinity), Number(def.max ?? Infinity));
+    }
+    if (def.type === "select") {
+      for (const opt of def.options || []) {
+        const ov = (opt && typeof opt === "object" && "value" in opt) ? opt.value : opt;
+        if (ov === value || String(ov) === String(value)) return ov;
+      }
+      return def.default;
+    }
+    return def.default;
+  }
+
+  const mqlReduce = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  let reducedMotion = Boolean(mqlReduce && mqlReduce.matches);
+  const qaMode = new URLSearchParams(location.search).has("qa");
+
+  const layers = {
+    bg: document.getElementById("layer-bg"),
+    entities: document.getElementById("layer-entities"),
+    annotations: document.getElementById("layer-annotations"),
+    legend: document.getElementById("layer-legend"),
+    titles: document.getElementById("layer-titles")
+  };
+  const svg = document.getElementById("master-stage");
+  const capText = document.getElementById("cap-text");
+  const capFooter = document.getElementById("cap-footer");
+  const domCap = document.getElementById("domCap");
+  const scrub = document.getElementById("ex-scrub");
+  const timeEl = document.getElementById("ex-time");
+  const playBtn = document.getElementById("btn-play");
+  const beatStrip = document.getElementById("ex-beat-strip");
+  const workbench = document.getElementById("ex-workbench");
+  const helpModal = document.getElementById("ex-help-modal");
+
+  if (!manifest.source || !manifest.source.full_text_verified) {
+    document.getElementById("ex-unverified-banner").classList.add("visible");
+  }
+  if ((manifest.numbers || []).some((n) => n.status === "unverified")) {
+    document.getElementById("ex-unverified-num-banner").classList.add("visible");
+  }
+  if (DEMO_MODE) {
+    document.getElementById("ex-demo-banner").classList.add("visible");
+  }
+  const badgeEl = document.getElementById("ex-brand-badge");
+  if (badgeEl && badgeEl.dataset.hasBadge === "1") {
+    badgeEl.style.display = "block";
+  }
+  if (manifest.mode === "film" && !(manifest.params || []).length) {
+    workbench.classList.add("collapsed");
+  }
+
+  scrub.max = String(totalDuration.toFixed(3));
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  /* ---------------- Injected Scene Hooks ---------------- */
+  /* __EX_SCENE_JS__ */
+  if (DEMO_MODE) {
+    if (typeof window.__EX_COMPUTE_STATE__ !== "function") {
+      window.__EX_COMPUTE_STATE__ = (u, curParams) => {
+        const idx = clamp(Math.floor(u), 0, Math.max(0, beats.length - 1));
+        return { beatIndex: idx, p: clamp01(u - idx), u, params: curParams };
+      };
+    }
+    if (typeof window.__EX_RENDER_STAGE__ !== "function") {
+      window.__EX_RENDER_STAGE__ = (state, lr, stage) => {
+        Object.values(lr).forEach((node) => { node.textContent = ""; });
+        const b = beats[state.beatIndex] || { title: manifest.title };
+        const titleNode = stage.el("text", { x: 64, y: 74, "font-size": 34, fill: "#1F1D1A", "data-beat-owner": state.beatIndex }, lr.titles);
+        titleNode.textContent = b.title;
+        const axis = stage.domainAxisStage(lr.entities, {
+          x: 150, y: 150, w: 1260, h: 560, xDomain: [0, 10], yDomain: [0, 10], xLabel: "Demo X", yLabel: "Demo Y"
+        });
+        stage.dataSeries(lr.entities, axis, {
+          entityId: "demo-series",
+          points: [[1, 2], [4, 3.8], [7, 6.2], [9, 7.6]],
+          progress: stage.phase(state.p, 0.1, 0.8),
+          color: "#0072B2"
+        });
+      };
+    }
+  }
+  if (typeof window.__EX_COMPUTE_STATE__ !== "function" || typeof window.__EX_RENDER_STAGE__ !== "function") {
+    throw new Error("lj-explainer requires both __EX_COMPUTE_STATE__ and __EX_RENDER_STAGE__ scene hooks (or explicit --demo)");
+  }
+
+  let lastCapBeat = -1;
+  function renderAtTime(tSec, forceSettledBeat = null) {
+    const t = clamp(Number(tSec), 0, totalDuration);
+    const frozenParams = Object.freeze({ ...params });
+    let u, idx, pOverride = null;
+    if (forceSettledBeat !== null && beats.length) {
+      idx = clamp(Number(forceSettledBeat), 0, beats.length - 1);
+      u = idx + 1.0;
+      pOverride = 1.0;
+    } else if (beats.length && t >= totalDuration - 1e-6) {
+      idx = beats.length - 1;
+      u = idx + 1.0;
+      pOverride = 1.0;
+    } else {
+      u = tToBeatU(t);
+      idx = clamp(Math.floor(u), 0, Math.max(0, beats.length - 1));
+    }
+    const rawState = window.__EX_COMPUTE_STATE__(pOverride !== null ? idx + 0.999999 : u, frozenParams, manifest);
+    const state = pOverride !== null ? Object.assign({}, rawState, { beatIndex: idx, p: 1.0, settled: true }) : rawState;
+    const finalIdx = clamp(Number(state.beatIndex ?? idx), 0, Math.max(0, beats.length - 1));
+    const b = beats[finalIdx] || { caption: "", footer: "" };
+    const slot = beatStarts[finalIdx] || { start: 0, dur: 0 };
+
+    window.__EX_RENDER_STAGE__(state, layers, ExStage, manifest);
+
+    if (finalIdx !== lastCapBeat) {
+      domCap.setAttribute("data-start", slot.start.toFixed(2));
+      domCap.setAttribute("data-duration", slot.dur.toFixed(2));
+      domCap.setAttribute("data-beat-index", String(finalIdx));
+      capText.textContent = b.caption || "";
+      capFooter.textContent = b.footer || "";
+      for (const pill of beatStrip.querySelectorAll(".ex-beat-pill")) {
+        const isAct = Number(pill.dataset.beat) === finalIdx;
+        pill.classList.toggle("active", isAct);
+        pill.setAttribute("aria-selected", String(isAct));
+        pill.setAttribute("tabindex", isAct ? "0" : "-1");
+      }
+      lastCapBeat = finalIdx;
+    }
+
+    scrub.value = String(t.toFixed(2));
+    timeEl.textContent = `${fmtTime(t)} / ${fmtTime(totalDuration)}`;
+    clock.t = t;
+    svg.setAttribute("data-current-t", t.toFixed(3));
+    svg.setAttribute("data-current-u", (pOverride !== null ? finalIdx + 1.0 : u).toFixed(4));
+  }
+
+  /* ---------------- Beat Tabs (Full Tablist Pattern) & Study Workbench ---------------- */
+  beats.forEach((b, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ex-beat-pill";
+    btn.dataset.beat = String(i);
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", i === 0 ? "true" : "false");
+    btn.setAttribute("tabindex", i === 0 ? "0" : "-1");
+    btn.textContent = `${i + 1}. ${b.title}`;
+    btn.addEventListener("click", () => {
+      pause();
+      if (reducedMotion) renderAtTime(beatStarts[i].settledT, i);
+      else renderAtTime(beatStarts[i].start);
+    });
+    btn.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const nextIdx = (i + (ev.key === "ArrowRight" ? 1 : -1) + beats.length) % beats.length;
+        const target = beatStrip.querySelector(`[data-beat="${nextIdx}"]`);
+        if (target) { target.focus(); target.click(); }
+      }
+    });
+    beatStrip.appendChild(btn);
+  });
+
+  function buildWorkbench() {
+    workbench.textContent = "";
+    for (const p of manifest.params || []) {
+      const wrap = document.createElement("label");
+      wrap.className = "ex-param";
+      const lbl = document.createElement("span");
+      lbl.textContent = p.label;
+      wrap.appendChild(lbl);
+
+      if (p.type === "toggle") {
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.dataset.paramKey = p.key;
+        input.checked = Boolean(params[p.key]);
+        input.addEventListener("change", () => window.__setParam(p.key, input.checked));
+        wrap.appendChild(input);
+      } else if (p.type === "select") {
+        const sel = document.createElement("select");
+        sel.dataset.paramKey = p.key;
+        (p.options || []).forEach((opt, oi) => {
+          const o = document.createElement("option");
+          const ov = (opt && typeof opt === "object" && "value" in opt) ? opt.value : opt;
+          const ol = (opt && typeof opt === "object" && "label" in opt) ? opt.label : ov;
+          o.value = String(oi);
+          o.textContent = String(ol);
+          if (ov === params[p.key]) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.addEventListener("change", () => {
+          const opt = (p.options || [])[Number(sel.value)];
+          const ov = (opt && typeof opt === "object" && "value" in opt) ? opt.value : opt;
+          window.__setParam(p.key, ov);
+        });
+        wrap.appendChild(sel);
+      } else {
+        const input = document.createElement("input");
+        input.type = "range";
+        input.dataset.paramKey = p.key;
+        input.min = String(p.min ?? 0);
+        input.max = String(p.max ?? 1);
+        input.step = String(p.step ?? 0.01);
+        input.value = String(params[p.key]);
+        const out = document.createElement("output");
+        out.textContent = Number(params[p.key]).toFixed(2);
+        input.addEventListener("input", () => {
+          const v = Number(input.value);
+          out.textContent = v.toFixed(2);
+          window.__setParam(p.key, v);
+        });
+        wrap.appendChild(input);
+        wrap.appendChild(out);
+      }
+      workbench.appendChild(wrap);
+    }
+  }
+  buildWorkbench();
+
+  /* ---------------- Playback Clock & Keyboard Navigation ---------------- */
+  const clock = { t: 0, playing: false, rafId: null, lastTs: 0 };
+
+  function tick(ts) {
+    if (!clock.playing) return;
+    const dt = clock.lastTs ? (ts - clock.lastTs) / 1000 : 0;
+    clock.lastTs = ts;
+    const next = clock.t + dt;
+    try {
+      if (next >= totalDuration) {
+        renderAtTime(beatStarts.length ? beatStarts[beatStarts.length - 1].settledT : 0);
+        pause();
+        return;
+      }
+      renderAtTime(next);
+      clock.rafId = requestAnimationFrame(tick);
+    } catch (err) {
+      pause();
+      throw err;
+    }
+  }
+  function play() {
+    if (clock.playing || !beats.length) return;
+    if (reducedMotion) {
+      // Under prefers-reduced-motion, Play/Space advances to next settled beat instead of continuous motion
+      jumpBeat(1);
+      return;
+    }
+    if (clock.t >= totalDuration - 0.01) clock.t = 0;
+    clock.playing = true;
+    clock.lastTs = 0;
+    playBtn.textContent = "Pause";
+    clock.rafId = requestAnimationFrame(tick);
+  }
+  function pause() {
+    clock.playing = false;
+    playBtn.textContent = "Play";
+    if (clock.rafId !== null) { cancelAnimationFrame(clock.rafId); clock.rafId = null; }
+  }
+  function jumpBeat(delta) {
+    if (!beats.length) return;
+    pause();
+    const cur = clamp(Math.floor(tToBeatU(clock.t)), 0, beats.length - 1);
+    const target = clamp(cur + delta, 0, beats.length - 1);
+    if (reducedMotion) renderAtTime(beatStarts[target].settledT, target);
+    else renderAtTime(beatStarts[target].start);
+  }
+
+  playBtn.addEventListener("click", () => (clock.playing ? pause() : play()));
+  scrub.addEventListener("input", () => { pause(); renderAtTime(Number(scrub.value)); });
+  document.getElementById("btn-prev").addEventListener("click", () => jumpBeat(-1));
+  document.getElementById("btn-next").addEventListener("click", () => jumpBeat(1));
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    pause();
+    params = { ...defaultParams };
+    buildWorkbench();
+    renderAtTime(clock.t);
+  });
+  document.getElementById("btn-help").addEventListener("click", () => helpModal.classList.toggle("open"));
+  document.getElementById("btn-help-close").addEventListener("click", () => helpModal.classList.remove("open"));
+  window.addEventListener("keydown", (ev) => {
+    if (ev.target && /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
+    if (ev.key === " ") { ev.preventDefault(); clock.playing ? pause() : play(); }
+    else if (ev.key === "ArrowRight") { ev.preventDefault(); jumpBeat(1); }
+    else if (ev.key === "ArrowLeft") { ev.preventDefault(); jumpBeat(-1); }
+    else if (ev.key === "Home" && beats.length) { ev.preventDefault(); pause(); if (reducedMotion) renderAtTime(beatStarts[0].settledT, 0); else renderAtTime(0); }
+    else if (ev.key === "End" && beats.length) { ev.preventDefault(); pause(); renderAtTime(totalDuration, beats.length - 1); }
+    else if (ev.key === "r" || ev.key === "R") { pause(); if (reducedMotion) renderAtTime(beatStarts[0] ? beatStarts[0].settledT : 0, 0); else { renderAtTime(0); play(); } }
+    else if (ev.key === "?") { helpModal.classList.toggle("open"); }
+    else if (ev.key === "Escape") { helpModal.classList.remove("open"); }
+    else if (/^[1-9]$/.test(ev.key)) {
+      const idx = Number(ev.key) - 1;
+      if (idx < beats.length) {
+        pause();
+        if (reducedMotion) renderAtTime(beatStarts[idx].settledT, idx);
+        else renderAtTime(beatStarts[idx].start);
+      }
+    }
+  });
+  if (mqlReduce && typeof mqlReduce.addEventListener === "function") {
+    mqlReduce.addEventListener("change", (ev) => {
+      reducedMotion = ev.matches;
+      if (reducedMotion) {
+        pause();
+        const cur = clamp(Math.floor(tToBeatU(clock.t)), 0, Math.max(0, beats.length - 1));
+        if (beatStarts[cur]) renderAtTime(beatStarts[cur].settledT);
+      }
+    });
+  }
+
+  /* ---------------- External Deterministic Hooks ---------------- */
+  window.__seek = (tSec) => { pause(); renderAtTime(tSec); };
+  window.__seekBeatSettled = (beatIdx) => { pause(); const i = clamp(Number(beatIdx), 0, Math.max(0, beats.length - 1)); renderAtTime(beatStarts[i] ? beatStarts[i].settledT : 0, i); };
+  function syncWorkbenchControls() {
+    for (const p of manifest.params || []) {
+      const ctrl = workbench.querySelector(`[data-param-key="${CSS.escape(p.key)}"]`);
+      if (!ctrl) continue;
+      if (p.type === "toggle") ctrl.checked = Boolean(params[p.key]);
+      else if (p.type === "select") {
+        const idx = (p.options || []).findIndex((opt) => ((opt && typeof opt === "object" && "value" in opt) ? opt.value : opt) === params[p.key]);
+        if (idx >= 0) ctrl.value = String(idx);
+      } else {
+        ctrl.value = String(params[p.key]);
+        const out = ctrl.parentElement && ctrl.parentElement.querySelector("output");
+        if (out) out.textContent = Number(params[p.key]).toFixed(2);
+      }
+    }
+  }
+
+  window.__setParam = (key, value) => {
+    const def = paramDefs.get(key);
+    if (!def) throw new Error(`Unknown explainer parameter: ${key}`);
+    params[key] = coerceParamValue(def, value);
+    syncWorkbenchControls();
+    renderAtTime(clock.t);
+  };
+  window.__enterDeterministicCaptureMode = () => {
+    pause();
+    document.documentElement.setAttribute("data-capture", "1");
+    renderAtTime(clock.t);
+  };
+  window.__getMeta = () => ({
+    id: manifest.id,
+    mode: manifest.mode,
+    durationSec: totalDuration,
+    beats: beatStarts.map((s, i) => ({ index: i, id: beats[i].id, ...s })),
+    sourceSha256: "__EX_SOURCE_HASH__",
+    params: { ...params }
+  });
+  window.__exviz = { set: (tSec) => window.__seek(tSec) };
+
+  /* ---------------- Initial Render & Lightbox Ready Signal ---------------- */
+  const rawT = new URLSearchParams(location.search).get("t");
+  const initT = rawT !== null && rawT.trim() !== "" && Number.isFinite(Number(rawT)) ? Number(rawT) : null;
+  if (initT !== null) {
+    renderAtTime(initT);
+  } else if (reducedMotion || qaMode) {
+    renderAtTime(beatStarts[0] ? beatStarts[0].settledT : 0, 0);
+  } else {
+    renderAtTime(0);
+    if (manifest.mode === "film") play();
+  }
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage("jl:ready", location.origin);
+    }
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "id": "fixture-valid-threshold",
+  "title": "Resource threshold shifts population density",
+  "mode": "film",
+  "lang": "en",
+  "source": {
+    "title": "Synthetic Mesocosm Threshold Study",
+    "authors": ["A. Researcher", "B. Coauthor"],
+    "corresponding_authors": ["A. Researcher"],
+    "year": 2026,
+    "journal": "Journal of Synthetic Fixtures",
+    "source_text": "sample_paper.md",
+    "full_text_verified": true,
+    "source_figures": ["fig2.svg", "fig3b.svg"]
+  },
+  "third_party_assets": [
+    {
+      "asset": "fig2.svg",
+      "license": "CC-BY-4.0",
+      "attribution": "Synthetic Fixture Authors (2026)"
+    }
+  ],
+  "core_finding": "Species density drops from 44 to 18 individuals per tank when resource supply crosses the 1.8 mg/L threshold.",
+  "representation": {
+    "archetype": "axis-threshold",
+    "master_stage": "resource-axis-and-cohort",
+    "strip_text_summary": "A resource line crosses a threshold and a fractional unit cohort shrinks from high to low density."
+  },
+  "entities": [
+    { "id": "axis-stage", "role": "persistent coordinate stage" },
+    { "id": "response-series", "role": "observed supply-density curve" },
+    { "id": "unit-cohort", "role": "fractional density representation" },
+    { "id": "threshold-note", "role": "domain-anchored annotation" }
+  ],
+  "params": [
+    {
+      "key": "threshold",
+      "label": "Resource threshold (mg/L)",
+      "type": "range",
+      "min": 1.0,
+      "max": 3.0,
+      "step": 0.1,
+      "default": 1.8,
+      "causal_note": "Exploratory shift from baseline 1.8 mg/L."
+    }
+  ],
+  "numbers": [
+    {
+      "id": "n-tanks",
+      "value": "24",
+      "unit": "",
+      "label": "replicate tanks",
+      "source_loc": "p. 4, Fig. 2",
+      "exact_quote": "across 24 replicate tanks",
+      "status": "sourced"
+    },
+    {
+      "id": "n-thresh",
+      "value": "1.8",
+      "unit": "mg/L",
+      "label": "resource threshold",
+      "source_loc": "p. 4, Fig. 2",
+      "exact_quote": "minimum resource threshold of 1.8 mg/L",
+      "status": "sourced"
+    },
+    {
+      "id": "n-high",
+      "value": "44",
+      "unit": "",
+      "label": "high supply mean density",
+      "source_loc": "p. 5, Table 1",
+      "exact_quote": "Mean carrying density declined from 44 individuals per tank",
+      "status": "sourced"
+    },
+    {
+      "id": "n-low",
+      "value": "18",
+      "unit": "",
+      "label": "restricted supply mean density",
+      "source_loc": "p. 5, Table 1",
+      "exact_quote": "to 18 individuals per tank under restricted supply",
+      "status": "sourced"
+    }
+  ],
+  "claims": [
+    {
+      "id": "c1",
+      "text": "Mean density falls across the resource threshold.",
+      "source_loc": "p. 4-5, Fig. 2, Table 1",
+      "entity_ids": ["axis-stage", "response-series", "unit-cohort"],
+      "evidence_type": "observed"
+    }
+  ],
+  "beats": [
+    {
+      "id": "beat-1",
+      "title": "Baseline response curve",
+      "caption": "Across 24 replicate tanks, species A holds positive growth above 1.8\u00a0mg/L.",
+      "footer": "Source: Fig. 2, p. 4 (synthetic fixture).",
+      "learning_purpose": "Establish the empirical threshold before summarizing counts.",
+      "visual_mechanism": "Axis stage draws observed points and threshold marker.",
+      "source_figure": "fig2.svg",
+      "entity_ids": ["axis-stage", "response-series", "unit-cohort", "threshold-note"],
+      "durationSec": 6.5,
+      "animDurationSec": 2.0
+    },
+    {
+      "id": "beat-2",
+      "title": "Density drop under restriction",
+      "caption": "Under restricted supply, density shifts from 44 down to 18 individuals per tank.",
+      "footer": "Source: Table 1, p. 5 (synthetic fixture).",
+      "learning_purpose": "Show persistent entity change across the same coordinate stage.",
+      "visual_mechanism": "Same curve and fractional cohort transition smoothly to restricted state.",
+      "source_figure": "fig3b.svg",
+      "entity_ids": ["axis-stage", "response-series", "unit-cohort", "threshold-note"],
+      "durationSec": 6.5,
+      "animDurationSec": 2.0
+    }
+  ],
+  "design": {
+    "precedents": ["3Blue1Brown", "Distill.pub", "NYT Graphics"],
+    "rubric": {
+      "finding": 2,
+      "process": 2,
+      "fidelity": 2,
+      "strip_text": 1,
+      "consistency": 2,
+      "clarity": 2,
+      "motion": 2,
+      "precedent_bar": 1
+    },
+    "pilot_approved": true,
+    "pilot_note": "Fixture approved"
+  }
+}

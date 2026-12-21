@@ -41,7 +41,11 @@ def parser():
     p = commands.add_parser("plan", help="Inspect one recipe without opening project files")
     p.add_argument("workflow", choices=CATALOG["recipes"])
     p.add_argument("--stop-after")
-    p.add_argument("--medium", choices=["web", "slides"])
+    wf05_media = next(
+        (node["choices"] for node in CATALOG["recipes"].get("WF05", []) if "choices" in node),
+        ["web", "slides"],
+    )
+    p.add_argument("--medium", choices=wf05_media)
     p.add_argument("--text-only", action="store_true")
     p = commands.add_parser("status", help="Compute a frontier from host-verified state and decisions")
     p.add_argument("state", type=Path)

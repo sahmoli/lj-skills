@@ -206,6 +206,11 @@ def main() -> int:
         if carrier == "deck":
             specs = [(1280, 720, "deck-1280x720", True, 17.45)]
         elif carrier == "explainer":
+            print(
+                "DEPRECATION: '--carrier explainer' in lj-web/scripts/render_audit.py is deprecated; "
+                "use 'python lj-explainer/scripts/verify_render.py <file.html>' for dedicated explainer gates.",
+                file=sys.stderr,
+            )
             specs = [(1600, 900, "explainer-1600x900", True, 21.85)]
         elif carrier == "poster":
             specs = [(1440, 2400, "poster-stage", False, 11.95)]

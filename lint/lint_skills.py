@@ -40,6 +40,9 @@ def validate_skills(suite):
                 if (node["id"] in seen or node["op"] not in catalog["ops"]
                         or not set(node["after"]) <= seen):
                     issues.append(_fail("recipe.order", recipe, "invalid owner, duplicate or forward edge"))
+                for choice in node.get("choices", ()):
+                    if choice not in catalog["ops"]:
+                        issues.append(_fail("recipe.choice", recipe, f"unresolved choice {choice!r}"))
                 seen.add(node["id"])
     except (KeyError, OSError, TypeError, ValueError) as error:
         return [_fail("skill.inventory", "config", str(error))]

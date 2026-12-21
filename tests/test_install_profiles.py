@@ -34,7 +34,7 @@ class InstallProfileTests(unittest.TestCase):
     def test_inventory_profiles_are_exact_and_self_contained(self):
         data = installer.inventory()
         self.assertEqual(len(data["profiles"]["core"]), 11)
-        self.assertEqual(len(data["profiles"]["full"]), 14)
+        self.assertEqual(len(data["profiles"]["full"]), 15)
         self.assertEqual(set(data["profiles"]["full"]),
                          set(data["profiles"]["core"]) | set(data["optional"]))
         self.assertNotIn("legacy", data["profiles"])
@@ -75,7 +75,7 @@ class InstallProfileTests(unittest.TestCase):
             unknown = dest / "unrelated.txt"
             unknown.write_text("keep", encoding="utf-8")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 14)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 15)
             self.assertTrue((dest / "lj-concept/scripts/validate_foundations.py").is_file())
             installer.install_dest(dest, [], "copy", True, False, data)
             self.assertEqual(unknown.read_text(encoding="utf-8"), "keep")
@@ -90,7 +90,7 @@ class InstallProfileTests(unittest.TestCase):
             cache_dir.mkdir(parents=True, exist_ok=True)
             (cache_dir / "validate_manifest.cpython-312.pyc").write_bytes(b"bytecode")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 14)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 15)
 
     def test_modified_managed_copy_is_not_overwritten(self):
         data = installer.inventory()

@@ -280,7 +280,7 @@ def main() -> int:
                     )
                     page.wait_for_timeout(50)
                     snaps.append(page.evaluate(STATE_SNAPSHOT_JS))
-                geom_changed = (snaps[0]["geoms"] != snaps[2]["geoms"]) or (snaps[0]["canvases"] != snaps[2]["canvases"])
+                geom_changed = len({(json.dumps(s["geoms"], sort_keys=True), json.dumps(s["canvases"], sort_keys=True)) for s in snaps}) >= 2
                 res = {"slide": sid, "slider": sinfo["id"], "geom_or_canvas_changed": geom_changed}
                 report["control_consequences"].append(res)
                 if not geom_changed:

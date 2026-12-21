@@ -1,6 +1,6 @@
 # lj-skills
 
-Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has eleven research entry points, three optional visual skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
+Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has eleven research entry points, four optional visual skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
 
 [中文速览](#中文速览) · [Host protocol](_lj/README.md) · [Migration](#migration-from-v41) · [Methods and test cases](evals/README.md)
 
@@ -47,6 +47,7 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 | [lj-figure](lj-figure/SKILL.md) | 可选 · 期刊静态图与实际导出检查 |
 | [lj-web](lj-web/SKILL.md) | 可选 · 图解、网页、概念卡和海报 |
 | [lj-slides](lj-slides/SKILL.md) | 可选 · 互动 HTML 课件与原生 PPTX |
+| [lj-explainer](lj-explainer/SKILL.md) | 可选 · 可回拖动画机制讲解与哈希锁 MP4 导出 |
 
 For local import, supply a local extraction engine and keep the originals. A PDF text extraction alone makes no identity claim. Transcription needs a local faster-whisper installation and a complete model directory. Remote discovery, OA, web and media requests require `--online` and either `--privacy published` or an authorized `--privacy public-candidate`. Optional external processors also require `--allow-agent` and a configured service. The citation tool has its own `--online` opt-in. Never grant it for private or referee material. The examples below refer to files in the researcher's project.
 

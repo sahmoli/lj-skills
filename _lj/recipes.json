@@ -339,7 +339,8 @@
         "before": "authorship",
         "choices": [
           "slides",
-          "web"
+          "web",
+          "explainer"
         ],
         "checks": [
           "render",
@@ -382,7 +383,8 @@
     "concept": "lj-concept",
     "figure": "lj-figure",
     "slides": "lj-slides",
-    "web": "lj-web"
+    "web": "lj-web",
+    "explainer": "lj-explainer"
   },
   "aliases": {
     "lj-design": "design",

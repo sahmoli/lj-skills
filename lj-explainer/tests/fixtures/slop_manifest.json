@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "id": "fixture-slop-deck",
+  "title": "Bad Card Deck Fixture",
+  "mode": "film",
+  "lang": "en",
+  "source": {
+    "title": "Abstract-only draft",
+    "full_text_verified": false,
+    "source_figures": []
+  },
+  "core_finding": "Claims 99 percent gain without source.",
+  "representation": {
+    "archetype": "matrix-comparison",
+    "master_stage": "cards",
+    "strip_text_summary": "Four cards fade in."
+  },
+  "entities": [
+    { "id": "card-1", "role": "card 1" },
+    { "id": "card-2", "role": "card 2" }
+  ],
+  "numbers": [
+    { "id": "n-bad", "value": "99", "unit": "%", "label": "invented percent", "status": "unverified" }
+  ],
+  "claims": [
+    { "id": "c1", "text": "Unverified gain.", "entity_ids": ["card-1"], "evidence_type": "observed" }
+  ],
+  "beats": [
+    {
+      "id": "b1",
+      "title": "Results 44 · 86",
+      "caption": "We see 99 % and 77 % improvement in this rushed ultra-fast caption that exceeds normal reading speed limits by far across too short a duration.",
+      "footer": "This footer is intentionally way too long to fit inside the ninety-five character English footer budget limit for explainers.",
+      "learning_purpose": "Placeholder",
+      "visual_mechanism": "Fade card",
+      "entity_ids": ["card-1"],
+      "durationSec": 3.0,
+      "animDurationSec": 1.0
+    },
+    {
+      "id": "b2",
+      "title": "Unrelated swap",
+      "caption": "Jump to 55.",
+      "learning_purpose": "Placeholder",
+      "visual_mechanism": "Swap card",
+      "entity_ids": ["card-2"],
+      "durationSec": 3.0,
+      "animDurationSec": 0.1
+    }
+  ],
+  "design": {
+    "precedents": ["only-one"],
+    "rubric": {
+      "finding": 0, "process": 1, "fidelity": 1, "strip_text": 0,
+      "consistency": 1, "clarity": 1, "motion": 0, "precedent_bar": 1
+    },
+    "pilot_approved": false
+  }
+}

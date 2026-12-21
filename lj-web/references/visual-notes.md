@@ -28,7 +28,7 @@ Keep essential qualification in the resting view. A hover state may reveal the e
 
 ## Verify the actual output
 
-Run `python lj-web/scripts/render_audit.py page.html --carrier web --out-dir audit` with a fresh directory. Use `card`, `explainer` or `poster` for other media. For a quick local check use `python lj-web/scripts/verify_web_layout.py page.html`. Both use Playwright Chromium or an explicit `CHROME_PATH`. Keep private files offline. Public URL rendering in the full auditor needs a separate `--online` grant and public privacy classification.
+Run `python lj-web/scripts/render_audit.py page.html --carrier web --out-dir audit` with a fresh directory. Use `card` or `poster` for other static/scrollable media (`--carrier explainer` remains as a backward-compatible alias; dedicated time-driven paper explainers belong in `lj-explainer`). For a quick local check use `python lj-web/scripts/verify_web_layout.py page.html`. Both use Playwright Chromium or an explicit `CHROME_PATH`. Keep private files offline. Public URL rendering in the full auditor needs a separate `--online` grant and public privacy classification.
 
 Inspect rendered desktop and mobile states, overflow, cropped labels, effective font sizes, image decoding, text collisions, keyboard order, reduced motion and exact sources. Solid, opaque CSS colours can be evaluated directly. SVG fills, photos, gradients, blended layers and unresolved backgrounds need visual inspection. Probe extreme control settings and missing-data states. A clean default frame does not certify an interaction.
 

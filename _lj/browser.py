@@ -22,23 +22,150 @@ def launch_chromium(runtime):
         raise
 
 
-def view(browser, width, height, blocked, *, scale=1, online=False):
-    """Constrain local audits before opening the first file. Keep URLs out of errors."""
+from _lj._pixels import composite_rgba, contrast_ratio, parse_rgba, sample_10_slice_contrast
+
+
+def view(browser, width, height, blocked, *, scale=1, online=False, entry_file=None):
+    """Constrain local audits before opening the first file. Keep URLs out of errors.
+
+    When `entry_file` (Path) is supplied under `online=False`, only that exact file:// URI
+    plus `data:` and `blob:` schemes are allowed (strict standalone single-file isolation).
+    """
     ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=scale,
                               offline=not online, service_workers="block")
     if not online:
+        target_uri = Path(entry_file).resolve().as_uri() if entry_file is not None else None
+
+        def _sanitize_blocked(url: str, *, is_ws: bool = False) -> str:
+            if is_ws:
+                return "blocked websocket request"
+            low = url.lower()
+            if low.startswith("file:"):
+                return "blocked foreign file request"
+            scheme = low.split(":", 1)[0] if ":" in low else "unknown"
+            return f"blocked external {scheme} request"
+
         def intercept(route):
-            if route.request.url.startswith(("file:", "blob:", "data:", "about:")):
+            url = route.request.url
+            if target_uri is not None:
+                clean = url.split("?", 1)[0].split("#", 1)[0]
+                allowed = clean == target_uri or url.startswith(("data:", "blob:", "about:"))
+            else:
+                allowed = url.startswith(("file:", "blob:", "data:", "about:"))
+            if allowed:
                 route.continue_()
             else:
-                blocked.append("external request blocked")
+                blocked.append(_sanitize_blocked(url))
                 route.abort()
+
         ctx.route("**/*", intercept)
+        if hasattr(ctx, "route_web_socket"):
+            def ws_intercept(ws):
+                blocked.append(_sanitize_blocked(ws.url, is_ws=True))
+                ws.close()
+            ctx.route_web_socket("**/*", ws_intercept)
     return ctx
 
 
+def audit_svg_pixel_contrast(page, text_boxes, *, scale=1.0):
+    """Hide SVG glyphs only (preserving backing shapes), capture PNG, and run 10-slice contrast."""
+    if not text_boxes:
+        return []
+    style_handle = page.add_style_tag(
+        content="svg text, svg tspan { fill: transparent !important; stroke: transparent !important; }"
+    )
+    try:
+        bg_bytes = page.screenshot(animations="disabled")
+    finally:
+        style_handle.evaluate("el => el.remove()")
+    return sample_10_slice_contrast(bg_bytes, text_boxes, scale=scale)
+
+
+def probe_controls(page, *, root="body", exclude_selectors=(".ex-scrub", "[data-role='timeline']")):
+    """Drive visible range sliders across min/mid/max, verify >=2 distinct rendered states, restore."""
+    excl = ", ".join(exclude_selectors)
+    sliders = page.evaluate(
+        """({ rootSel, exclSel }) => {
+          const root = document.querySelector(rootSel) || document.body;
+          return Array.from(root.querySelectorAll('input[type="range"]')).map((el, idx) => {
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            const hidden = cs.display === 'none' || cs.visibility === 'hidden' || r.width < 2 || r.height < 2;
+            const excluded = exclSel ? el.matches(exclSel) : false;
+            return {
+              idx,
+              id: el.id || el.dataset.paramKey || ('range_' + idx),
+              min: parseFloat(el.min || '0'),
+              max: parseFloat(el.max || '100'),
+              orig: el.value,
+              skip: hidden || excluded
+            };
+          }).filter(x => !x.skip && Number.isFinite(x.min) && Number.isFinite(x.max) && x.max > x.min);
+        }""",
+        {"rootSel": root, "exclSel": excl},
+    )
+    results = []
+    for s in sliders:
+        sigs = []
+        vals = (s["min"], (s["min"] + s["max"]) / 2.0, s["max"])
+        for val in vals:
+            page.evaluate(
+                """({ rootSel, idx, val }) => {
+                  const root = document.querySelector(rootSel) || document.body;
+                  const el = root.querySelectorAll('input[type="range"]')[idx];
+                  if (!el) return;
+                  el.value = String(val);
+                  el.dispatchEvent(new Event('input', { bubbles: true }));
+                  el.dispatchEvent(new Event('change', { bubbles: true }));
+                }""",
+                {"rootSel": root, "idx": s["idx"], "val": val},
+            )
+            page.wait_for_timeout(40)
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            sig = page.evaluate(
+                """({ rootSel }) => {
+                  const root = document.querySelector(rootSel) || document.body;
+                  const svg = root.querySelector('svg');
+                  const geom = svg ? Array.from(svg.querySelectorAll('path,rect,circle,line,polygon,text')).slice(0, 120).map(n => {
+                    const r = n.getBoundingClientRect();
+                    return `${n.tagName}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}:${(n.getAttribute('d')||'').slice(0,24)}:${(n.textContent||'').slice(0,16)}`;
+                  }).join('|') : '';
+                  const canvases = Array.from(root.querySelectorAll('canvas')).slice(0, 4).map(c => {
+                    try { return c.toDataURL('image/png').length + ':' + c.toDataURL('image/png').slice(-48); } catch (_) { return ''; }
+                  }).join('|');
+                  const readouts = Array.from(root.querySelectorAll('output,[data-readout]')).slice(0, 24).map(o => (o.textContent || '').trim()).join('|');
+                  const text = root.innerText || '';
+                  return { geom, canvases, readouts, hasNaN: /\\b(?:NaN|Infinity)\\b/.test(text) };
+                }""",
+                {"rootSel": root},
+            )
+            sigs.append(sig)
+        # Restore original value cleanly
+        page.evaluate(
+            """({ rootSel, idx, orig }) => {
+              const root = document.querySelector(rootSel) || document.body;
+              const el = root.querySelectorAll('input[type="range"]')[idx];
+              if (!el) return;
+              el.value = String(orig);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }""",
+            {"rootSel": root, "idx": s["idx"], "orig": s["orig"]},
+        )
+        unique_states = len({(x["geom"], x["canvases"], x["readouts"]) for x in sigs if x})
+        has_nan = any(x and x.get("hasNaN") for x in sigs)
+        results.append({
+            "slider": s["id"],
+            "distinct_states": unique_states,
+            "changed": unique_states >= 2,
+            "has_nan": has_nan,
+        })
+    return results
+
+
 ISSUES = ("microText", "lowContrast", "clippedText", "overlaps", "svgTextOverlaps",
-          "svgClippedText", "svgLineThroughText", "brokenImages")
+          "svgClippedText", "svgLineThroughText", "brokenImages",
+          "cjkBareMonospace", "cjkSyntheticBold")
 
 
 def has_defects(result):
@@ -278,6 +405,31 @@ AUDIT_JS = r"""(opts) => {
     });
   });
 
-  // Inline @font-face 'WK' unicode-range CJK coverage check (catches un-sliced rare CJK glyphs)
-  return { scrollWidth: sw, scrollHeight: sh, horizontalOverflow, microText, lowContrast, unresolvedContrast, clippedText, overlaps, svgTextOverlaps, svgClippedText, svgLineThroughText, brokenImages };
+  // CJK bare-monospace (NSimSun risk) & WenKai synthetic-bold risk check (visible CJK text only)
+  const cjkBareMonospace = [];
+  const cjkSyntheticBold = [];
+  rootEl.querySelectorAll('*:not(script):not(style):not(noscript):not(code):not(pre)').forEach(el => {
+    const directTxt = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+    if (!directTxt || !/[\u3400-\u9FFF\uF900-\uFAFF]/.test(directTxt)) return;
+    if (el.closest(EXCL)) return;
+    const closedDet = el.closest('details:not([open])');
+    if (closedDet && (!el.closest('summary') || el.closest('summary').parentElement !== closedDet)) return;
+    for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
+      const s = getComputedStyle(cur);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    const cs = getComputedStyle(el);
+    const ff = cs.fontFamily || '';
+    const hasCjkFallback = /(noto sans sc|noto serif sc|pingfang|yahei|source han|heiti|songti|kaiti|wenkai|\bwk\b)/i.test(ff);
+    if ((/\bmonospace\b|mono|consolas|courier/i.test(ff)) && !hasCjkFallback && cjkBareMonospace.length < 10) {
+      cjkBareMonospace.push(directTxt.slice(0, 24));
+    }
+    if (/wenkai|\bwk\b/i.test(ff) && parseInt(cs.fontWeight || '400', 10) > 400 && cjkSyntheticBold.length < 10) {
+      cjkSyntheticBold.push(directTxt.slice(0, 24));
+    }
+  });
+
+  return { scrollWidth: sw, scrollHeight: sh, horizontalOverflow, microText, lowContrast, unresolvedContrast, clippedText, overlaps, svgTextOverlaps, svgClippedText, svgLineThroughText, brokenImages, cjkBareMonospace, cjkSyntheticBold };
 }"""

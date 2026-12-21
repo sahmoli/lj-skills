@@ -28,13 +28,15 @@
       "lj-panel",
       "lj-figure",
       "lj-web",
-      "lj-slides"
+      "lj-slides",
+      "lj-explainer"
     ]
   },
   "optional": [
     "lj-figure",
     "lj-web",
-    "lj-slides"
+    "lj-slides",
+    "lj-explainer"
   ],
   "retired_names": [
     "_compat",
