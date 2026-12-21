@@ -3,9 +3,7 @@
 
 Engines:
   - edge   (default): Microsoft neural voices via `edge-tts` (pip install edge-tts), zero API key.
-                      Defaults to warm multilingual bilingual voices (`en-US-AvaMultilingualNeural`
-                      or `en-US-AndrewMultilingualNeural`) at natural +0% rate so viewer speed
-                      controls (1x-3x) stay relaxed and crisp.
+  - doubao (optional): Volcengine Doubao Seed-TTS 2.0/1.0 via REST (`VOLC_DOUBAO_VOICE_API_KEY`, pure stdlib).
   - gemini (optional): Google Gemini 2.5 Flash/Pro native TTS via REST (`GEMINI_API_KEY`, pure stdlib).
 
 Uses a pure-stdlib MPEG frame parser / WAV header writer (no ffmpeg required).
@@ -21,6 +19,7 @@ import os
 import struct
 import sys
 import urllib.request
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +30,22 @@ DEFAULT_EDGE_VOICES = {
     "zh": "en-US-AvaMultilingualNeural",
     "en": "en-US-AndrewMultilingualNeural",
 }
+DEFAULT_DOUBAO_VOICE = "zh_male_m191_uranus_bigtts"
 DEFAULT_GEMINI_VOICE = "Sulafat"
+
+
+def _load_secret(name: str) -> str:
+    val = os.environ.get(name, "").strip()
+    if val:
+        return val
+    env_file = Path.home() / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                if k.strip() == name:
+                    return v.strip().strip("\"'")
+    return ""
 
 _BITRATES_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 _BITRATES_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
@@ -89,8 +103,58 @@ async def _synth_edge(text: str, voice: str, rate: str, out_mp3: Path) -> None:
     await comm.save(str(out_mp3))
 
 
+def _synth_doubao(text: str, voice: str, out_mp3: Path, resource_id: str | None = None) -> float:
+    key = _load_secret("VOLC_DOUBAO_VOICE_API_KEY")
+    if not key:
+        raise RuntimeError("VOLC_DOUBAO_VOICE_API_KEY is not set in environment or ~/.env")
+    if resource_id:
+        rid = resource_id
+    elif "uranus" in voice or "saturn" in voice:
+        rid = "seed-tts-2.0"
+    elif voice.startswith("S_"):
+        rid = "seed-icl-2.0"
+    else:
+        rid = "seed-tts-1.0"
+    url = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
+    payload = {
+        "user": {"uid": "lj-explainer"},
+        "req_params": {
+            "text": text,
+            "speaker": voice,
+            "audio_params": {"format": "mp3", "sample_rate": 24000, "speech_rate": 0},
+        },
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Api-Key": key,
+            "X-Api-Resource-Id": rid,
+            "X-Api-Request-Id": str(uuid.uuid4()),
+        },
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        raw = resp.read().decode("utf-8", "ignore")
+    chunks = []
+    for ln in raw.splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        obj = json.loads(ln)
+        if obj.get("data"):
+            chunks.append(base64.b64decode(obj["data"]))
+        elif obj.get("code") not in (0, 20000000, None):
+            raise RuntimeError(f"Doubao TTS error {obj.get('code')}: {obj.get('message')}")
+    mp3_bytes = b"".join(chunks)
+    if len(mp3_bytes) < 256:
+        raise RuntimeError(f"Doubao TTS returned empty audio for speaker {voice!r} ({rid})")
+    out_mp3.write_bytes(mp3_bytes)
+    return measure_mp3_duration_sec(mp3_bytes)
+
+
 def _synth_gemini(text: str, voice: str, model: str, lang: str, out_wav: Path) -> float:
-    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    key = _load_secret("GEMINI_API_KEY") or _load_secret("GOOGLE_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set in environment")
     style = (
@@ -132,6 +196,8 @@ async def bake_manifest_audio(
         except ImportError as exc:
             raise RuntimeError("edge-tts is not installed; install with `pip install edge-tts`") from exc
         chosen_voice = voice or DEFAULT_EDGE_VOICES.get("zh" if lang.startswith("zh") else "en", DEFAULT_EDGE_VOICES["en"])
+    elif engine == "doubao":
+        chosen_voice = voice or DEFAULT_DOUBAO_VOICE
     elif engine == "gemini":
         chosen_voice = voice or DEFAULT_GEMINI_VOICE
     else:
@@ -155,6 +221,15 @@ async def bake_manifest_audio(
                 await _synth_edge(text, chosen_voice, rate, audio_path)
             raw = audio_path.read_bytes()
             dur = measure_mp3_duration_sec(raw)
+            mime = "audio/mpeg"
+        elif engine == "doubao":
+            audio_path = cdir / f"beat-{idx:02d}-{key}.mp3"
+            if not audio_path.is_file() or audio_path.stat().st_size < 256:
+                dur = _synth_doubao(text, chosen_voice, audio_path)
+                raw = audio_path.read_bytes()
+            else:
+                raw = audio_path.read_bytes()
+                dur = measure_mp3_duration_sec(raw)
             mime = "audio/mpeg"
         else:
             audio_path = cdir / f"beat-{idx:02d}-{key}.wav"
@@ -191,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bake per-beat neural TTS audio into an explainer manifest.")
     ap.add_argument("--manifest", required=True, type=Path, help="Input manifest.json")
     ap.add_argument("--out", required=True, type=Path, help="Output manifest with inline audioDataUri fields")
-    ap.add_argument("--engine", choices=("edge", "gemini"), default="edge", help="TTS engine (default: edge)")
+    ap.add_argument("--engine", choices=("edge", "doubao", "gemini"), default="edge", help="TTS engine (default: edge)")
     ap.add_argument("--voice", default=None, help="Voice name (default by engine & manifest.lang)")
     ap.add_argument("--rate", default="+0%", help="edge-tts speaking rate (default: +0%%)")
     ap.add_argument("--gemini-model", default="gemini-2.5-flash-preview-tts", help="Gemini TTS model name")
