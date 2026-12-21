@@ -39,7 +39,7 @@ PUBLIC_ENTITY_KEYS = ("id", "role", "legend_label", "decorative")
 PUBLIC_PARAM_KEYS = ("key", "label", "type", "min", "max", "step", "default", "options", "causal_note")
 PUBLIC_NUMBER_KEYS = ("id", "value", "unit", "label", "source_loc", "exact_quote", "derivation", "inputs", "status")
 PUBLIC_CLAIM_KEYS = ("id", "text", "source_loc", "entity_ids", "evidence_type")
-PUBLIC_BEAT_KEYS = ("id", "title", "caption", "footer", "learning_purpose", "visual_mechanism", "entity_ids", "durationSec", "audioDurSec", "minHoldSec", "animDurationSec", "cueMarks")
+PUBLIC_BEAT_KEYS = ("id", "title", "caption", "footer", "learning_purpose", "visual_mechanism", "entity_ids", "durationSec", "audioDurSec", "minHoldSec", "animDurationSec", "cueMarks", "audioDataUri")
 PUBLIC_ASSET_KEYS = ("asset", "license", "attribution", "source_url")
 
 
@@ -180,6 +180,10 @@ def sanitize_public_manifest(manifest: dict) -> dict:
             b["entity_ids"] = _clean_str_list(b["entity_ids"])
         if "cueMarks" in b:
             b["cueMarks"] = _clean_cue_marks(b["cueMarks"])
+        if "audioDataUri" in b:
+            val = b["audioDataUri"]
+            if not (isinstance(val, str) and val.startswith("data:audio/")):
+                b.pop("audioDataUri", None)
         beats.append(b)
     out = {
         "schema_version": manifest.get("schema_version"),

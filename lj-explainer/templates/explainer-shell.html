@@ -20,7 +20,7 @@
     --ex-c5: #946532;
     --ex-c6: #8A3B32;
     --ex-font-sans: "Noto Sans SC", "Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    --ex-font-serif: "Newsreader", "Noto Serif SC", Georgia, "Times New Roman", "Songti SC", serif;
+    --ex-font-serif: "Newsreader", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     --ex-font-mono: "IBM Plex Mono", "Noto Sans SC", ui-monospace, "SFMono-Regular", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
     --ex-ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
   }
@@ -855,18 +855,69 @@
 
   let voiceEnabled = false;
   let userToggledSandbox = false;
+  let activeAudio = null;
   const sandboxFromBeat = Number.isInteger(manifest.sandbox_from_beat) ? manifest.sandbox_from_beat : 0;
+  const hasEmbeddedAudio = beats.some((b) => typeof b.audioDataUri === "string" && b.audioDataUri.startsWith("data:audio/"));
 
-  function speakCaption(text) {
-    if (!voiceEnabled || qaMode || reducedMotion || !("speechSynthesis" in window)) return;
+  function findSpeechVoice() {
+    if (!("speechSynthesis" in window) || typeof window.speechSynthesis.getVoices !== "function") return null;
+    const vs = window.speechSynthesis.getVoices() || [];
+    const want = manifest.lang === "zh" ? "zh" : "en";
+    return vs.find((v) => String(v.lang || "").toLowerCase().startsWith(want)) || null;
+  }
+
+  function stopVoice() {
+    if (activeAudio) {
+      try { activeAudio.pause(); activeAudio.currentTime = 0; } catch (_) {}
+      activeAudio = null;
+    }
+    if ("speechSynthesis" in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+  }
+
+  function speakBeat(beatIdx) {
+    if (!voiceEnabled || qaMode || reducedMotion) return;
+    stopVoice();
+    const b = beats[beatIdx];
+    if (!b) return;
+    if (typeof b.audioDataUri === "string" && b.audioDataUri.startsWith("data:audio/")) {
+      try {
+        activeAudio = new Audio(b.audioDataUri);
+        activeAudio.play().catch(() => {});
+      } catch (_) {}
+      return;
+    }
+    const text = (b.caption || "").trim();
+    const voice = findSpeechVoice();
+    if (!text || !voice) return;
     try {
-      window.speechSynthesis.cancel();
-      if (!text) return;
       const utt = new SpeechSynthesisUtterance(text);
-      utt.lang = manifest.lang === "zh" ? "zh-CN" : "en-US";
-      utt.rate = manifest.lang === "zh" ? 1.08 : 1.02;
+      utt.voice = voice;
+      utt.lang = voice.lang || (manifest.lang === "zh" ? "zh-CN" : "en-US");
+      utt.rate = manifest.lang === "zh" ? 1.06 : 1.02;
       window.speechSynthesis.speak(utt);
     } catch (_) {}
+  }
+
+  function syncVoiceButton() {
+    if (!voiceBtn) return;
+    const available = hasEmbeddedAudio || Boolean(findSpeechVoice());
+    voiceBtn.disabled = !available;
+    voiceBtn.style.opacity = available ? "" : "0.52";
+    voiceBtn.style.cursor = available ? "" : "not-allowed";
+    if (!available) {
+      voiceEnabled = false;
+      voiceBtn.setAttribute("aria-pressed", "false");
+      voiceBtn.textContent = manifest.lang === "zh" ? "无内嵌配音" : "No Audio";
+      voiceBtn.title = manifest.lang === "zh"
+        ? "当前沙箱/系统未安装中文语音；可用 TTS 内嵌配音轨或在 Edge 浏览器打开"
+        : "No matching system voice in this viewer; embed beat audioDataUri or open in a browser with TTS";
+    } else {
+      voiceBtn.title = "";
+      voiceBtn.setAttribute("aria-pressed", String(voiceEnabled));
+      voiceBtn.textContent = manifest.lang === "zh" ? (voiceEnabled ? "语音: 开" : "语音: 关") : (voiceEnabled ? "Voice On" : "Voice Off");
+    }
   }
 
   function setSandboxOpen(open) {
@@ -878,17 +929,16 @@
   }
 
   if (voiceBtn) {
-    if (manifest.lang === "zh") voiceBtn.textContent = "语音: 关";
+    syncVoiceButton();
+    if ("speechSynthesis" in window && "onvoiceschanged" in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = syncVoiceButton;
+    }
     voiceBtn.addEventListener("click", () => {
+      if (voiceBtn.disabled) return;
       voiceEnabled = !voiceEnabled;
-      voiceBtn.setAttribute("aria-pressed", String(voiceEnabled));
-      voiceBtn.textContent = manifest.lang === "zh" ? (voiceEnabled ? "语音: 开" : "语音: 关") : (voiceEnabled ? "Voice On" : "Voice Off");
-      if (voiceEnabled) {
-        const curText = (capText.textContent || "").trim();
-        speakCaption(curText);
-      } else if ("speechSynthesis" in window) {
-        try { window.speechSynthesis.cancel(); } catch (_) {}
-      }
+      syncVoiceButton();
+      if (voiceEnabled) speakBeat(lastCapBeat >= 0 ? lastCapBeat : 0);
+      else stopVoice();
     });
   }
   if (sandboxBtn) {
@@ -1001,7 +1051,7 @@
       if (!userToggledSandbox && !qaMode && (manifest.params || []).length && sandboxFromBeat > 0) {
         setSandboxOpen(finalIdx >= sandboxFromBeat);
       }
-      if (clock.playing) speakCaption(b.caption || "");
+      if (clock.playing) speakBeat(finalIdx);
     }
 
     scrub.value = String(t.toFixed(2));
@@ -1133,7 +1183,7 @@
     clock.playing = false;
     playBtn.textContent = "Play";
     if (clock.rafId !== null) { cancelAnimationFrame(clock.rafId); clock.rafId = null; }
-    if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch (_) {} }
+    stopVoice();
   }
   function jumpBeat(delta) {
     if (!beats.length) return;
