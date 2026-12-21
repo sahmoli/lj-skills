@@ -923,7 +923,7 @@
   }
 
   function speakBeat(beatIdx) {
-    if (!voiceEnabled || qaMode || reducedMotion) return;
+    if (!voiceEnabled || qaMode) return;
     stopVoice();
     const b = beats[beatIdx];
     if (!b) return;
@@ -987,8 +987,8 @@
     if (restartFirstBeat && curBeat === 0 && beatStarts[0]) {
       renderAtTime(0);
     }
-    speakBeat(curBeat);
-    if (!clock.playing && !reducedMotion) play();
+    if (!clock.playing) play(true);
+    else speakBeat(curBeat);
   }
 
   if (audioUnlockBtn) {
@@ -1246,18 +1246,25 @@
       throw err;
     }
   }
-  function play() {
+  function play(forceContinuous = false) {
     if (clock.playing || !beats.length) return;
-    if (reducedMotion) {
-      // Under prefers-reduced-motion, Play/Space advances to next settled beat instead of continuous motion
+    if (reducedMotion && !hasEmbeddedAudio && !forceContinuous) {
+      // Under prefers-reduced-motion without narration audio, Play/Space steps beat-by-beat
       jumpBeat(1);
       return;
     }
-    if (clock.t >= totalDuration - 0.01) clock.t = 0;
+    if (clock.t >= totalDuration - 0.01 || (beatStarts[0] && Math.abs(clock.t - beatStarts[0].settledT) < 0.02)) {
+      clock.t = 0;
+      renderAtTime(0);
+    }
     clock.playing = true;
     clock.lastTs = 0;
     playBtn.textContent = "Pause";
     const curBeat = clamp(Math.floor(tToBeatU(clock.t)), 0, beats.length - 1);
+    if (hasEmbeddedAudio) {
+      voiceEnabled = true;
+      setAudioBlocked(false);
+    }
     speakBeat(curBeat);
     clock.rafId = requestAnimationFrame(tick);
   }
@@ -1367,6 +1374,9 @@
     renderAtTime(initT);
   } else if (reducedMotion || qaMode) {
     renderAtTime(beatStarts[0] ? beatStarts[0].settledT : 0, 0);
+    if (reducedMotion && !qaMode && hasEmbeddedAudio) {
+      setAudioBlocked(true);
+    }
   } else {
     renderAtTime(0);
     play();
