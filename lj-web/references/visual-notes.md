@@ -26,6 +26,16 @@ Tie a zoomed example to its location in the overview. Retain the same ink, ident
 
 Keep essential qualification in the resting view. A hover state may reveal the exact source, sample, method or time. Offer the same information on focus, touch and in an accessible text alternative. Keep a complete static route through motion. On small screens recompose the sequence in reading order. Scaling a wide SVG to phone width can make every label illegible.
 
+## Keep interactive explanations legible to non-JS readers and AI retrieval
+
+Preserve the uncluttered visual stage above the fold, and carry full machine-readable substance in static markup:
+
+- Put static `<title>` and `<desc>` inside every primary or mechanism `<svg>` (stating axes, compared states, and core takeaway), wrapped in `<figure>` with a takeaway `<figcaption>`.
+- Ensure core definitions, comparison tables, equations, boundary conditions, and cited references exist verbatim in static HTML with JavaScript disabled (never leave an empty JS-hydrated shell).
+- For published concept notes, pair the HTML page with a clean sibling `index.md` Markdown mirror linked via `<link rel="alternate" type="text/markdown" href="index.md">`, bind `DefinedTerm` structured data to an authoritative external concept URI (`sameAs`, e.g. Wikidata QID), and link a single canonical author entity.
+- Structure below-the-fold subsections around real comparative or mechanism questions in a calm scholarly register (avoid marketing FAQ phrasing), opening each subsection with a concise 1–2 sentence self-contained conclusion capsule plus boundary and source year.
+- Never synthesize crude stick-figure humans, paper-doll cutouts, or freehand wildlife silhouettes in inline SVG: ground organisms to CC0 taxonomic vectors and human movement/anatomy to consistent full-body keyframes plus authoritative public-domain or CC anatomical references, reserving live SVG for deterministic physics vectors, curves, and quantitative overlays.
+
 ## Verify the actual output
 
 Run `python lj-web/scripts/render_audit.py page.html --carrier web --out-dir audit` with a fresh directory. Use `card` or `poster` for other static/scrollable media (`--carrier explainer` remains as a backward-compatible alias; dedicated time-driven paper explainers belong in `lj-explainer`). For a quick local check use `python lj-web/scripts/verify_web_layout.py page.html`. Both use Playwright Chromium or an explicit `CHROME_PATH`. Keep private files offline. Public URL rendering in the full auditor needs a separate `--online` grant and public privacy classification.

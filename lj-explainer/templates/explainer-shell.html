@@ -853,11 +853,11 @@
   const sandboxBtn = document.getElementById("btn-sandbox");
   const helpModal = document.getElementById("ex-help-modal");
 
-  let voiceEnabled = false;
-  let userToggledSandbox = false;
-  let activeAudio = null;
   const sandboxFromBeat = Number.isInteger(manifest.sandbox_from_beat) ? manifest.sandbox_from_beat : 0;
   const hasEmbeddedAudio = beats.some((b) => typeof b.audioDataUri === "string" && b.audioDataUri.startsWith("data:audio/"));
+  let voiceEnabled = hasEmbeddedAudio;
+  let userToggledSandbox = false;
+  let activeAudio = null;
 
   function findSpeechVoice() {
     if (!("speechSynthesis" in window) || typeof window.speechSynthesis.getVoices !== "function") return null;
@@ -1075,6 +1075,7 @@
       pause();
       if (reducedMotion) renderAtTime(beatStarts[i].settledT, i);
       else renderAtTime(beatStarts[i].start);
+      if (voiceEnabled) speakBeat(i);
     });
     btn.addEventListener("keydown", (ev) => {
       if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
@@ -1177,6 +1178,8 @@
     clock.playing = true;
     clock.lastTs = 0;
     playBtn.textContent = "Pause";
+    const curBeat = clamp(Math.floor(tToBeatU(clock.t)), 0, beats.length - 1);
+    speakBeat(curBeat);
     clock.rafId = requestAnimationFrame(tick);
   }
   function pause() {
@@ -1192,6 +1195,7 @@
     const target = clamp(cur + delta, 0, beats.length - 1);
     if (reducedMotion) renderAtTime(beatStarts[target].settledT, target);
     else renderAtTime(beatStarts[target].start);
+    if (voiceEnabled) speakBeat(target);
   }
 
   playBtn.addEventListener("click", () => (clock.playing ? pause() : play()));
