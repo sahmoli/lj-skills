@@ -84,6 +84,18 @@ def measure_mp3_duration_sec(data: bytes) -> float:
     return round(total_sec, 2)
 
 
+def _strip_mp3_tags(data: bytes) -> bytes:
+    """Strip ID3v2 header and trailing ID3v1 tag so CBR MPEG frames concatenate cleanly."""
+    i = 0
+    if len(data) >= 10 and data[:3] == b"ID3":
+        size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
+        i = min(len(data), 10 + size)
+    end = len(data)
+    if end - i >= 128 and data[end - 128 : end - 125] == b"TAG":
+        end -= 128
+    return data[i:end]
+
+
 def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = 24000, channels: int = 1) -> bytes:
     byte_rate = sample_rate * channels * 2
     block_align = channels * 2
@@ -213,6 +225,44 @@ async def bake_manifest_audio(
     total_bytes = 0
 
     for idx, beat in enumerate(beats):
+        cues = beat.get("cues")
+        if isinstance(cues, list) and cues and engine in ("edge", "doubao"):
+            mp3_parts: list[bytes] = []
+            cue_marks: list[dict] = []
+            cursor = 0.0
+            for c_idx, cue in enumerate(cues):
+                c_text = str(cue.get("text") or "").strip() if isinstance(cue, dict) else str(cue).strip()
+                c_label = str(cue.get("id") or f"c{c_idx + 1}") if isinstance(cue, dict) else f"c{c_idx + 1}"
+                if not c_text:
+                    continue
+                ckey = hashlib.sha256(f"{engine}|{chosen_voice}|{rate}|{c_text}".encode("utf-8")).hexdigest()[:16]
+                c_path = cdir / f"beat-{idx:02d}-cue-{c_idx:02d}-{ckey}.mp3"
+                if not c_path.is_file() or c_path.stat().st_size < 256:
+                    if engine == "edge":
+                        await _synth_edge(c_text, chosen_voice, rate, c_path)
+                    else:
+                        _synth_doubao(c_text, chosen_voice, c_path)
+                c_raw = _strip_mp3_tags(c_path.read_bytes())
+                c_dur = measure_mp3_duration_sec(c_raw)
+                mp3_parts.append(c_raw)
+                cue_marks.append({"label": c_label, "startSec": round(cursor, 2), "endSec": round(cursor + c_dur, 2)})
+                cursor += c_dur
+            if not mp3_parts:
+                continue
+            raw = b"".join(mp3_parts)
+            dur = round(cursor, 2)
+            for cm in cue_marks:
+                cm["u"] = round(cm["startSec"] / dur, 4) if dur > 0 else 0.0
+            beat["cueMarks"] = cue_marks
+            mime = "audio/mpeg"
+            total_bytes += len(raw)
+            beat["audioDataUri"] = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+            if dur > 0:
+                beat["audioDurSec"] = dur
+                beat["durationSec"] = round(max(4.0, dur + pad_sec), 2)
+            summary.append({"beat": idx + 1, "id": beat.get("id"), "cues": len(cue_marks), "audio_bytes": len(raw), "audioDurSec": dur})
+            continue
+
         text = str(beat.get("narration") or beat.get("caption") or "").strip()
         if not text:
             continue

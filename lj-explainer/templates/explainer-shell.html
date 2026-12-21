@@ -511,6 +511,12 @@
   const clamp01 = (v) => clamp(v, 0, 1);
   const lerp = (a, b, t) => a + (b - a) * t;
   const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+  const easeSpring = (t) => {
+    const x = clamp01(t);
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    return clamp(1 - Math.exp(-6.2 * x) * Math.cos(7.6 * x), 0, 1.06);
+  };
   const easeStage = (t) => {
     const x = clamp01(t);
     return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
@@ -557,7 +563,43 @@
 
   /* ---------------- Six Built-In Domain & Craft Primitives ---------------- */
   const ExStage = {
-    clamp, clamp01, lerp, easeOutCubic, easeStage, phase, el,
+    clamp, clamp01, lerp, easeOutCubic, easeSpring, easeStage, phase, el,
+
+    /**
+     * Cue-locked word-to-animation progress helper (HyperFrames / Remotion timing heritage):
+     * Returns 0 before cueIdx starts, smoothly eases 0->1 during cueIdx's exact spoken timestamps,
+     * and stays 1 once finished (or when settled for QA/reduced-motion).
+     */
+    cue(state, cueIdx, startFrac = 0, endFrac = 0.85, fn = easeOutCubic) {
+      if (state && state.settled) return 1;
+      const marks = state && Array.isArray(state.cueMarks) ? state.cueMarks : [];
+      if (marks.length && marks[cueIdx]) {
+        const m = marks[cueIdx];
+        const s0 = Number(m.startSec ?? 0);
+        const s1 = Number(m.endSec ?? (s0 + 1));
+        const dur = Math.max(0.2, s1 - s0);
+        const tSec = Number(state.beatSec ?? 0);
+        const raw = (tSec - (s0 + dur * startFrac)) / Math.max(0.12, dur * Math.max(0.05, endFrac - startFrac));
+        return fn(clamp01(raw));
+      }
+      const n = Math.max(1, marks.length || 3);
+      const frac0 = (cueIdx + startFrac) / n;
+      const frac1 = (cueIdx + Math.max(startFrac + 0.05, endFrac)) / n;
+      return phase(Number(state?.p ?? 1), frac0, frac1, fn);
+    },
+
+    /**
+     * Self-drawing SVG path helper (3Blue1Brown / HyperFrames pathLength=1 heritage).
+     */
+    drawStroke(parent, tag, attrs, prog) {
+      const pr = clamp01(prog);
+      const merged = Object.assign({}, attrs, {
+        pathLength: "1",
+        "stroke-dasharray": "1",
+        "stroke-dashoffset": (1 - pr).toFixed(4)
+      });
+      return el(tag, merged, parent);
+    },
 
     /**
      * Automatic WCAG ink deepening (PaperMotion heritage):
@@ -1272,8 +1314,13 @@
     const finalIdx = clamp(Number(state.beatIndex ?? idx), 0, Math.max(0, beats.length - 1));
     const b = beats[finalIdx] || { caption: "", footer: "" };
     const slot = beatStarts[finalIdx] || { start: 0, dur: 0 };
+    const beatSec = pOverride !== null
+      ? slot.dur
+      : clamp(t - slot.start, 0, slot.dur);
+    const beatCues = Array.isArray(b.cueMarks) ? b.cueMarks : [];
+    const enrichedState = Object.assign({}, state, { beatSec, beatDur: slot.dur, cueMarks: beatCues });
 
-    window.__EX_RENDER_STAGE__(state, layers, ExStage, manifest);
+    window.__EX_RENDER_STAGE__(enrichedState, layers, ExStage, manifest);
 
     if (finalIdx !== lastCapBeat) {
       domCap.setAttribute("data-start", slot.start.toFixed(2));

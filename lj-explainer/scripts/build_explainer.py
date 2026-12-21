@@ -152,7 +152,7 @@ def _clean_cue_marks(items: object) -> list[dict]:
     out = []
     for item in items:
         if isinstance(item, dict):
-            c = {k: item[k] for k in ("label", "u", "sec") if k in item and isinstance(item[k], (str, int, float))}
+            c = {k: item[k] for k in ("label", "u", "sec", "startSec", "endSec") if k in item and isinstance(item[k], (str, int, float))}
             if c:
                 out.append(c)
     return out
