@@ -20,8 +20,25 @@ FOLDERS = {
     "papers": ("journal-article", "本地论文"),
     "web": ("talk-essay", "本地网页长文"),
 }
+SCHOLARLY_FOLDERS = ("books", "papers")
+MEDIA_FOLDERS = tuple(folder for folder in FOLDERS if folder not in SCHOLARLY_FOLDERS)
+MEDIA_WORK_TYPES = frozenset({"podcast-interview", "video-talk", "audio"})
+NON_SCHOLARLY_TYPES = MEDIA_WORK_TYPES | {"talk-essay", "web-guide", "web", "transcript", "caption"}
+NON_SCHOLARLY_FORMATS = {"audio_asr", "youtube_captions", "bilibili_subtitles", "vtt", "srt"}
+SCHOLARLY_SQL = """AND scholarly_source((SELECT meta FROM sources
+                          WHERE sources.root_key = files.root_key AND sources.path = files.path))"""
 HAN = re.compile(r"[\u4e00-\u9fff]+")
 WORDS = re.compile(r"[\u4e00-\u9fff]+|[^\W_\u4e00-\u9fff]+", re.UNICODE)
+
+
+def is_scholarly_source(meta):
+    """Exclude explicitly labelled captures and reference-only text from holdings."""
+    role = str(meta.get("text_role") or "").strip().lower()
+    if role in {"catalog", "abstract", "guide"}:
+        return False
+    kinds = {str(meta.get(field) or "").strip().lower() for field in ("kind", "work_type")}
+    formats = {str(meta.get(field) or "").strip().lower() for field in ("source_format", "source_kind")}
+    return not (kinds & NON_SCHOLARLY_TYPES or formats & NON_SCHOLARLY_FORMATS)
 
 
 def norm_title(title):
@@ -64,6 +81,8 @@ def _db(*, readonly=False):
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=5)) as db:
         db.row_factory = sqlite3.Row
+        db.create_function("scholarly_source", 1, lambda raw: is_scholarly_source(json.loads(raw or "{}")),
+                           deterministic=True)
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
@@ -260,18 +279,19 @@ def _roots(db, dirs, recursive):
     return roots
 
 
-def _matches(db, roots, terms, limit, slug_filter="", include_body=False):
+def _matches(db, roots, terms, limit, slug_filter="", include_body=False, *, scholarly=False):
     tokens = list(dict.fromkeys(x for t in terms if (x := _fts_term(t))))
     if not tokens or not roots or limit <= 0:
         return []
     placeholders = ",".join("?" for _ in roots)
     body_col = ", docs_fts.body AS fts_body" if include_body else ""
+    scope = SCHOLARLY_SQL if scholarly else ""
     return db.execute(f"""
         SELECT * FROM (
             SELECT files.*{body_col}, bm25(docs_fts, 0,0,3,4,1) AS rank
             FROM docs_fts JOIN files USING(root_key,path)
             WHERE docs_fts MATCH ? AND docs_fts.root_key IN ({placeholders})
-                AND instr(lower(files.path), ?) > 0
+                AND instr(lower(files.path), ?) > 0 {scope}
             ORDER BY rank, files.path LIMIT ?
         )
     """, (" OR ".join(tokens), *roots, slug_filter.lower(), limit)).fetchall()
@@ -308,11 +328,12 @@ def search_fts_pages(dirs: list[Path], query: str, limit: int = 12,
         return rank(db, _roots(db, dirs, recursive))
 
 
-def lookup_holdings_maps(scan_dirs: list[Path]) -> tuple[dict, dict, dict, dict, dict]:
+def lookup_holdings_maps(scan_dirs: list[Path], *, scholarly=False) -> tuple[dict, dict, dict, dict, dict]:
     maps = ({}, {}, {}, {}, {})
+    scope = SCHOLARLY_SQL if scholarly else ""
     with _db() as db:
         for root in _roots(db, scan_dirs, True):
-            for r in db.execute("SELECT * FROM files WHERE root_key=? ORDER BY path DESC", (root,)):
+            for r in db.execute(f"SELECT * FROM files WHERE root_key=? {scope} ORDER BY path DESC", (root,)):
                 path = r["path"]
                 for m, val, length in zip(maps, (r["doi"], r["slug"].lower(), r["title_norm"],
                                                   r["title_core"], r["url_norm"]), (1,1,6,10,10)):
@@ -326,15 +347,18 @@ def lookup_holdings_maps(scan_dirs: list[Path]) -> tuple[dict, dict, dict, dict,
     return maps
 
 
-def recall_all_media_fts(raw_root: Path, anchor_terms: list[str], max_items: int = 25) -> list[dict]:
+def recall_all_media_fts(raw_root: Path, anchor_terms: list[str], max_items: int = 25,
+                         *, scholarly: bool | None = None) -> list[dict]:
+    """Rank all roots, or a selected scholarly or media pool."""
     terms = list(dict.fromkeys(t.strip().lower() for t in anchor_terms if len(t.strip()) >= 2))
     if not terms:
         return []
     term_specs = [(t, _expand(t).strip() if HAN.search(t) else t,
                    bool(" " in t or (len(t) >= 4 and HAN.search(t)))) for t in terms]
+    folders = FOLDERS if scholarly is None else SCHOLARLY_FOLDERS if scholarly else MEDIA_FOLDERS
     with _db() as db:
-        rows = _matches(db, _roots(db, [raw_root / d for d in FOLDERS], True), terms,
-                        max(max_items * 2, 60), include_body=True)
+        rows = _matches(db, _roots(db, [raw_root / folder for folder in folders], True), terms,
+                        max(max_items * 2, 60), include_body=True, scholarly=scholarly)
     scored = []
     for r in rows:
         path = Path(r["path"])

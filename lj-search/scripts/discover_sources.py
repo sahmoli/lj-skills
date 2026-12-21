@@ -61,9 +61,9 @@ from transport import transport
 from console import console_print as print
 from url_policy import executable_url, redact_url as _redact_url, redact_urls
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper, strict_doi  # noqa: E402
+from corpus_index import FOLDERS, MEDIA_FOLDERS, MEDIA_WORK_TYPES, SCHOLARLY_FOLDERS, is_scholarly_source
 
 MEDIA_SOURCES = {"podcasts", "itunes"}
-MEDIA_WORK_TYPES = {"podcast-interview", "video-talk", "audio"}
 
 _ENV_EMAIL = (os.environ.get("UNPAYWALL_EMAIL") or os.environ.get("OPENALEX_EMAIL") or "").strip()
 USER_AGENT = f"lj-search-discover/4.1 (mailto:{_ENV_EMAIL})" if _ENV_EMAIL else "lj-search-discover/4.1"
@@ -1265,41 +1265,40 @@ def load_web_hits(web_hits_path: Path) -> list[dict[str, Any]]:
     return recs
 
 
-def recall_local_all_media(local_raw_root: Path, anchor_terms: list[str], max_items: int = 25, *, heads=None) -> list[dict[str, Any]]:
+def recall_local_all_media(local_raw_root: Path, anchor_terms: list[str], max_items: int = 25,
+                           include_media: bool = False, *, heads=None) -> list[dict[str, Any]]:
     if not local_raw_root or not local_raw_root.is_dir():
         return []
+    pools = (True, False) if include_media else (True,)
+    return [record for scholarly in pools
+            for record in _recall_local_pool(local_raw_root, anchor_terms, max_items, heads, scholarly)]
+
+
+def _recall_local_pool(local_raw_root, anchor_terms, max_items, heads, scholarly):
     from corpus_index import recall_all_media_fts
     try:
         if heads is None:
-            hits = recall_all_media_fts(local_raw_root, anchor_terms, max_items)
+            hits = recall_all_media_fts(local_raw_root, anchor_terms, max_items, scholarly=scholarly)
             if hits:
                 return hits
     except (OSError, sqlite3.Error):
         pass
     with SampleCache() as cache:
-        return _recall_local(local_raw_root, anchor_terms, max_items, heads, cache)
+        return _recall_local(local_raw_root, anchor_terms, max_items, heads, cache, scholarly)
 
 
-def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache):
-    """Recursively scan local 10_raw (papers/, books/, media/transcripts/, web/) with full-text passage scoring."""
-    if not local_raw_root or not local_raw_root.is_dir():
-        return []
-    sub_specs = [
-        (local_raw_root / "books", "book", "本地专著"),
-        (local_raw_root / "media" / "texts", "talk-essay", "本地经典长文"),
-        (local_raw_root / "media" / "transcripts", "podcast-interview", "本地访谈/播客"),
-        (local_raw_root / "media" / "courses", "podcast-interview", "本地课程"),
-        (local_raw_root / "papers", "journal-article", "本地论文"),
-        (local_raw_root / "web", "talk-essay", "本地网页长文"),
-    ]
+def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache, scholarly):
+    """Rank passages only within the selected local corpus roles."""
+    from search_local_corpus import _is_excluded_md, parse_frontmatter
+
     terms = [t.strip().lower() for t in anchor_terms if len(t.strip()) >= 2]
     if not terms:
         return []
 
-    from search_local_corpus import _is_excluded_md
-
     scored: list[tuple[int, dict[str, Any]]] = []
-    for folder, wtype, venue_lbl in sub_specs:
+    for relative in SCHOLARLY_FOLDERS if scholarly else MEDIA_FOLDERS:
+        folder = local_raw_root / relative
+        wtype, venue_lbl = FOLDERS[relative]
         if not folder.is_dir():
             continue
         prov_map: dict[str, dict[str, Any]] = {}
@@ -1315,23 +1314,23 @@ def _recall_local(local_raw_root, anchor_terms, max_items, heads, cache):
                         prov_map[sl] = obj
                 except Exception:
                     continue
-        seen_slugs: set[str] = set()
         for md in sorted(folder.rglob("*.md")):
             if (_is_excluded_md(md) or _is_excluded_md(md.resolve())
                     or not md.resolve().is_relative_to(folder.resolve())):
                 continue
             slug = md.stem
-            seen_slugs.add(slug.lower())
             try:
                 raw = md.read_bytes()
             except OSError:
                 continue
             head = raw[:20000].decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")[:4000]
+            prov = prov_map.get(slug.lower()) or {}
+            if scholarly and not is_scholarly_source({**prov, **parse_frontmatter(head)[0]}):
+                continue
             if heads is not None:
                 heads[md] = head
             h1_m = re.search(r"(?m)^#\s+(.+)$", head)
             title_m = re.search(r"(?m)^title:\s*[\"']?(.+?)[\"']?\s*$", head)
-            prov = prov_map.get(slug.lower()) or {}
             title = (prov.get("title") or (title_m.group(1).strip() if title_m else "") or (h1_m.group(1).strip() if h1_m else "") or slug.replace("-", " "))
             title_slug_l = (slug + " " + title).lower()
             counts = cache.term_counts(raw, terms)
@@ -1806,16 +1805,17 @@ def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         doi_k = f"doi:{r['doi'].lower()}" if r.get("doi") else ""
         pub_k = f"doi:{r['published_doi'].lower()}" if r.get("published_doi") else ""
         aid_k = f"arxiv:{r['arxiv_id'].lower()}" if r.get("arxiv_id") else ""
-        tit_k = f"title:{_norm_title(r.get('title', ''))}"
+        title = _norm_title(r.get("title", ""))
+        tit_k = f"title:{title}" if title else ""
         core_t = _title_core_key(r.get("title", ""))
         wt_l = (r.get("work_type") or "").lower()
         core_k = f"core:{wt_l if wt_l in ('book', 'podcast-interview') else 'work'}:{core_t}" if len(core_t) >= 8 else ""
-        media_k = f"media:{(r.get('media_url') or '').strip().lower()}" if r.get("media_url") else ""
-        matched_key = None
-        for k in (pub_k, doi_k, aid_k, media_k, cid, tit_k, core_k):
-            if k and k not in ("title:", "media:") and k in by_key:
-                matched_key = k
-                break
+        media_url = (r.get("media_url") or "").strip().lower()
+        media_k = f"media:{media_url}" if media_url else ""
+        scope = "" if is_scholarly_source(r) else "media/"
+        keys = tuple(scope + key for key in (pub_k, doi_k, aid_k, media_k, cid, tit_k) if key)
+        aliases = (*keys, scope + core_k) if core_k else keys
+        matched_key = next((key for key in aliases if key in by_key), None)
         if matched_key:
             cur = by_key[matched_key]
             leads = _manifest_retrieval_leads(cur) + _manifest_retrieval_leads(r)
@@ -1868,23 +1868,19 @@ def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if mq not in cur.setdefault("matched_queries", []):
                     cur["matched_queries"].append(mq)
             # Back-register newly discovered aliases on merge (prevents duplicate splits!)
-            for alias in (pub_k, doi_k, aid_k, media_k, cid, tit_k, core_k):
-                if alias and alias not in ("title:", "media:") and alias not in by_key:
-                    by_key[alias] = cur
+            for alias in aliases:
+                by_key.setdefault(alias, cur)
         else:
-            primary_k = pub_k or doi_k or aid_k or media_k or cid or tit_k
-            if not primary_k or primary_k == "title:":
+            if not keys:
                 continue
             entry = dict(r)
             entry.setdefault("topics", [])
             entry.setdefault("language", "")
             entry["matched_queries"] = list(r.get("matched_queries") or [])
             entry["work_cluster_id"] = cid
-            by_key[primary_k] = entry
-            order.append(primary_k)
-            for alias in (pub_k, doi_k, aid_k, media_k, cid, tit_k, core_k):
-                if alias and alias not in ("title:", "media:") and alias not in by_key:
-                    by_key[alias] = entry
+            order.append(keys[0])
+            for alias in aliases:
+                by_key[alias] = entry
     return [by_key[k] for k in order]
 
 
@@ -1894,11 +1890,23 @@ def _norm_url_key(u: str) -> str:
     return s
 
 
-def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None, local_raw_root: Path | None = None, *, heads=None) -> None:
-    if (not local_dir or not local_dir.is_dir()) and (not local_raw_root or not local_raw_root.is_dir()):
-        for r in records:
-            r.setdefault("in_local_corpus", False)
-        return
+def _holding_maps(scan_dirs, heads, scholarly):
+    from corpus_index import lookup_holdings_maps
+    from search_local_corpus import _iter_md_files, parse_frontmatter
+
+    if heads is None:
+        try:
+            return lookup_holdings_maps(scan_dirs, scholarly=scholarly)
+        except (OSError, sqlite3.Error):
+            pass
+
+    def read_head(md):
+        head = (heads or {}).get(md)
+        if head is not None:
+            return head
+        with md.open(encoding="utf-8-sig", errors="replace") as handle:
+            return handle.read(20000)
+
     known_dois: dict[str, str] = {}
     known_slugs: dict[str, str] = {}
     known_titles: dict[str, str] = {}
@@ -1913,78 +1921,108 @@ def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None, l
         if len(ct) >= 10:
             known_cores.setdefault(ct, path_s)
 
-    scan_dirs: list[Path] = []
-    if local_dir and local_dir.is_dir():
-        scan_dirs.append(local_dir)
-    if local_raw_root and local_raw_root.is_dir():
-        for rel in ("papers", "books", "media/texts", "media/transcripts", "media/courses", "web"):
-            cand = local_raw_root / rel
-            if cand.is_dir() and cand not in scan_dirs:
-                scan_dirs.append(cand)
-
-    from corpus_index import lookup_holdings_maps
-    try:
-        if heads is not None:
-            raise sqlite3.OperationalError("legacy heads requested")
-        known_dois, known_slugs, known_titles, known_cores, known_urls = lookup_holdings_maps(scan_dirs)
-    except (OSError, sqlite3.Error):
-        for sdir in scan_dirs:
-            ledger = sdir / "_provenance.jsonl"
-            if ledger.is_file():
-                for ln in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
-                    if not ln.strip():
-                        continue
-                    try:
-                        obj = json.loads(ln)
-                        p_str = str(sdir / f"{obj.get('slug', '')}.md")
-                        if obj.get("doi"):
-                            known_dois.setdefault(clean_doi(obj["doi"]).lower(), p_str)
-                        if obj.get("slug"):
-                            known_slugs.setdefault(str(obj["slug"]).lower(), p_str)
-                        if obj.get("title"):
-                            _reg_title(str(obj["title"]), p_str)
-                    except Exception:
-                        continue
-            for p in sdir.glob("*.pdf"):
-                known_slugs.setdefault(p.stem.lower(), str(p))
-            for md in sdir.rglob("*.md"):
-                if md.name.lower() in ("readme.md", "index.md"):
+    for sdir in scan_dirs:
+        ledger = sdir / "_provenance.jsonl"
+        if not ledger.is_symlink() and ledger.is_file():
+            root = sdir.resolve()
+            for ln in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not ln.strip():
                     continue
-                p_str = str(md)
-                known_slugs.setdefault(md.stem.lower(), p_str)
                 try:
-                    head = (heads or {}).get(md)
-                    if head is None:
-                        with md.open(encoding="utf-8", errors="replace") as handle:
-                            head = handle.read(3000)
-                    head = head[:3000]
-                except OSError:
+                    obj = json.loads(ln)
+                    slug = str(obj.get("slug") or "")
+                    if not slug or Path(slug).name != slug or "/" in slug or "\\" in slug:
+                        continue
+                    md = sdir / f"{slug}.md"
+                    if not md.resolve().is_relative_to(root):
+                        continue
+                    if scholarly:
+                        if not is_scholarly_source(obj):
+                            continue
+                        if md.is_file():
+                            if not is_scholarly_source(parse_frontmatter(read_head(md))[0]):
+                                continue
+                        else:
+                            pdf = md.with_suffix(".pdf")
+                            if pdf.is_symlink() or not pdf.is_file():
+                                continue
+                    p_str = str(md)
+                    if obj.get("doi"):
+                        known_dois.setdefault(clean_doi(obj["doi"]).lower(), p_str)
+                    if obj.get("slug"):
+                        known_slugs.setdefault(str(obj["slug"]).lower(), p_str)
+                    if obj.get("title"):
+                        _reg_title(str(obj["title"]), p_str)
+                except Exception:
                     continue
-                for dm in re.findall(r"(?m)^doi:\s*[\"']?([^\"'\r\n]+)[\"']?\s*$", head):
-                    cd = clean_doi(dm).lower()
-                    if cd:
-                        known_dois.setdefault(cd, p_str)
-                for um in re.findall(r"(?m)^url:\s*[\"']?(https?://[^\"'\s\r\n]+)[\"']?\s*$", head):
-                    uk = _norm_url_key(um)
-                    if len(uk) >= 10:
-                        known_urls.setdefault(uk, p_str)
-                for tm in re.findall(r"(?m)^title:\s*[\"']?(.+?)[\"']?\s*$", head):
-                    _reg_title(tm, p_str)
-                for h1 in re.findall(r"(?m)^#\s+(.+)$", head):
-                    _reg_title(h1, p_str)
-                am = re.search(r"(?m)^aliases:\s*\[([^\]]+)\]", head)
-                if am:
-                    for raw_a in am.group(1).split(","):
-                        cl_a = raw_a.strip().strip("\"'")
-                        if cl_a:
-                            _reg_title(cl_a, p_str)
+        for p in sdir.glob("*.pdf"):
+            if p.is_file() and not p.is_symlink():
+                known_slugs.setdefault(p.stem.lower(), str(p))
+        for md in _iter_md_files([sdir], recursive=True):
+            p_str = str(md)
+            try:
+                head = read_head(md)
+            except OSError:
+                continue
+            if scholarly and not is_scholarly_source(parse_frontmatter(head)[0]):
+                continue
+            head = head[:3000]
+            known_slugs.setdefault(md.stem.lower(), p_str)
+            for dm in re.findall(r"(?m)^doi:\s*[\"']?([^\"'\r\n]+)[\"']?\s*$", head):
+                cd = clean_doi(dm).lower()
+                if cd:
+                    known_dois.setdefault(cd, p_str)
+            for um in re.findall(r"(?m)^url:\s*[\"']?(https?://[^\"'\s\r\n]+)[\"']?\s*$", head):
+                uk = _norm_url_key(um)
+                if len(uk) >= 10:
+                    known_urls.setdefault(uk, p_str)
+            for tm in re.findall(r"(?m)^title:\s*[\"']?(.+?)[\"']?\s*$", head):
+                _reg_title(tm, p_str)
+            for h1 in re.findall(r"(?m)^#\s+(.+)$", head):
+                _reg_title(h1, p_str)
+            am = re.search(r"(?m)^aliases:\s*\[([^\]]+)\]", head)
+            if am:
+                for raw_a in am.group(1).split(","):
+                    cl_a = raw_a.strip().strip("\"'")
+                    if cl_a:
+                        _reg_title(cl_a, p_str)
 
+    return known_dois, known_slugs, known_titles, known_cores, known_urls
+
+
+def mark_local_holdings(records: list[dict[str, Any]], local_dir: Path | None,
+                        local_raw_root: Path | None = None, *, heads=None) -> None:
+    if (not local_dir or not local_dir.is_dir()) and (not local_raw_root or not local_raw_root.is_dir()):
+        for record in records:
+            record.setdefault("in_local_corpus", False)
+        return
+
+    folders = {}
+    for scholarly, roles in ((True, SCHOLARLY_FOLDERS), (False, MEDIA_FOLDERS)):
+        folders[scholarly] = [local_raw_root / role for role in roles
+                             if local_raw_root and (local_raw_root / role).is_dir()]
+    if local_dir and local_dir.is_dir():
+        resolved = local_dir.resolve()
+        if not local_raw_root or resolved != local_raw_root.resolve():
+            parts = tuple(part.lower() for part in resolved.parts)
+            media_parts = {tuple(role.split("/")) for role in MEDIA_FOLDERS}
+            media = (parts[-1:] in media_parts
+                     or any(parts[i:i+2] in media_parts for i in range(len(parts) - 1))
+                     or any(resolved.is_relative_to(folder.resolve()) for folder in folders[False]))
+            if local_dir not in folders[not media]:
+                folders[not media].insert(0, local_dir)
+
+    holdings = {}
     for r in records:
         first_au = (r.get("authors") or ["anon"])[0]
         slug = r.get("slug") or slugify_paper(r.get("year"), first_au, r.get("title") or "")
         r["slug"] = slug
         if r.get("in_local_corpus"):
             continue
+        scholarly = is_scholarly_source(r)
+        if scholarly not in holdings:
+            holdings[scholarly] = _holding_maps(folders[scholarly], heads, scholarly)
+        known_dois, known_slugs, known_titles, known_cores, known_urls = holdings[scholarly]
         d = clean_doi(r.get("published_doi") or r.get("doi")).lower()
         nt = _norm_title(r.get("title") or "")
         ct = _title_core_key(r.get("title") or "")
@@ -2159,7 +2197,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sources", default="openalex,s2,arxiv", help="Comma-separated sources (openalex,s2,europepmc,arxiv,hal,doab,datacite,crossref,aminer,deepseek)")
     ap.add_argument("--mode", choices=["exploratory", "systematic", "landscape", "crosscut"], default="exploratory", help="Discovery mode")
     ap.add_argument("--local-dir", default=os.environ.get("LJ_PAPERS_DIR", ""), help="Local papers dir to flag in_local_corpus")
-    ap.add_argument("--local-raw-root", default="", help="Optional 10_raw root (scans papers/, books/, media/transcripts/, web/ into main pool)")
+    ap.add_argument("--local-raw-root", default="", help="Local corpus root for papers and books, with a separate recall pool for opted-in media")
     ap.add_argument("--web-hits", default="", help="Optional JSON file of open web search hits (seminal talks, Nobel interviews, essays, podcasts)")
     ap.add_argument("--seed-report", action="append", default=[], help="Optional ChatGPT/Gemini Deep Research Markdown report(s) to extract seed DOIs, books & URLs")
     ap.add_argument("--book-query", action="append", default=[], help="Extra book/monograph query for Open Library (repeatable)")
@@ -2417,7 +2455,8 @@ def main(argv: list[str] | None = None) -> int:
 
     per_query_results = collections.defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, recommended_io_workers())) as pool:
-        local_future = pool.submit(recall_local_all_media, raw_root, local_anchors, 40) if local_anchors is not None else None
+        local_future = (pool.submit(recall_local_all_media, raw_root, local_anchors, 40, include_media)
+                        if local_anchors is not None else None)
         seed_future = pool.submit(_resolve_seed_batch) if all_seed_dois else None
         landscape_future = (pool.submit(fetch_openalex_landscape_stats, anchor_q, args.year_from, args.year_to,
                                          args.mailto or None, cache_dir=cache_dir) if anchor_q else None)

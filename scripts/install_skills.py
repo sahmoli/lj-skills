@@ -24,6 +24,10 @@ IGNORED_FILE_SUFFIXES = {".pyc", ".pyo"}
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
 
 
+class ProfileUpgradeRequired(RuntimeError):
+    """A partial refresh would mix incompatible installed resources."""
+
+
 def replace_staged_directory(staged: Path, target: Path) -> None:
     """Allow a briefly locked Windows copy to settle; preserve other errors."""
     for attempt in range(6):
@@ -256,6 +260,16 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
                 shadows.setdefault(root_name, []).append(relative)
     desired = [] if uninstall else names + data.get("shared", []) + sorted(shadows)
     if refresh:
+        promoted = any(managed.get(name, {}).get("mode") == "resource" for name in names)
+        needs_provider_tools = {"lj-search", "lj-fetch", "lj-capture"}.intersection(only)
+        missing_shared = (needs_provider_tools and "_shared" not in only
+                          and any(not (dest / "_shared" / name).is_file()
+                                  for name in ("provider_tools.py", "url_policy.py")))
+        if promoted or missing_shared:
+            raise ProfileUpgradeRequired(
+                "--only would leave an incompatible skill layout or shared resources. "
+                "Run a complete upgrade with --profile core or --profile full."
+            )
         unavailable = sorted(set(only) - (set(desired) & managed.keys()))
         if unavailable:
             raise RuntimeError("--only requires directories already managed in this profile: "
@@ -421,8 +435,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("no installed tool target found; pass --dest DIR")
     for dest in dict.fromkeys(path.resolve() for path in dests):
         print(f"==> {dest}")
-        install_dest(dest, names, args.mode, args.uninstall, args.dry_run, data,
-                     args.adopt_existing, args.only)
+        try:
+            install_dest(dest, names, args.mode, args.uninstall, args.dry_run, data,
+                         args.adopt_existing, args.only)
+        except ProfileUpgradeRequired as exc:
+            parser.exit(1, f"{exc}\n")
     return 0
 
 

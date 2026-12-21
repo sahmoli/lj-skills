@@ -133,6 +133,55 @@ class InstallProfileTests(unittest.TestCase):
                 installer.install_dest(dest, data["profiles"]["core"], "copy", False, False,
                                        data, only=["lj-question"])
 
+    def test_partial_refresh_refuses_pre_split_core_and_complete_upgrade_recovers(self):
+        legacy_inventory = {
+            "profiles": {"core": ["lj-search"], "full": ["lj-search"]},
+            "shared": ["_shared"],
+            "resource_closure": {"lj-search": ["lj-fetch/scripts"]},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_source, dest = root / "legacy", root / "skills"
+            old_files = {
+                "lj-search/SKILL.md": "---\nname: lj-search\n---\n",
+                "lj-search/scripts/discover_sources.py": "import provider_tools\n",
+                "lj-search/scripts/provider_tools.py": "# pre-split provider\n",
+                "lj-search/scripts/fetch_oa.py": "print('pre-split acquisition')\n",
+                "lj-fetch/scripts/fetch_oa.py": (
+                    "from pathlib import Path\nimport runpy\n"
+                    "runpy.run_path(str(Path(__file__).parents[2] / 'lj-search/scripts/fetch_oa.py'))\n"
+                ),
+                "_shared/transport.py": "# pre-split transport\n",
+            }
+            for relative, content in old_files.items():
+                path = old_source / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            with mock.patch.object(installer, "ROOT", old_source):
+                installer.install_dest(dest, ["lj-search"], "copy", False, False, legacy_inventory)
+
+            state = installer.read_state(dest)
+            self.assertEqual(state["managed"]["lj-fetch"]["mode"], "resource")
+            self.assertFalse((dest / "_shared/provider_tools.py").exists())
+            before = installer.tree_digest(dest)
+            cli = SUITE / "scripts/install_skills.py"
+            for flags in ([], ["--dry-run"], ["--only", "_shared", "--only", "lj-fetch"]):
+                with self.subTest(flags=flags):
+                    failed = self.run_cli(cli, "copy", "--only", "lj-search", "--dest", dest,
+                                          *flags, cwd=tmp, expected=1)
+                    self.assertIn("--profile core", failed.stderr)
+                    self.assertIn("--profile full", failed.stderr)
+                    self.assertEqual(installer.tree_digest(dest), before)
+            self.run_cli(dest / "lj-fetch/scripts/fetch_oa.py", cwd=tmp)
+
+            self.run_cli(cli, "copy", "--profile", "core", "--dest", dest, cwd=tmp)
+            self.assertTrue((dest / "_shared/provider_tools.py").is_file())
+            self.assertFalse((dest / "lj-search/scripts/fetch_oa.py").exists())
+            self.assertTrue((dest / "lj-fetch/SKILL.md").is_file())
+            for relative in ("lj-search/scripts/discover_sources.py", "lj-fetch/scripts/fetch_oa.py"):
+                self.run_cli(dest / relative, "--help", cwd=tmp)
+            self.run_cli(cli, "copy", "--only", "lj-search", "--dest", dest, cwd=tmp)
+
     def test_retired_managed_directories_are_pruned_cleanly(self):
         data = installer.inventory()
         with tempfile.TemporaryDirectory() as temp:

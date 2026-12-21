@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ sys.path.insert(0, str(SUITE / "_shared"))
 sys.path.insert(0, str(SUITE / "lj-search" / "scripts"))
 
 import analyze_landscape  # noqa: E402
+import corpus_index  # noqa: E402
 import corpus_schema  # noqa: E402
 import discover_sources  # noqa: E402
 import multi_frame  # noqa: E402
@@ -20,6 +22,85 @@ import semantic_screen  # noqa: E402
 
 
 class SearchV4Tests(unittest.TestCase):
+    def test_local_recall_scopes_both_pools_before_ranking_and_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            papers, transcripts = raw / "papers", raw / "media/transcripts"
+            papers.mkdir(parents=True)
+            transcripts.mkdir(parents=True)
+            paper = papers / "study.md"
+            paper.write_text("---\ntitle: Forest census study\n---\nField detection.", encoding="utf-8")
+            for number in range(85):
+                content = (
+                    f"---\ntitle: Forest census field detection transcript {number}\n"
+                    "source_format: audio_asr\n---\nForest census field detection.\n"
+                )
+                (transcripts / f"transcript-{number}.md").write_text(content, encoding="utf-8")
+                (papers / f"misfiled-{number}.md").write_text(content, encoding="utf-8")
+
+            terms = ["forest census", "field detection"]
+            with (
+                mock.patch.object(corpus_index, "cache_home", return_value=Path(tmp) / "cache"),
+                mock.patch.object(discover_sources, "_recall_local", side_effect=AssertionError("FTS bypassed")),
+            ):
+                academic = discover_sources.recall_local_all_media(raw, terms, 40)
+                self.assertEqual([Path(record["local_path"]) for record in academic], [paper])
+                opted_in = discover_sources.recall_local_all_media(raw, terms, 40, include_media=True)
+                self.assertEqual(Path(opted_in[0]["local_path"]), paper)
+                self.assertEqual(len(opted_in), 41)
+                self.assertTrue(all(Path(record["local_path"]).parent == transcripts for record in opted_in[1:]))
+
+            with mock.patch.object(corpus_index, "recall_all_media_fts", side_effect=sqlite3.OperationalError):
+                academic = discover_sources.recall_local_all_media(raw, terms, 40)
+                self.assertEqual([Path(record["local_path"]) for record in academic], [paper])
+                opted_in = discover_sources.recall_local_all_media(raw, terms, 40, include_media=True)
+                self.assertEqual(Path(opted_in[0]["local_path"]), paper)
+                self.assertEqual(len(opted_in), 41)
+                self.assertTrue(all(Path(record["local_path"]).parent == transcripts for record in opted_in[1:]))
+
+    def test_matching_transcript_never_marks_scholarly_manifest_work_local(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            papers, transcripts = raw / "papers", raw / "media/transcripts"
+            papers.mkdir(parents=True)
+            transcripts.mkdir(parents=True)
+            title = "Forest census field detection"
+            content = f"---\ntitle: {title}\nsource_format: youtube_captions\n---\n{title}\n"
+            (transcripts / "talk.md").write_text(content, encoding="utf-8")
+            (papers / "misfiled.md").write_text(content, encoding="utf-8")
+            (papers / "_provenance.jsonl").write_text(
+                "\n".join(json.dumps({"slug": name, "title": title}) for name in ("misfiled", "orphan")) + "\n",
+                encoding="utf-8")
+            (papers / "local-study.md").write_text(
+                "---\ntitle: Independent forest study\n---\nForest census.\n", encoding="utf-8")
+
+            paper = {"title": title, "doi": "10.1000/field-detection", "work_type": "journal-article",
+                     "routes": ["fixture"], "is_retracted": False}
+            owned = {"title": "Independent forest study", "work_type": "journal-article"}
+            with mock.patch.object(corpus_index, "cache_home", return_value=Path(tmp) / "cache"):
+                for heads in (None, {}):
+                    with self.subTest(fallback=heads is not None):
+                        records = [dict(paper), dict(owned)]
+                        discover_sources.mark_local_holdings(records, papers, raw, heads=heads)
+                        self.assertFalse(records[0]["in_local_corpus"])
+                        self.assertTrue(records[1]["in_local_corpus"])
+                        self.assertEqual(discover_sources.build_fetch_manifest(records)["papers"][0]["doi"], paper["doi"])
+
+                manifest, ledger = Path(tmp) / "manifest.json", Path(tmp) / "ledger.json"
+                report = {"source": "europepmc", "route": "fixture", "http_status": 200, "count": 1}
+                with mock.patch.object(discover_sources, "search_europepmc", return_value=([dict(paper)], report)):
+                    code = discover_sources.main([
+                        "--query", title, "--sources", "europepmc", "--online", "--privacy", "published",
+                        "--local-raw-root", str(raw), "--local-dir", str(papers), "--no-relevance-filter",
+                        "--out", str(ledger), "--manifest-out", str(manifest),
+                        "--media-manifest-out", str(Path(tmp) / "media.json"),
+                    ])
+                self.assertEqual(code, 0)
+                hits = [row for row in json.loads(ledger.read_bytes())["results"] if row["title"] == title]
+                self.assertEqual({row["work_type"]: row["in_local_corpus"] for row in hits},
+                                 {"journal-article": False, "podcast-interview": True})
+                self.assertEqual([row["doi"] for row in json.loads(manifest.read_bytes())["papers"]], [paper["doi"]])
+
     def test_unicode_multilingual_title_normalization_and_alias_back_registration(self):
         # Russian Cyrillic, Japanese Kana+Kanji, French diacritics must NOT be stripped empty!
         ru = corpus_schema.normalize_title_key("Монгольская империя и улус Джучи")
