@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Bake per-beat neural TTS narration MP3s as inline data:audio/mpeg URIs into an explainer manifest.
+"""Bake per-beat neural TTS narration as inline data:audio/* URIs into an explainer manifest.
 
-Optional dependency: `edge-tts` (install with `pip install edge-tts`).
-Uses a pure-stdlib MPEG audio frame parser to measure exact MP3 duration (no ffmpeg required).
+Engines:
+  - edge   (default): Microsoft neural voices via `edge-tts` (pip install edge-tts), zero API key.
+                      Defaults to warm multilingual bilingual voices (`en-US-AvaMultilingualNeural`
+                      or `en-US-AndrewMultilingualNeural`) at natural +0% rate so viewer speed
+                      controls (1x-3x) stay relaxed and crisp.
+  - gemini (optional): Google Gemini 2.5 Flash/Pro native TTS via REST (`GEMINI_API_KEY`, pure stdlib).
+
+Uses a pure-stdlib MPEG frame parser / WAV header writer (no ffmpeg required).
 """
 from __future__ import annotations
 
@@ -11,24 +17,28 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
+import struct
 import sys
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from build_explainer import load_strict_json  # noqa: E402
 
-DEFAULT_VOICES = {
-    "zh": "zh-CN-XiaoxiaoNeural",
+DEFAULT_EDGE_VOICES = {
+    "zh": "en-US-AvaMultilingualNeural",
     "en": "en-US-AndrewMultilingualNeural",
 }
+DEFAULT_GEMINI_VOICE = "Sulafat"
 
 _BITRATES_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 _BITRATES_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
 _SAMPLE_RATES = {
-    3: [44100, 48000, 32000],  # MPEG 1
-    2: [22050, 24000, 16000],  # MPEG 2
-    0: [11025, 12000, 8000],   # MPEG 2.5
+    3: [44100, 48000, 32000],
+    2: [22050, 24000, 16000],
+    0: [11025, 12000, 8000],
 }
 
 
@@ -60,77 +70,146 @@ def measure_mp3_duration_sec(data: bytes) -> float:
     return round(total_sec, 2)
 
 
-async def _synth_one(text: str, voice: str, rate: str, out_mp3: Path) -> None:
+def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = 24000, channels: int = 1) -> bytes:
+    byte_rate = sample_rate * channels * 2
+    block_align = channels * 2
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + len(pcm_bytes), b"WAVE",
+        b"fmt ", 16, 1, channels, sample_rate, byte_rate, block_align, 16,
+        b"data", len(pcm_bytes),
+    )
+    return header + pcm_bytes
+
+
+async def _synth_edge(text: str, voice: str, rate: str, out_mp3: Path) -> None:
     import edge_tts
 
     comm = edge_tts.Communicate(text=text, voice=voice, rate=rate)
     await comm.save(str(out_mp3))
 
 
+def _synth_gemini(text: str, voice: str, model: str, lang: str, out_wav: Path) -> float:
+    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY is not set in environment")
+    style = (
+        "用温和、自然、放松的一对一科研对话口吻朗读下面这段文字（绝不要播音腔）：\n"
+        if lang.startswith("zh")
+        else "Read the following explanation in a warm, natural, conversational scholarly tone:\n"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    payload = {
+        "contents": [{"parts": [{"text": style + text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
+        },
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    pcm = base64.b64decode(data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+    out_wav.write_bytes(_pcm16_to_wav(pcm, sample_rate=24000, channels=1))
+    return round(len(pcm) / (24000 * 2), 2)
+
+
 async def bake_manifest_audio(
     manifest_path: Path,
     out_manifest: Path,
+    engine: str = "edge",
     voice: str | None = None,
-    rate: str = "+4%",
+    rate: str = "+0%",
+    gemini_model: str = "gemini-2.5-flash-preview-tts",
     cache_dir: Path | None = None,
-    pad_sec: float = 0.85,
+    pad_sec: float = 0.75,
 ) -> dict:
-    try:
-        import edge_tts  # noqa: F401
-    except ImportError as exc:
-        raise RuntimeError("edge-tts is not installed; install with `pip install edge-tts`") from exc
-
     manifest = load_strict_json(manifest_path)
     lang = str(manifest.get("lang", "en")).lower()
-    chosen_voice = voice or DEFAULT_VOICES.get("zh" if lang.startswith("zh") else "en", DEFAULT_VOICES["en"])
+    if engine == "edge":
+        try:
+            import edge_tts  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError("edge-tts is not installed; install with `pip install edge-tts`") from exc
+        chosen_voice = voice or DEFAULT_EDGE_VOICES.get("zh" if lang.startswith("zh") else "en", DEFAULT_EDGE_VOICES["en"])
+    elif engine == "gemini":
+        chosen_voice = voice or DEFAULT_GEMINI_VOICE
+    else:
+        raise ValueError(f"Unsupported engine: {engine!r}")
+
     cdir = cache_dir or (out_manifest.parent / "_tts_cache")
     cdir.mkdir(parents=True, exist_ok=True)
 
     beats = manifest.get("beats") or []
     summary = []
-    total_mp3_bytes = 0
+    total_bytes = 0
 
     for idx, beat in enumerate(beats):
         text = str(beat.get("narration") or beat.get("caption") or "").strip()
         if not text:
             continue
-        key = hashlib.sha256(f"{chosen_voice}|{rate}|{text}".encode("utf-8")).hexdigest()[:16]
-        mp3_path = cdir / f"beat-{idx:02d}-{key}.mp3"
-        if not mp3_path.is_file() or mp3_path.stat().st_size < 256:
-            await _synth_one(text, chosen_voice, rate, mp3_path)
-        raw = mp3_path.read_bytes()
-        dur = measure_mp3_duration_sec(raw)
-        total_mp3_bytes += len(raw)
-        beat["audioDataUri"] = "data:audio/mpeg;base64," + base64.b64encode(raw).decode("ascii")
+        key = hashlib.sha256(f"{engine}|{chosen_voice}|{rate}|{text}".encode("utf-8")).hexdigest()[:16]
+        if engine == "edge":
+            audio_path = cdir / f"beat-{idx:02d}-{key}.mp3"
+            if not audio_path.is_file() or audio_path.stat().st_size < 256:
+                await _synth_edge(text, chosen_voice, rate, audio_path)
+            raw = audio_path.read_bytes()
+            dur = measure_mp3_duration_sec(raw)
+            mime = "audio/mpeg"
+        else:
+            audio_path = cdir / f"beat-{idx:02d}-{key}.wav"
+            if not audio_path.is_file() or audio_path.stat().st_size < 256:
+                dur = _synth_gemini(text, chosen_voice, gemini_model, lang, audio_path)
+                raw = audio_path.read_bytes()
+            else:
+                raw = audio_path.read_bytes()
+                dur = round(max(0, len(raw) - 44) / (24000 * 2), 2)
+            mime = "audio/wav"
+
+        total_bytes += len(raw)
+        beat["audioDataUri"] = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
         if dur > 0:
             beat["audioDurSec"] = dur
-            beat["durationSec"] = round(max(float(beat.get("durationSec") or 4.0), dur + pad_sec), 2)
-        summary.append({"beat": idx + 1, "id": beat.get("id"), "mp3_bytes": len(raw), "audioDurSec": dur})
+            beat["durationSec"] = round(max(4.0, dur + pad_sec), 2)
+        summary.append({"beat": idx + 1, "id": beat.get("id"), "audio_bytes": len(raw), "audioDurSec": dur})
 
     out_manifest.parent.mkdir(parents=True, exist_ok=True)
     out_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return {
         "ok": True,
+        "engine": engine,
         "voice": chosen_voice,
         "rate": rate,
         "beats_baked": len(summary),
-        "total_mp3_bytes": total_mp3_bytes,
+        "total_audio_bytes": total_bytes,
         "out_manifest": str(out_manifest),
         "beats": summary,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Bake per-beat neural TTS MP3 audio into an explainer manifest.")
+    ap = argparse.ArgumentParser(description="Bake per-beat neural TTS audio into an explainer manifest.")
     ap.add_argument("--manifest", required=True, type=Path, help="Input manifest.json")
     ap.add_argument("--out", required=True, type=Path, help="Output manifest with inline audioDataUri fields")
-    ap.add_argument("--voice", default=None, help="edge-tts voice name (default by manifest.lang)")
-    ap.add_argument("--rate", default="+4%", help="Speaking rate adjustment (default: +4%%)")
-    ap.add_argument("--cache-dir", type=Path, default=None, help="Optional MP3 cache directory")
+    ap.add_argument("--engine", choices=("edge", "gemini"), default="edge", help="TTS engine (default: edge)")
+    ap.add_argument("--voice", default=None, help="Voice name (default by engine & manifest.lang)")
+    ap.add_argument("--rate", default="+0%", help="edge-tts speaking rate (default: +0%%)")
+    ap.add_argument("--gemini-model", default="gemini-2.5-flash-preview-tts", help="Gemini TTS model name")
+    ap.add_argument("--cache-dir", type=Path, default=None, help="Optional audio cache directory")
     args = ap.parse_args(argv)
 
     try:
-        res = asyncio.run(bake_manifest_audio(args.manifest, args.out, voice=args.voice, rate=args.rate, cache_dir=args.cache_dir))
+        res = asyncio.run(
+            bake_manifest_audio(
+                args.manifest,
+                args.out,
+                engine=args.engine,
+                voice=args.voice,
+                rate=args.rate,
+                gemini_model=args.gemini_model,
+                cache_dir=args.cache_dir,
+            )
+        )
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         return 1
