@@ -85,7 +85,8 @@
   .ex-series-nav {
     display: none;
     align-items: baseline;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 6px 10px;
     font-family: var(--ex-font-sans);
     font-size: 13px;
     color: var(--ex-subtle);
@@ -418,6 +419,8 @@
   html[data-capture="1"] .ex-caption-footer { font-size: 16px; }
   @media (max-width: 640px) {
     .ex-app { padding: 10px 12px 18px; }
+    .ex-header { flex-wrap: wrap; gap: 6px; }
+    .ex-header-meta { width: 100%; justify-content: flex-start; gap: 6px 10px; }
     .ex-caption-dock { font-size: 14px; min-height: 64px; padding: 8px 10px; }
     .ex-controls { gap: 6px; flex-wrap: wrap; }
     .ex-scrub { order: -1; flex: 1 1 100%; min-width: 0; }
