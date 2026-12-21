@@ -181,7 +181,7 @@ def _synth_gemini(text: str, voice: str, model: str, lang: str, out_wav: Path) -
 async def bake_manifest_audio(
     manifest_path: Path,
     out_manifest: Path,
-    engine: str = "edge",
+    engine: str = "auto",
     voice: str | None = None,
     rate: str = "+0%",
     gemini_model: str = "gemini-2.5-flash-preview-tts",
@@ -190,6 +190,8 @@ async def bake_manifest_audio(
 ) -> dict:
     manifest = load_strict_json(manifest_path)
     lang = str(manifest.get("lang", "en")).lower()
+    if engine == "auto":
+        engine = "doubao" if _load_secret("VOLC_DOUBAO_VOICE_API_KEY") else "edge"
     if engine == "edge":
         try:
             import edge_tts  # noqa: F401
@@ -266,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Bake per-beat neural TTS audio into an explainer manifest.")
     ap.add_argument("--manifest", required=True, type=Path, help="Input manifest.json")
     ap.add_argument("--out", required=True, type=Path, help="Output manifest with inline audioDataUri fields")
-    ap.add_argument("--engine", choices=("edge", "doubao", "gemini"), default="edge", help="TTS engine (default: edge)")
+    ap.add_argument("--engine", choices=("auto", "edge", "doubao", "gemini"), default="auto", help="TTS engine (default: auto -> doubao if key present else edge)")
     ap.add_argument("--voice", default=None, help="Voice name (default by engine & manifest.lang)")
     ap.add_argument("--rate", default="+0%", help="edge-tts speaking rate (default: +0%%)")
     ap.add_argument("--gemini-model", default="gemini-2.5-flash-preview-tts", help="Gemini TTS model name")
