@@ -570,7 +570,7 @@
      * Returns 0 before cueIdx starts, smoothly eases 0->1 during cueIdx's exact spoken timestamps,
      * and stays 1 once finished (or when settled for QA/reduced-motion).
      */
-    cue(state, cueIdx, startFrac = 0, endFrac = 0.85, fn = easeOutCubic) {
+    cue(state, cueIdx, startFrac = 0, endFrac = 0.85, fn = easeOutCubic, totalCues = 4) {
       if (state && state.settled) return 1;
       const marks = state && Array.isArray(state.cueMarks) ? state.cueMarks : [];
       if (marks.length && marks[cueIdx]) {
@@ -578,11 +578,11 @@
         const s0 = Number(m.startSec ?? 0);
         const s1 = Number(m.endSec ?? (s0 + 1));
         const dur = Math.max(0.2, s1 - s0);
-        const tSec = Number(state.beatSec ?? 0);
+        const tSec = Number(state.mediaSec ?? state.beatSec ?? 0);
         const raw = (tSec - (s0 + dur * startFrac)) / Math.max(0.12, dur * Math.max(0.05, endFrac - startFrac));
         return fn(clamp01(raw));
       }
-      const n = Math.max(1, marks.length || 3);
+      const n = Math.max(1, marks.length || totalCues || (cueIdx + 1));
       const frac0 = (cueIdx + startFrac) / n;
       const frac1 = (cueIdx + Math.max(startFrac + 0.05, endFrac)) / n;
       return phase(Number(state?.p ?? 1), frac0, frac1, fn);
@@ -1019,6 +1019,7 @@
   narratorEl.playbackRate = playbackRate;
   document.body.appendChild(narratorEl);
   let voiceEnabled = hasEmbeddedAudio;
+  let userMuted = false;
   let audioBlocked = false;
   let userToggledSandbox = false;
 
@@ -1087,23 +1088,36 @@
     return vs.find((v) => String(v.lang || "").toLowerCase().startsWith(want)) || null;
   }
 
-  function stopVoice() {
+  function stopVoice(resetTime = true) {
     if (audioEndTimer !== null) { clearTimeout(audioEndTimer); audioEndTimer = null; }
-    try { narratorEl.pause(); narratorEl.currentTime = 0; } catch (_) {}
+    try {
+      narratorEl.pause();
+      if (resetTime) narratorEl.currentTime = 0;
+    } catch (_) {}
     if ("speechSynthesis" in window) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
   }
 
-  function speakBeat(beatIdx) {
+  function speakBeat(beatIdx, offsetSec = 0) {
     if (!voiceEnabled || qaMode) return;
-    stopVoice();
     const b = beats[beatIdx];
     if (!b) return;
     if (typeof b.audioDataUri === "string" && b.audioDataUri.startsWith("data:audio/")) {
+      if (audioEndTimer !== null) { clearTimeout(audioEndTimer); audioEndTimer = null; }
       try {
-        if (narratorEl.src !== b.audioDataUri) narratorEl.src = b.audioDataUri;
-        narratorEl.currentTime = 0;
+        const sameSrc = narratorEl.src === b.audioDataUri;
+        if (!sameSrc) narratorEl.src = b.audioDataUri;
+        const seekTo = Math.max(0, Number(offsetSec) || 0);
+        const applySeek = () => {
+          try {
+            const maxT = Number.isFinite(narratorEl.duration) && narratorEl.duration > 0.1 ? narratorEl.duration - 0.05 : seekTo;
+            narratorEl.currentTime = Math.min(seekTo, maxT);
+          } catch (_) {}
+        };
+        if (sameSrc && narratorEl.readyState >= 1) applySeek();
+        else if (seekTo > 0) narratorEl.addEventListener("loadedmetadata", applySeek, { once: true });
+        else try { narratorEl.currentTime = 0; } catch (_) {}
         narratorEl.preservesPitch = true;
         narratorEl.playbackRate = playbackRate;
         const pr = narratorEl.play();
@@ -1119,6 +1133,7 @@
       }
       return;
     }
+    stopVoice(true);
     const text = (b.caption || "").trim();
     const voice = findSpeechVoice();
     if (!text || !voice) return;
@@ -1186,13 +1201,20 @@
     voiceBtn.addEventListener("click", () => {
       if (voiceBtn.disabled) return;
       if (audioBlocked) {
+        userMuted = false;
         unlockAndPlayCurrent(true);
         return;
       }
       voiceEnabled = !voiceEnabled;
+      userMuted = !voiceEnabled;
       syncVoiceButton();
-      if (voiceEnabled) speakBeat(lastCapBeat >= 0 ? lastCapBeat : 0);
-      else stopVoice();
+      if (voiceEnabled) {
+        const curIdx = clamp(lastCapBeat >= 0 ? lastCapBeat : 0, 0, Math.max(0, beats.length - 1));
+        const curOff = beatStarts[curIdx] ? Math.max(0, clock.t - beatStarts[curIdx].start) : 0;
+        speakBeat(curIdx, curOff);
+      } else {
+        stopVoice(false);
+      }
     });
   }
   if (sandboxBtn) {
@@ -1223,7 +1245,7 @@
   if (seriesNavEl && manifest.series && typeof manifest.series === "object") {
     const s = manifest.series;
     const links = [];
-    const safeHref = (u) => typeof u === "string" && u.trim() && !/^(?:javascript:|data:|https?:|\/\/)/i.test(u.trim());
+    const safeHref = (u) => typeof u === "string" && /^(?:\.\.\/|\.\/)?[A-Za-z0-9._\/-]+\.html(?:[?#][A-Za-z0-9._=&%-]*)?$/.test(u.trim());
     if (safeHref(s.prev_url)) links.push({ href: s.prev_url, text: `← ${s.prev_label || "上一集"}` });
     if (safeHref(s.hub_url)) links.push({ href: s.hub_url, text: s.hub_label || "系列总目录" });
     if (safeHref(s.next_url)) links.push({ href: s.next_url, text: `${s.next_label || "下一集"} →` });
@@ -1317,8 +1339,10 @@
     const beatSec = pOverride !== null
       ? slot.dur
       : clamp(t - slot.start, 0, slot.dur);
+    const audioActiveHere = hasEmbeddedAudio && voiceEnabled && !audioBlocked && b.audioDataUri && narratorEl.src === b.audioDataUri && !narratorEl.paused && !narratorEl.ended;
+    const mediaSec = pOverride !== null ? slot.dur : (audioActiveHere ? narratorEl.currentTime : beatSec);
     const beatCues = Array.isArray(b.cueMarks) ? b.cueMarks : [];
-    const enrichedState = Object.assign({}, state, { beatSec, beatDur: slot.dur, cueMarks: beatCues });
+    const enrichedState = Object.assign({}, state, { beatSec, mediaSec, beatDur: slot.dur, cueMarks: beatCues });
 
     window.__EX_RENDER_STAGE__(enrichedState, layers, ExStage, manifest);
 
@@ -1447,8 +1471,7 @@
     let next;
     if (audioMaster && curSlot) {
       if (!narratorEl.paused && !narratorEl.ended && Number.isFinite(narratorEl.duration) && narratorEl.duration > 0) {
-        const audioFrac = clamp01(narratorEl.currentTime / narratorEl.duration);
-        next = curSlot.start + audioFrac * Math.max(0.05, curSlot.dur - 0.02);
+        next = curSlot.start + Math.min(curSlot.dur - 0.02, narratorEl.currentTime);
       } else {
         // Hold smoothly inside current beat while audio buffers or waits for ended->next transition
         next = Math.min(clock.t + dt * playbackRate, curSlot.settledT);
@@ -1484,18 +1507,19 @@
     clock.lastTs = 0;
     playBtn.textContent = "Pause";
     const curBeat = clamp(Math.floor(tToBeatU(clock.t)), 0, beats.length - 1);
-    if (hasEmbeddedAudio) {
+    const beatOffset = beatStarts[curBeat] ? Math.max(0, clock.t - beatStarts[curBeat].start) : 0;
+    if (hasEmbeddedAudio && !userMuted) {
       voiceEnabled = true;
       setAudioBlocked(false);
     }
-    speakBeat(curBeat);
+    if (voiceEnabled) speakBeat(curBeat, beatOffset);
     clock.rafId = requestAnimationFrame(tick);
   }
   function pause() {
     clock.playing = false;
     playBtn.textContent = "Play";
     if (clock.rafId !== null) { cancelAnimationFrame(clock.rafId); clock.rafId = null; }
-    stopVoice();
+    stopVoice(false);
   }
   function jumpBeat(delta) {
     if (!beats.length) return;

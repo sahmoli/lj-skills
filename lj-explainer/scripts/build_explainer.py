@@ -212,12 +212,14 @@ def sanitize_public_manifest(manifest: dict) -> dict:
             out["plates"] = clean_plates
     if isinstance(manifest.get("series"), dict):
         s_clean = {}
+        safe_rel_re = re.compile(r"^(?:\.\./|\./)?[A-Za-z0-9._/-]+\.html(?:[?#][A-Za-z0-9._=&%-]*)?$")
         for k in PUBLIC_SERIES_KEYS:
             v = manifest["series"].get(k)
             if isinstance(v, str) and v.strip():
-                if k.endswith("_url") and re.match(r"^(?:javascript:|data:|https?:|//|[A-Za-z]:\\|/)", v.strip(), re.I):
+                val = v.strip()
+                if k.endswith("_url") and (any(ord(ch) < 32 for ch in val) or not safe_rel_re.fullmatch(val)):
                     continue
-                s_clean[k] = v.strip()
+                s_clean[k] = val
         if s_clean:
             out["series"] = s_clean
     if type(manifest.get("sandbox_from_beat")) is int and manifest["sandbox_from_beat"] >= 0:

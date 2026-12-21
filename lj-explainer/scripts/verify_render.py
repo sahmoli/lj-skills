@@ -201,7 +201,12 @@ def audit_html(
                         return leaves.some(isPainted);
                     }).map(el => el.getAttribute('data-entity'));
                     const stageVisuals = (() => {
-                        const imgs = [...svg.querySelectorAll('image')].filter(n => effOp(n) > 0.05 && n.getBoundingClientRect().width > 40).length;
+                        const stageArea = Math.max(1, sRect.width * sRect.height);
+                        const imgs = [...svg.querySelectorAll('image')].filter(n => {
+                            if (effOp(n) <= 0.35) return false;
+                            const r = n.getBoundingClientRect();
+                            return (r.width * r.height) / stageArea >= 0.18;
+                        }).length;
                         const bigRects = [...svg.querySelectorAll('rect')].filter(n => {
                             if (effOp(n) <= 0.05) return false;
                             const r = n.getBoundingClientRect();
