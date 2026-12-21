@@ -27,7 +27,7 @@ for p in (str(SUITE_ROOT), str(HERE)):
         sys.path.insert(0, p)
 
 from _lj._pixels import composite_rgba, contrast_ratio, parse_rgba  # noqa: E402
-from _lj.browser import audit_svg_pixel_contrast, launch_chromium, probe_controls, view  # noqa: E402
+from _lj.browser import AUDIT_JS, audit_svg_pixel_contrast, launch_chromium, probe_controls, view  # noqa: E402
 from build_explainer import file_sha256  # noqa: E402
 
 
@@ -245,6 +245,11 @@ def audit_html(
 
                 if out_dir:
                     page.screenshot(path=str(out_dir / f"beat-{b_idx:02d}.png"), animations="disabled")
+
+                # Shared SVG <text> vs <text> overlap check via _lj/browser.py AUDIT_JS
+                svg_ov = page.evaluate(AUDIT_JS, {"vw": 1600, "checkOverflow": False, "minFloorPx": 14, "carrier": "explainer", "rootSel": ".ex-stage-wrap"}).get("svgTextOverlaps") or []
+                for ov in svg_ov:
+                    err("ggeom.svg_text_overlap", f"beat {b_idx} SVG text overlap ({ov['overlap']}): {ov['a']!r} vs {ov['b']!r}")
 
                 # Shared pure-stdlib 10-slice SVG pixel contrast (zero Pillow dep)
                 for cf in audit_svg_pixel_contrast(page, info["texts"], scale=1.0):

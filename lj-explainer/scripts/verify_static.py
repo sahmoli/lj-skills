@@ -656,12 +656,13 @@ def check_artifact(
         if rx.search(js_blob):
             err(code, msg)
 
-    # Scoped Math.sin check: only allowed when explicitly near an analytical-equation declaration
-    for sin_m in re.finditer(r"Math\.sin\s*\(", js_blob):
-        window_ctx = js_blob[max(0, sin_m.start() - 240):min(len(js_blob), sin_m.end() + 240)]
-        if 'analytical-equation' not in window_ctx:
-            err("slop.math_sin", "Math.sin() curve found outside an explicit 'analytical-equation' series context")
-            break
+    # Scoped Math.sin check: allow explicit analytical-equation block/file declaration for geometry/ODEs
+    if "// analytical-equation-file" not in js_blob:
+        for sin_m in re.finditer(r"Math\.sin\s*\(", js_blob):
+            window_ctx = js_blob[max(0, sin_m.start() - 320):min(len(js_blob), sin_m.end() + 240)]
+            if "analytical-equation" not in window_ctx:
+                err("slop.math_sin", "Math.sin() curve found outside an explicit 'analytical-equation' series context")
+                break
 
     return {
         "ok": len(errors) == 0,

@@ -7,20 +7,22 @@
 <style>
   :root {
     --ex-bg: #FBF9F6;
-    --ex-surface: #F2EEE7;
-    --ex-border: #D9D1C4;
-    --ex-ink: #1F1D1A;
-    --ex-muted: #5C554C;
-    --ex-accent: #9E4A24;
-    --ex-c1: #0072B2;
-    --ex-c2: #D55E00;
-    --ex-c3: #009E73;
-    --ex-c4: #CC79A7;
-    --ex-c5: #56B4E9;
-    --ex-c6: #E69F00;
-    --ex-font-sans: system-ui, -apple-system, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    --ex-font-serif: Georgia, "Times New Roman", "Noto Serif SC", "Songti SC", serif;
-    --ex-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace;
+    --ex-surface: #F1EEE9;
+    --ex-border: #E2DDD6;
+    --ex-ink: #2E2926;
+    --ex-muted: #5C524B;
+    --ex-subtle: #6E655E;
+    --ex-accent: #94501F;
+    --ex-c1: #94501F;
+    --ex-c2: #2F6F6A;
+    --ex-c3: #2F5844;
+    --ex-c4: #334E63;
+    --ex-c5: #946532;
+    --ex-c6: #8A3B32;
+    --ex-font-sans: "Noto Sans SC", "Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --ex-font-serif: "Newsreader", "Noto Serif SC", Georgia, "Times New Roman", "Songti SC", serif;
+    --ex-font-mono: "IBM Plex Mono", "Noto Sans SC", ui-monospace, "SFMono-Regular", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+    --ex-ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
   }
   /* __EX_BRAND_CSS__ */
 
@@ -32,24 +34,28 @@
     color: var(--ex-ink);
     font-family: var(--ex-font-sans);
     font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    font-kerning: normal;
+    font-variant-numeric: lining-nums tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
   .ex-app {
     max-width: 1440px;
     margin: 0 auto;
-    padding: 16px 20px 24px;
+    padding: 16px 24px 24px;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
   .ex-banner {
     display: none;
-    padding: 8px 12px;
-    background: #F6E6D4;
+    padding: 8px 14px;
+    background: #F3E2D3;
     color: #5C2B10;
-    border: 1px solid #C89B73;
+    border: 1px solid #D9B99B;
+    border-radius: 8px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.02em;
   }
   .ex-banner.visible { display: block; }
@@ -59,20 +65,22 @@
     align-items: baseline;
     gap: 16px;
     border-bottom: 1px solid var(--ex-border);
-    padding-bottom: 8px;
+    padding-bottom: 10px;
   }
   .ex-title {
     margin: 0;
     font-family: var(--ex-font-serif);
-    font-size: clamp(18px, 2vw, 24px);
+    font-size: clamp(19px, 2vw, 24px);
     font-weight: 400;
+    letter-spacing: -0.01em;
+    color: var(--ex-ink);
   }
   .ex-mode-tag {
     font-family: var(--ex-font-mono);
     font-size: 12px;
-    color: var(--ex-muted);
+    color: var(--ex-subtle);
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.1em;
     white-space: nowrap;
   }
   #capture-frame {
@@ -85,7 +93,7 @@
     width: 100%;
     aspect-ratio: 16 / 9;
     background: var(--ex-bg);
-    border: 1px solid var(--ex-border);
+    border: 0;
     overflow: hidden;
   }
   #master-stage {
@@ -93,65 +101,113 @@
     height: 100%;
     display: block;
     font-family: var(--ex-font-sans);
+    font-kerning: normal;
+    font-variant-numeric: lining-nums tabular-nums;
   }
   #master-stage text { font-synthesis: none; }
+  #master-stage .ex-svg-kicker {
+    font-family: var(--ex-font-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  #master-stage .ex-svg-title {
+    font-family: var(--ex-font-serif);
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
+  #master-stage .ex-svg-mono {
+    font-family: var(--ex-font-mono);
+    font-variant-numeric: tabular-nums;
+  }
   .ex-caption-dock {
-    min-height: 58px;
-    padding: 10px 14px;
+    min-height: 62px;
+    padding: 12px 4px 8px;
     font-size: 16px;
-    line-height: 1.48;
+    line-height: 1.54;
     color: var(--ex-ink);
     background: var(--ex-bg);
-    border: 1px solid var(--ex-border);
-    border-top: 0;
+    border: 0;
+    border-top: 1px solid var(--ex-border);
   }
   .ex-caption-footer {
     margin-top: 4px;
     font-size: 13px;
-    color: var(--ex-muted);
+    line-height: 1.4;
+    color: var(--ex-subtle);
     font-family: var(--ex-font-mono);
   }
   .ex-controls {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: nowrap;
+    padding: 8px 12px;
+    background: var(--ex-surface);
+    border: 1px solid var(--ex-border);
+    border-radius: 10px;
   }
   .ex-btn {
-    height: 30px;
-    padding: 0 12px;
+    appearance: none;
+    height: 28px;
+    padding: 0 13px;
     font-size: 13px;
+    font-weight: 400;
     line-height: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-family: var(--ex-font-sans);
-    background: var(--ex-surface);
-    color: var(--ex-ink);
+    background: var(--ex-bg);
+    color: var(--ex-muted);
     border: 1px solid var(--ex-border);
+    border-radius: 999px;
     cursor: pointer;
     white-space: nowrap;
+    transition: border-color 160ms var(--ex-ease-ui), color 160ms var(--ex-ease-ui), background-color 160ms var(--ex-ease-ui), transform 110ms var(--ex-ease-ui);
   }
-  .ex-btn:hover { border-color: var(--ex-ink); }
+  .ex-btn:hover { border-color: var(--ex-accent); color: var(--ex-ink); }
+  .ex-btn:active { transform: scale(0.97); }
+  .ex-btn[aria-pressed="true"] {
+    background: var(--ex-accent);
+    color: var(--ex-bg);
+    border-color: var(--ex-accent);
+  }
   .ex-btn:focus-visible, .ex-beat-pill:focus-visible { outline: 2px solid var(--ex-accent); outline-offset: 2px; }
   .ex-scrub {
+    -webkit-appearance: none;
+    appearance: none;
     flex: 1 1 auto;
     min-width: 100px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--ex-border);
+    cursor: pointer;
     accent-color: var(--ex-accent);
+  }
+  .ex-scrub::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--ex-accent);
+    border: 2px solid var(--ex-bg);
+    box-shadow: 0 1px 3px rgba(46, 41, 38, 0.28);
   }
   .ex-time {
     font-family: var(--ex-font-mono);
     font-variant-numeric: tabular-nums;
-    font-size: 13px;
-    color: var(--ex-muted);
-    min-width: 92px;
+    font-size: 12px;
+    color: var(--ex-subtle);
+    min-width: 88px;
     text-align: right;
     white-space: nowrap;
   }
   .ex-workbench {
     background: var(--ex-surface);
     border: 1px solid var(--ex-border);
-    padding: 12px 14px;
+    border-radius: 10px;
+    padding: 12px 16px;
     display: flex;
     flex-wrap: wrap;
     gap: 16px;
@@ -163,12 +219,41 @@
     align-items: center;
     gap: 8px;
     font-size: 13px;
+    color: var(--ex-ink);
+  }
+  .ex-param input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--ex-border);
+    accent-color: var(--ex-accent);
+    cursor: pointer;
+  }
+  .ex-param input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--ex-accent);
+    border: 2px solid var(--ex-bg);
+  }
+  .ex-param select {
+    height: 28px;
+    padding: 0 10px;
+    font-family: var(--ex-font-sans);
+    font-size: 13px;
+    color: var(--ex-ink);
+    background: var(--ex-bg);
+    border: 1px solid var(--ex-border);
+    border-radius: 999px;
   }
   .ex-param output {
     font-family: var(--ex-font-mono);
     font-variant-numeric: tabular-nums;
     min-width: 44px;
-    color: var(--ex-ink);
+    color: var(--ex-accent);
   }
   .ex-beat-strip {
     display: flex;
@@ -176,31 +261,37 @@
     flex-wrap: wrap;
   }
   .ex-beat-pill {
-    height: 28px;
-    padding: 0 10px;
+    appearance: none;
+    height: 26px;
+    padding: 0 11px;
     font-size: 12px;
     line-height: 1;
     display: inline-flex;
     align-items: center;
     font-family: var(--ex-font-mono);
-    background: var(--ex-bg);
-    color: var(--ex-muted);
+    background: transparent;
+    color: var(--ex-subtle);
     border: 1px solid var(--ex-border);
+    border-radius: 999px;
     cursor: pointer;
+    transition: border-color 160ms var(--ex-ease-ui), color 160ms var(--ex-ease-ui), background-color 160ms var(--ex-ease-ui);
   }
+  .ex-beat-pill:hover { border-color: var(--ex-accent); color: var(--ex-ink); }
   .ex-beat-pill.active {
     color: var(--ex-bg);
-    background: var(--ex-accent);
-    border-color: var(--ex-accent);
+    background: var(--ex-ink);
+    border-color: var(--ex-ink);
   }
   .ex-brand-badge {
     display: none;
     position: absolute;
-    right: 10px;
-    bottom: 6px;
+    right: 14px;
+    bottom: 8px;
     font-size: 12px;
-    color: var(--ex-muted);
+    letter-spacing: 0.04em;
+    color: var(--ex-subtle);
     font-family: var(--ex-font-mono);
+    opacity: 0.8;
     pointer-events: none;
   }
   .ex-help-modal {
@@ -329,6 +420,8 @@
     <button type="button" class="ex-btn" id="btn-next" aria-label="Next beat">Next</button>
     <input type="range" class="ex-scrub" id="ex-scrub" min="0" max="1" step="0.01" value="0" aria-label="Timeline scrubber">
     <span class="ex-time" id="ex-time">0:00 / 0:00</span>
+    <button type="button" class="ex-btn" id="btn-voice" aria-pressed="false" aria-label="Toggle voice narration">Voice Off</button>
+    <button type="button" class="ex-btn" id="btn-sandbox" aria-expanded="true" aria-label="Toggle parameter sandbox">Controls</button>
     <button type="button" class="ex-btn" id="btn-reset" aria-label="Reset parameters">Reset</button>
     <button type="button" class="ex-btn" id="btn-help" aria-label="Keyboard shortcuts">?</button>
   </nav>
@@ -480,31 +573,31 @@
       const sx = (v) => x + ((Number(v) - x0) / (x1 - x0)) * w;
       const sy = (v) => y + h - ((Number(v) - y0) / (y1 - y0)) * h;
 
-      el("line", { x1: x, y1: y + h, x2: x + w, y2: y + h, stroke: "#4A443C", "stroke-width": 2 }, g);
-      el("line", { x1: x, y1: y, x2: x, y2: y + h, stroke: "#4A443C", "stroke-width": 2 }, g);
+      el("line", { x1: x, y1: y + h, x2: x + w, y2: y + h, stroke: "#5C524B", "stroke-width": 1.6 }, g);
+      el("line", { x1: x, y1: y, x2: x, y2: y + h, stroke: "#5C524B", "stroke-width": 1.6 }, g);
 
       for (let i = 0; i <= ticks; i++) {
         const xv = lerp(x0, x1, i / ticks);
         const px = sx(xv);
-        el("line", { x1: px, y1: y + h, x2: px, y2: y + h + 8, stroke: "#4A443C", "stroke-width": 1.5 }, g);
-        const xt = el("text", { x: px, y: y + h + 32, "text-anchor": "middle", "font-size": 22, fill: "#4A443C", "data-tick": "1" }, g);
+        el("line", { x1: px, y1: y + h, x2: px, y2: y + h + 7, stroke: "#5C524B", "stroke-width": 1.2 }, g);
+        const xt = el("text", { x: px, y: y + h + 32, "text-anchor": "middle", "font-size": 22, fill: "#5C524B", class: "ex-svg-mono", "data-tick": "1" }, g);
         xt.textContent = Number.isInteger(xv) ? String(xv) : xv.toFixed(1);
 
         const yv = lerp(y0, y1, i / ticks);
         const py = sy(yv);
-        el("line", { x1: x - 8, y1: py, x2: x, y2: py, stroke: "#4A443C", "stroke-width": 1.5 }, g);
-        el("line", { x1: x, y1: py, x2: x + w, y2: py, stroke: "#E6DFD3", "stroke-width": 1 }, g);
-        const yt = el("text", { x: x - 16, y: py + 7, "text-anchor": "end", "font-size": 22, fill: "#4A443C", "data-tick": "1" }, g);
+        el("line", { x1: x - 7, y1: py, x2: x, y2: py, stroke: "#5C524B", "stroke-width": 1.2 }, g);
+        if (i > 0) el("line", { x1: x, y1: py, x2: x + w, y2: py, stroke: "#EAE4DA", "stroke-width": 1 }, g);
+        const yt = el("text", { x: x - 15, y: py + 7, "text-anchor": "end", "font-size": 22, fill: "#5C524B", class: "ex-svg-mono", "data-tick": "1" }, g);
         yt.textContent = Number.isInteger(yv) ? String(yv) : yv.toFixed(1);
       }
 
       if (cfg.xLabel) {
-        const t = el("text", { x: x + w / 2, y: y + h + 68, "text-anchor": "middle", "font-size": 24, fill: "#1F1D1A" }, g);
+        const t = el("text", { x: x + w / 2, y: y + h + 68, "text-anchor": "middle", "font-size": 24, fill: "#2E2926" }, g);
         t.textContent = cfg.xLabel;
       }
       if (cfg.yLabel) {
         const t = el("text", {
-          x: x - 78, y: y + h / 2, "text-anchor": "middle", "font-size": 24, fill: "#1F1D1A",
+          x: x - 78, y: y + h / 2, "text-anchor": "middle", "font-size": 24, fill: "#2E2926",
           transform: `rotate(-90 ${x - 78} ${y + h / 2})`
         }, g);
         t.textContent = cfg.yLabel;
@@ -756,7 +849,58 @@
   const playBtn = document.getElementById("btn-play");
   const beatStrip = document.getElementById("ex-beat-strip");
   const workbench = document.getElementById("ex-workbench");
+  const voiceBtn = document.getElementById("btn-voice");
+  const sandboxBtn = document.getElementById("btn-sandbox");
   const helpModal = document.getElementById("ex-help-modal");
+
+  let voiceEnabled = false;
+  let userToggledSandbox = false;
+  const sandboxFromBeat = Number.isInteger(manifest.sandbox_from_beat) ? manifest.sandbox_from_beat : 0;
+
+  function speakCaption(text) {
+    if (!voiceEnabled || qaMode || reducedMotion || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      if (!text) return;
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.lang = manifest.lang === "zh" ? "zh-CN" : "en-US";
+      utt.rate = manifest.lang === "zh" ? 1.08 : 1.02;
+      window.speechSynthesis.speak(utt);
+    } catch (_) {}
+  }
+
+  function setSandboxOpen(open) {
+    workbench.classList.toggle("collapsed", !open);
+    if (sandboxBtn) {
+      sandboxBtn.setAttribute("aria-expanded", String(open));
+      sandboxBtn.textContent = manifest.lang === "zh" ? (open ? "收起调参" : "自由调参") : (open ? "Hide Controls" : "Controls");
+    }
+  }
+
+  if (voiceBtn) {
+    if (manifest.lang === "zh") voiceBtn.textContent = "语音: 关";
+    voiceBtn.addEventListener("click", () => {
+      voiceEnabled = !voiceEnabled;
+      voiceBtn.setAttribute("aria-pressed", String(voiceEnabled));
+      voiceBtn.textContent = manifest.lang === "zh" ? (voiceEnabled ? "语音: 开" : "语音: 关") : (voiceEnabled ? "Voice On" : "Voice Off");
+      if (voiceEnabled) {
+        const curText = (capText.textContent || "").trim();
+        speakCaption(curText);
+      } else if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
+    });
+  }
+  if (sandboxBtn) {
+    if (!(manifest.params || []).length) {
+      sandboxBtn.style.display = "none";
+    } else {
+      sandboxBtn.addEventListener("click", () => {
+        userToggledSandbox = true;
+        setSandboxOpen(workbench.classList.contains("collapsed"));
+      });
+    }
+  }
 
   if (!manifest.source || !manifest.source.full_text_verified) {
     document.getElementById("ex-unverified-banner").classList.add("visible");
@@ -772,6 +916,10 @@
     badgeEl.style.display = "block";
   }
   if (manifest.mode === "film" && !(manifest.params || []).length) {
+    workbench.classList.add("collapsed");
+  } else if ((manifest.params || []).length) {
+    setSandboxOpen(qaMode || sandboxFromBeat === 0);
+  } else {
     workbench.classList.add("collapsed");
   }
 
@@ -850,6 +998,10 @@
         pill.setAttribute("tabindex", isAct ? "0" : "-1");
       }
       lastCapBeat = finalIdx;
+      if (!userToggledSandbox && !qaMode && (manifest.params || []).length && sandboxFromBeat > 0) {
+        setSandboxOpen(finalIdx >= sandboxFromBeat);
+      }
+      if (clock.playing) speakCaption(b.caption || "");
     }
 
     scrub.value = String(t.toFixed(2));
@@ -981,6 +1133,7 @@
     clock.playing = false;
     playBtn.textContent = "Play";
     if (clock.rafId !== null) { cancelAnimationFrame(clock.rafId); clock.rafId = null; }
+    if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch (_) {} }
   }
   function jumpBeat(delta) {
     if (!beats.length) return;
@@ -1083,7 +1236,7 @@
     renderAtTime(beatStarts[0] ? beatStarts[0].settledT : 0, 0);
   } else {
     renderAtTime(0);
-    if (manifest.mode === "film") play();
+    play();
   }
   try {
     if (window.parent && window.parent !== window) {

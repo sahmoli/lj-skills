@@ -198,6 +198,8 @@ def sanitize_public_manifest(manifest: dict) -> dict:
     }
     if "third_party_assets" in manifest:
         out["third_party_assets"] = _project_list(manifest.get("third_party_assets"), PUBLIC_ASSET_KEYS)
+    if type(manifest.get("sandbox_from_beat")) is int and manifest["sandbox_from_beat"] >= 0:
+        out["sandbox_from_beat"] = manifest["sandbox_from_beat"]
     return out
 
 

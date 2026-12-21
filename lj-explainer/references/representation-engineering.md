@@ -4,6 +4,9 @@ Inherits core representation engineering, Scientific Continuity Law, motion gram
 
 ## 1. Translating a Paper Into a Persistent Mechanism Stage
 
+- **No cold-start dashboard wall (Blank-Paper Thin Staircase)**: Beat 1 MUST begin from clean open paper and introduce **one concept per beat** (e.g., whole-work map → concrete 1-species story → 1 boundary → 1 vector → add 2nd species → reversal). Never open at `t = 0` with a full multi-species grid plus a 10-line side readout panel meant for experts who already know the theory.
+- **Whole-work orientation before local zoom**: When explaining a multi-chapter book or full paper, open with a 1-beat macro map stating the whole work's spine and marking where the zoomed mechanism sits—never let one isolated figure masquerade as the entire paper.
+- **Guided playback + voice first, sandbox last**: Open directly into guided beat-by-beat animation (with optional browser `speechSynthesis` voiceover toggle) and set `sandbox_from_beat` so heavy parameter trays stay collapsed until the learner has built intuition (or clicks "Controls").
 - **Results-first allocation**: devote ≥ 70% of beats to core findings, mechanisms, and boundary conditions. Compress standard methods to one visual beat; skip boilerplate equipment or site inventories.
 - **Persistent master stage (`G-MORPH`)**: declare non-decorative domain `entities[]` in `manifest.json` and transform them across adjacent beats (reject parallel independent shot builders or bento-card swaps).
 - **Explanation density**: every beat must state `learning_purpose` and `visual_mechanism` in `manifest.json`; cut decorative B-roll beats that change no mental model.
