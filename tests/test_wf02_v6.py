@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 SUITE = Path(__file__).resolve().parents[1]
-for _rel in ("_shared", "lj-search/scripts", "lj-search/scripts", "lj-read/scripts", "lj-synthesis/scripts"):
+for _rel in ("_shared", "lj-search/scripts", "lj-fetch/scripts", "lj-read/scripts", "lj-synthesis/scripts"):
     _p = str(SUITE / _rel)
     if _p not in sys.path:
         sys.path.insert(0, _p)

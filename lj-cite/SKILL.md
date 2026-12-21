@@ -5,6 +5,8 @@ description: "Verify references and claim support. 核引、撤稿、原文支�
 
 # Which part of this sentence does the source support?
 
+If the cited source is missing, use `lj-fetch` for an authorized copy or local intake, then verify support against that exact version.
+
 Separate compound claims. Resolve each cited work and version before assessing the passage. Check withdrawals, corrections and the relationship between a preprint and its published version. Two services can inherit one registry record. A title hit is a lead.
 
 Use [citation extraction](scripts/extract_citations.py) and [verification](scripts/verify_claims.py). The default is offline. For confidential material use `--confidential` and keep claims, titles and identifiers local. Permit `--online` only for authorized public metadata. Retain failed and ambiguous lookups as such. Absence from a search cannot prove fabrication.

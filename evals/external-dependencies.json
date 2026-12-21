@@ -3,7 +3,7 @@
     "name": "PyMuPDF",
     "kind": "python-package",
     "used_by": [
-      "lj-search",
+      "lj-fetch",
       "lj-read",
       "lj-figure",
       "lj-synthesis"
@@ -15,7 +15,7 @@
     "name": "OCR or Docling (MIT) / optional VLM parsers",
     "kind": "converter",
     "used_by": [
-      "lj-search",
+      "lj-fetch",
       "lj-read"
     ],
     "availability": "optional",
@@ -25,10 +25,19 @@
     "name": "faster-whisper and local model files",
     "kind": "python-package",
     "used_by": [
-      "lj-search"
+      "lj-capture"
     ],
     "availability": "optional",
     "fallback": "Keep the original recording. Supply an authorized transcript or mark transcription unavailable."
+  },
+  {
+    "name": "yt-dlp, ffmpeg and bilibili-cli",
+    "kind": "cli",
+    "used_by": [
+      "lj-capture"
+    ],
+    "availability": "optional",
+    "fallback": "Supply official captions or a local recording if public media tools are unavailable. Preserve any observed access failure."
   },
   {
     "name": "PyYAML",
@@ -91,6 +100,7 @@
     "kind": "service",
     "used_by": [
       "lj-search",
+      "lj-fetch",
       "lj-cite"
     ],
     "availability": "optional",
@@ -101,6 +111,8 @@
     "kind": "adapter",
     "used_by": [
       "lj-search",
+      "lj-fetch",
+      "lj-capture",
       "lj-synthesis"
     ],
     "availability": "optional",

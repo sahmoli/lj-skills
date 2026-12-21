@@ -82,7 +82,7 @@ def build_blind_framing_prompt(topic: str, scope_hint: str = "", languages_hint:
         "  ],\n"
         '  "cnki_terms": ["4-8 precise Chinese academic terms for CNKI/Wanfang"],\n'
         '  "book_or_primary_leads": ["3-6 canonical monograph titles or primary archive categories"],\n'
-        '  "media_or_talk_leads": ["3-6 iconic master interviews, Nobel lectures, podcasts, or seminal essays"]\n'
+        '  "media_or_talk_leads": []\n'
         "}\n"
         "Bucket rules: A=canonical nomenclature; B=cross-disciplinary/historical aliases + concrete named micro-entities; "
         "C=counter-evidence, null results, failures, critiques; genre=monographs/datasets/primary sources.\n"

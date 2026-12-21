@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Legal public podcast/lecture resolver & local GPU ASR pipeline (`lj-search` v1.1).
+"""Legal public podcast/lecture resolver & local GPU ASR pipeline (`lj-capture` v1.1).
 
 Resolves public captions (YouTube, Bilibili via optional `bilibili-cli` / `yt-dlp`) or public audio
 (Bilibili public audio via optional `yt-dlp`, Xiaoyuzhou og:audio/CDN, Apple iTunes API ->
@@ -49,6 +49,7 @@ from corpus_schema import append_provenance, normalize_title_key, sha256_file  #
 from cpu_guard import apply_cpu_guard, recommended_num_threads
 from _lj.store import atomic_write, copy_frozen, digest_or_missing, report_conflicts
 from _lj.jsonio import loads
+from url_policy import _is_non_public_ip, has_ambient_proxy as _has_ambient_proxy
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -89,8 +90,6 @@ _ALLOWED_BILI_ERROR_CODES = frozenset({
     "invalid_json", "no_subtitles", "timeout", "exec_error", "bili_failed",
     "invalid_bvid", "bvid_mismatch", "output_limit", "skipped_multipart",
 })
-_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
-_BENCH_NET = ipaddress.ip_network("198.18.0.0/15")
 _MAX_CLI_OUTPUT_BYTES = 16 * 1024 * 1024
 _MAX_SUBTITLE_FILE_BYTES = 8 * 1024 * 1024
 _MAX_YTDLP_AUDIO_BYTES = 260 * 1024 * 1024
@@ -106,36 +105,6 @@ def _is_safe_portable_slug(slug: str) -> bool:
         return False
     stem = slug.split(".", 1)[0].lower()
     return stem not in _WIN_RESERVED_STEMS
-
-
-def _is_non_public_ip(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if isinstance(ip, ipaddress.IPv4Address) and (ip in _CGNAT_NET or ip in _BENCH_NET):
-            return True
-        return bool(
-            not ip.is_global
-            or ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        )
-    except ValueError:
-        return True
-
-
-def _has_ambient_proxy(url: str) -> bool:
-    parsed = urllib.parse.urlsplit(url)
-    scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower().rstrip(".")
-    proxies = urllib.request.getproxies()
-    if scheme not in proxies and "all" not in proxies:
-        return False
-    return not urllib.request.proxy_bypass(host)
 
 
 def is_unsafe_url(url: str, resolve_dns: bool = False) -> bool:
@@ -1564,7 +1533,7 @@ def write_transcript_bundle(
 @report_conflicts
 def main(argv: list[str] | None = None) -> int:
     apply_cpu_guard()
-    ap = argparse.ArgumentParser(description="Resolve public podcast/lecture audio and transcribe locally (`lj-search`).")
+    ap = argparse.ArgumentParser(description="Resolve public podcast/lecture audio and transcribe locally (`lj-capture`).")
     ap.add_argument("--url", default="", help="Bilibili (bilibili.com/b23.tv), YouTube, Xiaoyuzhou, RSS XML, or direct audio URL")
     ap.add_argument("--show", default="", help="Podcast show name (resolved via Apple iTunes Search API -> RSS)")
     ap.add_argument("--episode", default="", help="Episode title filter (for RSS / iTunes lookup)")

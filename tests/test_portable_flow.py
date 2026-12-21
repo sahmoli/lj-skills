@@ -43,7 +43,7 @@ class PortableFlow(unittest.TestCase):
             import pymupdf
         except ImportError:
             self.skipTest("PDF integration requires PyMuPDF")
-        converter = ROOT / "lj-search/scripts/pdf_to_md.py"
+        converter = ROOT / "lj-fetch/scripts/pdf_to_md.py"
         pdf = self.paper.with_suffix(".pdf")
         with pymupdf.open() as source:
             source.new_page().insert_text((45, 60), "Introduction")

@@ -7,7 +7,6 @@ import http.client
 import http.cookiejar
 import importlib
 import importlib.util
-import ipaddress
 import os
 import random
 import time
@@ -27,7 +26,7 @@ import urllib.response
 
 from cpu_guard import recommended_io_workers
 from pdf_facts import PdfFacts, scan_stream
-from url_policy import canonical_url, scholar_host
+from url_policy import canonical_url, public_ip_address, scholar_host
 
 
 HOST_POLICIES = {
@@ -115,20 +114,6 @@ def compute_retry_delay(attempt, retry_after_s=0.0, base_delay=0.5, max_delay=30
     """Apply full jitter to the capped backoff, then honor the server minimum."""
     ceiling = min(max_delay, base_delay * 2 ** min(30, max(0, attempt - 1)))
     return max(retry_after_s, random.uniform(0.0, ceiling))
-
-
-def public_ip_address(value):
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.is_site_local or address.scope_id is not None:
-            return False
-        if address.ipv4_mapped is not None:
-            return public_ip_address(address.ipv4_mapped)
-    return address.is_global and not (address.is_multicast or address.is_reserved or address.is_loopback
-                                      or address.is_link_local or address.is_private)
 
 
 def denial_outcome(status, headers, preview=b""):

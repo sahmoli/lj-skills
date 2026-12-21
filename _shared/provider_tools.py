@@ -29,22 +29,14 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from url_policy import FORBIDDEN_DOMAINS, scholar_host
+
 DEEPSEEK_API_BASE = os.environ.get("DEEPSEEK_API_BASE", "https://api.deepseek.com").rstrip("/")
 DEEPSEEK_DEFAULT_MODEL = os.environ.get("LJ_DEEPSEEK_MODEL", "")
 MAX_QUERY_CHARS = 128
 MAX_URL_CHARS = 8192
 
 RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
-
-FORBIDDEN_DOMAINS = (
-    "sci-hub",
-    "libgen",
-    "annas-archive",
-    "z-lib",
-    "zlibrary",
-    "scribd.com",
-    "researchgate.net",
-)
 
 # Hosts that are typically legal institutional repositories / faculty / NGO / gov pages
 # where fetching HTML Markdown can expose a direct legal `.pdf` or `/bitstreams/` link.
@@ -123,7 +115,6 @@ def is_forbidden_url(url: str) -> bool:
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         return True
     host = parsed.hostname.lower()
-    from url_policy import scholar_host
     return scholar_host(host) or any(bad in host for bad in FORBIDDEN_DOMAINS)
 
 

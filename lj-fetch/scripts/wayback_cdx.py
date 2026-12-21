@@ -4,8 +4,8 @@ import json
 import re
 from urllib.parse import urlencode, urlsplit
 
-from url_policy import canonical_url, credential_path
-from retrieval_leads import ACADEMIC_REPOSITORIES, host_in, safe_public_url
+from url_policy import canonical_url, credential_path, host_in, safe_public_url
+from retrieval_leads import ACADEMIC_REPOSITORIES
 
 
 ARCHIVE_HOST = "web.archive.org"

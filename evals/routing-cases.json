@@ -45,24 +45,37 @@
       "用多语种和跨学科异名词检索野生动物行为可塑性的核心论文与专著，生成 manifest.json",
       "以这篇种子论文做共被引和文献耦合扩展，看看有没有遗漏 2025-2026 新发工作",
       "帮我做一次新颖性先例核查，确认这个假设是否已经被做过",
-      "帮我把这份 manifest 里的合法 OA 论文和专著下载到本地语料库并转成带页锚的 Markdown",
-      "扫描我刚下载到 Downloads 文件夹的 PDF，校验后入库并把 wanted 清单自动打勾",
-      "先检查这个公开学术讲座有没有现成字幕，没有就下音频本地 faster-whisper 转写并登记 provenance",
-      "把这份 manifest 里的 PDF 下载到本地并做自动 OCR 转 Markdown",
       "帮我用通识课视角构思三桶跨界检索词表",
-      "把已经下载的本地 PDF 离线入库，按页保留原文，不用上网检索。",
-      "把这段本地 MP3 转写入库并打上时间码。",
-      "请把这个 MP4 课程视频离线转录成逐字稿和字幕。",
-      "lj-fetch 只导入现有全文，无需任何在线搜索。"
+      "Document a reproducible PRISMA-S search with inclusion criteria and a ledger, stopping at the candidate list."
     ],
     "negative": [
       "只润色这段 Results，不改变任何科学含义",
       "精读这本已经指定的书并追踪我的判断变化",
-      "只检查保密同行评审材料的上传权限，不能传到外部。"
+      "只检查保密同行评审材料的上传权限，不能传到外部。",
+      "Convert these local PDFs to Markdown with page anchors.",
+      "Transcribe this locally supplied interview with timestamps."
     ],
     "ambiguous": [
       "帮我找这方面的资料；先确认是开检索书单还是直接下载已有清单的全文",
       "把这批文献和访谈搞定到本地；先确认已有清单还是需要先做主题检索"
+    ]
+  },
+  "lj-fetch": {
+    "positive": [
+      "帮我把这份 manifest 里的合法 OA 论文和专著下载到本地语料库并转成带页锚的 Markdown",
+      "扫描我刚下载到 Downloads 文件夹的 PDF，校验后入库并把 wanted 清单自动打勾",
+      "把这份 manifest 里的 PDF 下载到本地并做自动 OCR 转 Markdown",
+      "把已经下载的本地 PDF 离线入库，按页保留原文，不用上网检索。",
+      "lj-fetch 只导入现有全文，无需任何在线搜索。",
+      "Resume this interrupted SQLite lane for official captions and merge it with the other completed lane.",
+      "Check whether an archived public repository copy is the right version of this article."
+    ],
+    "negative": [
+      "Trace the backward and forward citations of this DOI without retrieving the full text.",
+      "Capture this WeChat essay as a standalone Markdown note."
+    ],
+    "ambiguous": [
+      "Import these references and attachments; first check whether the attachments are PDFs or recordings."
     ]
   },
   "lj-read": {
@@ -233,6 +246,22 @@
     ],
     "ambiguous": [
       "帮我检查这篇稿子：先区分是我自己的草稿（可用 lj-panel 多模型交叉核查）还是保密外审稿（仅本地 lj-review，严禁外发）"
+    ]
+  },
+  "lj-capture": {
+    "positive": [
+      "先检查这个公开学术讲座有没有现成字幕，没有就下音频本地 faster-whisper 转写并登记 provenance",
+      "把这段本地 MP3 转写入库并打上时间码。",
+      "请把这个 MP4 课程视频离线转录成逐字稿和字幕。",
+      "Capture the main article text and source links from a public WeChat article.",
+      "Capture the available captions of this Bilibili video with timestamps and retrieval provenance."
+    ],
+    "negative": [
+      "Download authorized OA PDFs for this batch of DOIs and reconcile the rights and version receipts.",
+      "Merge these completed public-text and official-caption SQLite lanes."
+    ],
+    "ambiguous": [
+      "Bring these public media materials into the corpus; first check whether I supplied one recording or a reviewed list of caption assets."
     ]
   }
 }

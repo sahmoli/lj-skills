@@ -52,7 +52,7 @@ classification. `rights_basis` records the permission and exclusions.
 
 For local input, give a relative `filename` beneath the manifest directory and
 the lowercase SHA-256 of the supplied file in `sha256`. Use the existing
-[web](../scripts/fetch_web.py) or [PDF](fetch-protocol.md) workflow to extract
+optional lj-capture web or [PDF](fetch-protocol.md) workflow to extract
 reviewed HTML or PDF text before batching, and carry forward the source
 locators. This batch reads the supplied text formats only.
 
@@ -72,11 +72,11 @@ One JSONL row for a catalog candidate:
 ```
 
 ```sh
-python -B lj-search/scripts/fetch_text_batch.py collect --manifest run/north.jsonl --lane run/north.sqlite
-python -B lj-search/scripts/fetch_text_batch.py collect --manifest run/south.jsonl --lane run/south.sqlite
-python -B lj-search/scripts/fetch_text_batch.py merge --lane run/north.sqlite --lane run/south.sqlite --out run/merged
-python -B lj-search/scripts/fetch_text_batch.py verify --out run/merged
-python -B lj-search/scripts/fetch_text_batch.py verify --out run/merged --query "seasonal migration" --expect-id example-doc
+python -B lj-fetch/scripts/fetch_text_batch.py collect --manifest run/north.jsonl --lane run/north.sqlite
+python -B lj-fetch/scripts/fetch_text_batch.py collect --manifest run/south.jsonl --lane run/south.sqlite
+python -B lj-fetch/scripts/fetch_text_batch.py merge --lane run/north.sqlite --lane run/south.sqlite --out run/merged
+python -B lj-fetch/scripts/fetch_text_batch.py verify --out run/merged
+python -B lj-fetch/scripts/fetch_text_batch.py verify --out run/merged --query "seasonal migration" --expect-id example-doc
 ```
 
 Rerun a lane with the same manifest after interruption. Finished items are

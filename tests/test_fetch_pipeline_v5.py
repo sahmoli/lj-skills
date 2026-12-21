@@ -18,7 +18,7 @@ import urllib.request
 from urllib.response import addinfourl
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(ROOT / "lj-search/scripts")]
+sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(ROOT / "lj-search/scripts"), str(ROOT / "lj-fetch/scripts")]
 
 import book_leads
 import discover_sources
@@ -836,6 +836,51 @@ class PipelineV5(unittest.TestCase):
         self.assertEqual([call.args[0] for call in client.download_stream.call_args_list], [pmc])
         self.assertEqual(parse_qs(urlsplit(client.download_stream.call_args.args[0]).query),
                          {"accid": ["PMC1234"], "blobtype": ["pdf"]})
+
+    def test_generated_media_leads_and_sources_require_explicit_opt_in(self):
+        plan_path = self.root / "query-plan.json"
+        plan_path.write_text(json.dumps({
+            "queries": [{"query_id": "Q1", "phrases": ["fixture"], "target_sources": ["europepmc", "itunes"]}],
+            "media_or_talk_leads": ["An automatically suggested podcast"],
+        }), encoding="utf-8")
+        media_path = self.root / "media.json"
+        base = ["--online", "--privacy", "published", "--query-plan", str(plan_path), "--no-cache",
+                "--no-relevance-filter", "--local-dir", ""]
+
+        def papers(*args, **kwargs):
+            return [dict(doi=DOI, title=PAPER_TITLE, work_type="article", is_retracted=False,
+                         routes=["fixture"])], {
+                "source": "europepmc", "route": "fixture", "http_status": 200, "count": 1,
+            }
+
+        def media(*args, **kwargs):
+            return [dict(title="Fixture interview", work_type="podcast-interview", routes=["fixture"],
+                         source_url="https://example.org/interview", is_retracted=False)], {
+                "source": "itunes", "route": "fixture", "http_status": 200, "count": 1,
+            }
+
+        with (
+            patch.object(discover_sources, "search_europepmc", side_effect=papers),
+            patch.object(discover_sources, "search_itunes_podcasts", side_effect=media) as podcast,
+        ):
+            self.assertEqual(discover_sources.main([*base, "--manifest-out", str(self.manifest)]), 0)
+            podcast.assert_not_called()
+            self.assertEqual(json.loads(self.manifest.read_bytes())["papers"][0]["doi"], DOI)
+
+            self.assertEqual(discover_sources.main([*base, "--media-manifest-out", str(media_path)]), 0)
+            podcast.assert_not_called()
+            self.assertEqual(json.loads(media_path.read_bytes())["items"], [])
+
+            explicit_media = self.root / "explicit-media.json"
+            self.assertEqual(discover_sources.main([*base, "--podcast-query", "requested interview",
+                             "--media-manifest-out", str(explicit_media)]), 0)
+            podcast.assert_called_once_with("requested interview", limit=5, cache_dir=None)
+            self.assertEqual(json.loads(explicit_media.read_bytes())["items"][0]["url"],
+                             "https://example.org/interview")
+
+            podcast.reset_mock()
+            self.assertEqual(discover_sources.main([*base, "--sources", "itunes"]), 0)
+            podcast.assert_called_once()
 
     def test_malformed_doi_entrypoints_cannot_leak_credentials_into_any_output(self):
         marker = "SECRET_MARKER"

@@ -12,7 +12,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(ROOT / "lj-search/scripts"), str(ROOT / "lj-panel/scripts")]
+sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(ROOT / "lj-search/scripts"),
+               str(ROOT / "lj-fetch/scripts"), str(ROOT / "lj-capture/scripts"), str(ROOT / "lj-panel/scripts")]
 import discover_sources
 import book_leads
 import fetch_audio

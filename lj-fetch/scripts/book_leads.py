@@ -7,13 +7,15 @@ import sys
 from pathlib import Path
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / "_shared")]
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(SCRIPT_DIR)]
 from _lj.policy import Denied, boundary, external_args, public_json, require_external
-from retrieval_leads import build_handoff, host_in, safe_public_url
+from retrieval_leads import build_handoff
 from verify_pdf import normalize_text, extract_author_surname, validate as validate_pdf
 from console import console_print as print
 from corpus_schema import clean_doi, strict_doi
-from url_policy import redact_url, redact_urls
+from url_policy import host_in, redact_url, redact_urls, safe_public_url
 
 
 CATALOGS = {"doab_url": "https://directory.doabooks.org", "oapen_url": "https://library.oapen.org"}

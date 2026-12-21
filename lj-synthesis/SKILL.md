@@ -5,6 +5,8 @@ description: "Synthesize across works. 综述、证据矩阵、研究卷宗与�
 
 # What survives across sources?
 
+Use the reviewed discovery ledger from `lj-search` and reconcile the acquisition coverage from `lj-fetch` before counting works as read.
+
 Organize by a contestable claim. Align populations, interventions or exposures, comparators, time windows, denominators and estimands before combining results. Seek the strongest counterexample. Ask which difference in measurement, mechanism or sampling would reconcile the conflict, then look for a case that separates those accounts. Mark unresolved disagreement.
 
 Choose the smallest useful result. A dossier explains the argument and puts detailed evidence in linked records. A matrix compares like with like. A frontier update names the earlier cutoff and shows which finding changed which conclusion. Distinguish hypothesis-generating seeds from tests. Versions of one report, multiple reports on one sample, and multiple studies in one report require different counts. Missing information about overlap remains unknown.

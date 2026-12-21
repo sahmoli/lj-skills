@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Public web-page Markdown acquirer (`lj-search`, Python stdlib only).
+"""Public web-page Markdown acquirer (`lj-capture`, Python stdlib only).
 
 Acquires non-PDF public essays, scholar interviews, WeChat public articles (`mp.weixin.qq.com`),
 policy briefings, and NGO/government web pages (`kind == "web"` or explicit `--url`) as clean
@@ -58,7 +58,8 @@ from provider_tools import deepseek_fetch, has_deepseek_api_key, is_forbidden_ur
 
 from cpu_guard import recommended_io_workers
 from file_cas import atomic_write, writer_lock
-from fetch_oa import is_unsafe_or_forbidden_url, public_url_validator, redact_source_url
+from url_policy import (_is_non_public_ip, has_ambient_proxy as _has_ambient_proxy, is_unsafe_or_forbidden_url,
+                        public_url_validator, redact_url as redact_source_url)
 from transport import transport
 
 BROWSER_UA = (
@@ -80,8 +81,6 @@ _FORBIDDEN_BIN_EXTS = frozenset({
     ".cmd", ".bat", ".ps1", ".vbs", ".js", ".jse", ".wsf", ".wsh", ".com", ".scr",
 })
 
-_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
-_BENCH_NET = ipaddress.ip_network("198.18.0.0/15")
 
 _WIN_RESERVED_STEMS = frozenset({
     "con", "prn", "aux", "nul",
@@ -125,36 +124,6 @@ def _yaml_quote(value: str) -> str:
     cleaned = _CTRL_CHARS_RE.sub("", value or "")
     cleaned = re.sub(r"[\r\n]+", " ", cleaned).strip()
     return '"' + cleaned.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _is_non_public_ip(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if isinstance(ip, ipaddress.IPv4Address) and (ip in _CGNAT_NET or ip in _BENCH_NET):
-            return True
-        return bool(
-            not ip.is_global
-            or ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        )
-    except ValueError:
-        return True
-
-
-def _has_ambient_proxy(url: str) -> bool:
-    parsed = urllib.parse.urlsplit(url)
-    scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower().rstrip(".")
-    proxies = urllib.request.getproxies()
-    if scheme not in proxies and "all" not in proxies:
-        return False
-    return not urllib.request.proxy_bypass(host)
 
 
 def _strict_public_addresses(url: str) -> tuple[str, ...]:
@@ -1379,9 +1348,9 @@ def fetch_web_item(
 
 @boundary
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Acquire public non-PDF web essays/interviews as clean Markdown (`lj-search`).")
+    ap = argparse.ArgumentParser(description="Acquire public non-PDF web essays/interviews as clean Markdown (`lj-capture`).")
     ap.add_argument("--url", action="append", default=[], help="Public HTTP/HTTPS URL to fetch (repeatable)")
-    ap.add_argument("--manifest", default="", help="Optional lj-search manifest.json (processes items where kind == 'web')")
+    ap.add_argument("--manifest", default="", help="Optional lj-capture manifest.json (processes items where kind == 'web')")
     ap.add_argument("--out-dir", default=default_web_dir(), help="Target web corpus directory (default: $LJ_PAPERS_DIR/../web or ./web)")
     ap.add_argument("--backend", choices=["auto", "deepseek", "defuddle", "direct"], default="defuddle", help="Fetcher (mp.weixin.qq.com uses direct #js_content HTML by default; external provider requires --allow-agent)")
     ap.add_argument("--timeout", type=int, default=35, help="Per-URL timeout in seconds (default: 35)")

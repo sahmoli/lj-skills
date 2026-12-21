@@ -1,16 +1,11 @@
 """Admit public leads as data and build export-only browser handoffs."""
-import ipaddress
-import re
 from urllib.parse import quote, urlencode, urlsplit
 
 from _lj.policy import Denied, PUBLIC, public_json
 from corpus_schema import strict_doi
-from url_policy import canonical_url, redact_url, scholar_host
-from transport import public_ip_address
+from url_policy import ARCHIVE_HOSTS, BROWSER_ONLY, host_in, redact_url, safe_public_url
 
 
-BROWSER_ONLY = {"academia.edu", "researchgate.net"}
-ARCHIVE_HOSTS = {"web.archive.org", "wayback.archive.org"}
 ACADEMIC_REPOSITORIES = {
     "arxiv.org", "biorxiv.org", "medrxiv.org", "zenodo.org", "europepmc.org",
     "pmc.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com", "hal.science",
@@ -20,32 +15,6 @@ ACADEMIC_REPOSITORIES = {
 }
 LEAD_KEYS = {"doi", "slug", "url", "url_kind", "source_kind", "version_hint", "source_doi", "note"}
 URL_KINDS = {"pdf_direct", "landing", "xml", "browser_only"}
-UNSAFE_PATH = re.compile(r"/+(?:cdn-cgi/challenge-platform|anubis-challenge|captcha)(?:/|$)", re.I)
-
-
-def host_in(host, domains):
-    host = (host or "").lower().rstrip(".")
-    return any(host == domain or host.endswith("." + domain) for domain in domains)
-
-
-def safe_public_url(url):
-    """Check syntax and literals. Transport resolves and pins each actual hop."""
-    if (not isinstance(url, str) or not url or len(url) > 2048
-            or any(ord(ch) <= 32 or ord(ch) == 127 or ch in "\\<>\"`" for ch in url)):
-        return False
-    canonical = canonical_url(url)
-    if not canonical:
-        return False
-    parts = urlsplit(canonical)
-    host = parts.hostname or ""
-    if "%" in host or scholar_host(host) or UNSAFE_PATH.search(parts.path):
-        return False
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return (len(host) <= 253 and "." in host and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-                for label in host.split(".")) and not host_in(host, {"localhost", "local", "internal", "home.arpa"}))
-    return public_ip_address(host)
 
 
 def load_leads(path, forbidden_url, *, max_entries=500):

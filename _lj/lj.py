@@ -14,23 +14,12 @@ from _lj.anchors import locate, replay
 from _lj.bindings import check_bindings
 from _lj.jsonio import loads
 from _lj.layout import LAYOUTS, layout_spec
-from _lj.planner import CATALOG, CODES, plan, status
+from _lj.planner import CATALOG, CODES, plan, route, status
 from _lj.store import sha256_file
 
 
 def load(path):
     return loads(sys.stdin.buffer.read() if str(path) == "-" else path.read_bytes())
-
-
-def route(name):
-    op = CATALOG["aliases"].get(name, name)
-    if op == "plan":
-        return {"skill": "lj-question", "op": "plan"}
-    if op in CATALOG["ops"]:
-        return {"skill": CATALOG["ops"][op], "op": op}
-    if op in CATALOG["ops"].values():
-        return {"skill": op, "op": None}
-    raise ValueError("unknown route")
 
 
 def parser():

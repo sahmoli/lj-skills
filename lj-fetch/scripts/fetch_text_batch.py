@@ -16,14 +16,15 @@ import tempfile
 import time
 from urllib.parse import unquote, urlsplit
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / "_shared")]
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "_shared"), str(SCRIPT_DIR)]
 
 from _lj.jsonio import loads
 from _lj.policy import PUBLIC, Denied, boundary, check_payload, external_args, require_external
 from _lj.store import atomic_write, digest_or_missing, report_conflicts, writer_lock
 from corpus_schema import clean_doi, sha256_bytes, utc_now_iso
-from fetch_oa import is_unsafe_or_forbidden_url, public_url_validator, redact_source_url
+from url_policy import is_unsafe_or_forbidden_url, public_url_validator, redact_url as redact_source_url
 from search_local_corpus import search_corpus
 from text_batch_formats import FORMATS, MAX_BYTES, Held, has_coordinates, parse_source
 
@@ -155,7 +156,7 @@ def fetch_direct(url: str, fmt: str) -> tuple[bytes | None, dict]:
         path = Path(temp) / "text"
         result = transport().download_stream(
             url, dest_path=path, url_validator=validate, accept_headers=accept,
-            headers={"Accept": ", ".join(sorted(TEXT_TYPES[fmt])), "User-Agent": "lj-search/public-text"},
+            headers={"Accept": ", ".join(sorted(TEXT_TYPES[fmt])), "User-Agent": "lj-fetch/public-text"},
             max_bytes=MAX_BYTES, max_redirects=3,
         )
         if has_coordinates(result.url):

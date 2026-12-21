@@ -16,12 +16,13 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-for rel in ("_shared", "lj-search/scripts", "lj-search/scripts"):
+for rel in ("_shared", "lj-search/scripts", "lj-fetch/scripts"):
     sys.path.insert(0, str(ROOT / rel))
 
 import corpus_index as index
 from corpus_schema import FetchStateStore, sha256_file
 import cpu_guard
+import url_policy
 from provider_tools import JSONChatError, deepseek_json_chat, gemini_json_chat, openai_json_chat
 import discover_sources as discovery
 import fetch_oa as fetch
@@ -107,11 +108,11 @@ class RuntimeTests(unittest.TestCase):
 
     def test_audit_regressions_tun_ssrf_cache_ttl_corrupt_checkpoint_and_fresh_fts(self):
         # 1. TUN fake-IP (198.18.0.0/15) allowed for public domains; literal IPs & private DNS still blocked.
-        fetch._dns_cache.clear()
+        url_policy._dns_cache.clear()
         with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("198.18.0.42", 443))]):
             self.assertEqual(fetch.public_url_validator("https://arxiv.org/pdf/2407.20666.pdf"), ("198.18.0.42",))
         self.assertFalse(fetch.public_url_validator("http://198.18.0.42/test.pdf"))
-        fetch._dns_cache.clear()
+        url_policy._dns_cache.clear()
         with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("169.254.169.254", 80))]):
             self.assertFalse(fetch.public_url_validator("https://evil.example.com/meta"))
 
@@ -249,7 +250,8 @@ class FetchTests(unittest.TestCase):
                 return 200, {"records": []}, None
             self.assertEqual(query["filter"], "doi:10.1000/new")
             return 200, {"results": [{"id": "W2", "doi": "https://doi.org/10.1000/new",
-                                      "display_name": "New title", "has_content": {"pdf": True}}]}, None
+                                      "display_name": "New title", "has_content": {"pdf": False},
+                                      "locations": [{"pdf_url": "https://example.org/new.pdf", "is_oa": True}]}]}, None
         with patch.dict(os.environ, {"OPENALEX_API_KEY": "fixture"}), \
                 patch.object(fetch, "openalex_quota_available", return_value=True), \
                 patch.object(fetch, "http_get_json", side_effect=replies) as request:

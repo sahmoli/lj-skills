@@ -14,6 +14,18 @@ CODES = {"ok": 0, "invalid": 2, "need_human": 10, "partial": 11, "blocked": 12,
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}")
 
 
+def route(name):
+    """Resolve a named operation, skill default or legacy alias."""
+    op = CATALOG["aliases"].get(name, name)
+    if op == "plan":
+        return {"skill": "lj-question", "op": "plan"}
+    if op in CATALOG["ops"]:
+        return {"skill": CATALOG["ops"][op], "op": op}
+    if op in CATALOG["ops"].values():
+        return {"skill": op, "op": None}
+    raise ValueError("unknown route")
+
+
 def digest(value):
     text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(text.encode()).hexdigest()

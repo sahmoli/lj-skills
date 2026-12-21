@@ -135,7 +135,13 @@ class Execution(unittest.TestCase):
             planner.status(s)
 
     def test_named_options_and_legacy_aliases(self):
-        self.assertEqual(lj.route("lj-fetch"), {"op": "acquire", "skill": "lj-search"})
+        self.assertEqual(lj.route("lj-fetch"), {"op": "acquire", "skill": "lj-fetch"})
+        self.assertEqual(lj.route("acquire"), {"op": "acquire", "skill": "lj-fetch"})
+        self.assertEqual(lj.route("capture"), {"op": "capture", "skill": "lj-capture"})
+        for workflow in ("WF01", "WF02"):
+            owners = {node["id"]: node["skill"] for node in planner.plan(workflow)}
+            self.assertEqual(owners["search"], "lj-search")
+            self.assertEqual(owners["obtain"], "lj-fetch")
         self.assertEqual(lj.route("lj-design")["skill"], "lj-question")
         self.assertEqual(lj.route("lj-journal")["skill"], "lj-review")
         self.assertEqual(lj.route("lj-workflow")["op"], "plan")

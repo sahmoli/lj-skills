@@ -16,6 +16,12 @@ SPEC.loader.exec_module(installer)
 
 
 class InstallProfileTests(unittest.TestCase):
+    def run_cli(self, script, *args, cwd, expected=0):
+        result = subprocess.run([sys.executable, "-I", "-S", "-B", str(script), *map(str, args)],
+                                capture_output=True, text=True, encoding="utf-8", cwd=cwd, timeout=45)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result
+
     def assert_local_links_resolve(self, dest):
         markdown = (
             list(dest.glob("lj-*/SKILL.md"))
@@ -33,8 +39,8 @@ class InstallProfileTests(unittest.TestCase):
 
     def test_inventory_profiles_are_exact_and_self_contained(self):
         data = installer.inventory()
-        self.assertEqual(len(data["profiles"]["core"]), 11)
-        self.assertEqual(len(data["profiles"]["full"]), 15)
+        self.assertEqual(len(data["profiles"]["core"]), 12)
+        self.assertEqual(len(data["profiles"]["full"]), 17)
         self.assertEqual(set(data["profiles"]["full"]),
                          set(data["profiles"]["core"]) | set(data["optional"]))
         self.assertNotIn("legacy", data["profiles"])
@@ -54,8 +60,9 @@ class InstallProfileTests(unittest.TestCase):
             self.assertTrue((dest / "lj-question/references/roam-engine.md").is_file())
             self.assertTrue((dest / "lj-search/scripts/discover_sources.py").is_file())
             self.assertTrue((dest / "lj-fetch/scripts/fetch_oa.py").is_file())
-            self.assertTrue((dest / "lj-search/scripts/fetch_oa.py").is_file())
-            self.assertFalse((dest / "lj-fetch/SKILL.md").exists())
+            self.assertFalse((dest / "lj-search/scripts/fetch_oa.py").exists())
+            self.assertTrue((dest / "lj-fetch/SKILL.md").is_file())
+            self.assertFalse((dest / "lj-capture").exists())
             self.assertTrue((dest / "_lj/lj.py").is_file())
             self.assertTrue((dest / "lj-fetch/scripts/pdf_to_md.py").is_file())
             self.assertTrue((dest / "lj-analyze/scripts/validate_analysis.py").is_file())
@@ -75,7 +82,7 @@ class InstallProfileTests(unittest.TestCase):
             unknown = dest / "unrelated.txt"
             unknown.write_text("keep", encoding="utf-8")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 15)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 17)
             self.assertTrue((dest / "lj-concept/scripts/validate_foundations.py").is_file())
             installer.install_dest(dest, [], "copy", True, False, data)
             self.assertEqual(unknown.read_text(encoding="utf-8"), "keep")
@@ -90,7 +97,7 @@ class InstallProfileTests(unittest.TestCase):
             cache_dir.mkdir(parents=True, exist_ok=True)
             (cache_dir / "validate_manifest.cpython-312.pyc").write_bytes(b"bytecode")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 15)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 17)
 
     def test_modified_managed_copy_is_not_overwritten(self):
         data = installer.inventory()
@@ -147,12 +154,11 @@ class InstallProfileTests(unittest.TestCase):
 
     def test_upgrade_removes_old_triggers_keeps_commands_and_relinquishes_private_extension(self):
         data = installer.inventory()
-        legacy = {"lj-fetch": "fetch_audio", "lj-design": "validate_design_spec",
-                  "lj-journal": "check_guideline_pdf"}
+        legacy = {"lj-design": "validate_design_spec", "lj-journal": "check_guideline_pdf"}
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "skills"
             managed = {}
-            for name in (*legacy, "lj-workflow", "lj-sync"):
+            for name in (*legacy, "lj-fetch", "lj-workflow", "lj-sync"):
                 directory = dest / name
                 directory.mkdir(parents=True)
                 (directory / "SKILL.md").write_bytes(b"old")
@@ -171,6 +177,7 @@ class InstallProfileTests(unittest.TestCase):
             installer.install_dest(dest, data["profiles"]["core"], "copy", False, False, data)
             self.assertNotIn("lj-sync", installer.read_state(dest)["managed"])
             self.assertFalse((dest / "lj-workflow").exists())
+            self.assertIn(b"name: lj-fetch", (dest / "lj-fetch/SKILL.md").read_bytes())
             for name, script in legacy.items():
                 self.assertFalse((dest / name / "SKILL.md").exists())
                 subprocess.run([sys.executable, "-I", "-B", dest / name / "scripts" / (script + ".py"), "--help"],
@@ -217,6 +224,54 @@ class InstallProfileTests(unittest.TestCase):
                 dest = Path(temp) / "skills"
                 installer.install_dest(dest, data["profiles"][profile], "copy", False, False, data)
                 self.assert_local_links_resolve(dest)
+
+    def test_cli_install_search_only_on_bare_python(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "skills"
+            self.run_cli(SUITE / "scripts/install_skills.py", "copy", "--only", "lj-search", "--dest", dest, cwd=tmp)
+            self.assertEqual({p.name for p in dest.glob("lj-*")}, {"lj-search"})
+            entrypoints = dest / "lj-search/scripts"
+            scripts = {"analyze_landscape", "discover_sources", "lineage_focus",
+                       "multi_frame", "run_local_seeds", "semantic_screen"}
+            self.assertEqual({p.stem for p in entrypoints.glob("*.py")}, scripts)
+            self.assert_local_links_resolve(dest)
+            for script in scripts:
+                self.run_cli(entrypoints / f"{script}.py", "--help", cwd=tmp)
+
+    def test_cli_install_core_with_missing_optional_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "skills"
+            self.run_cli(SUITE / "scripts/install_skills.py", "copy", "--profile", "core", "--dest", dest, cwd=tmp)
+            self.assertFalse((dest / "lj-capture").exists())
+            entrypoints = dest / "lj-fetch/scripts"
+            scripts = {"fetch_oa", "fetch_text_batch", "book_leads", "pdf_to_md", "verify_pdf", "ingest_local"}
+            helpers = {"acquisition_policy", "attempt_ledger", "oa_assets", "retrieval_leads",
+                       "text_batch_formats", "wayback_cdx"}
+            self.assertEqual({p.stem for p in entrypoints.glob("*.py")},
+                             scripts | helpers | {"fetch_web", "fetch_audio"})
+            for script in scripts:
+                self.run_cli(entrypoints / f"{script}.py", "--help", cwd=tmp)
+            for mode in ("copy", "link"):
+                with self.subTest(mode=mode):
+                    if mode == "link":
+                        self.run_cli(SUITE / "scripts/install_skills.py", mode, "--profile", "core", "--dest", dest, cwd=tmp)
+                    for script in ("fetch_web.py", "fetch_audio.py"):
+                        result = self.run_cli(entrypoints / script, "--help", cwd=tmp, expected=1)
+                        self.assertIn("--optional lj-capture", result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+
+    def test_cli_install_full_or_explicit_capture(self):
+        profiles = [("--profile", "full"), ("--profile", "core", "--optional", "lj-capture")]
+        for profile in profiles:
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "skills"
+                self.run_cli(SUITE / "scripts/install_skills.py", "copy", *profile, "--dest", dest, cwd=tmp)
+                self.assertTrue((dest / "lj-capture/SKILL.md").is_file())
+                self.assertEqual({p.name for p in (dest / "lj-capture/scripts").glob("*.py")},
+                                 {"fetch_web.py", "fetch_audio.py"})
+                for skill in ("lj-capture", "lj-fetch"):
+                    for script in ("fetch_web.py", "fetch_audio.py"):
+                        self.run_cli(dest / skill / "scripts" / script, "--help", cwd=tmp)
 
     def test_main_auto_detects_antigravity_skills_dir(self):
         import os

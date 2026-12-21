@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-for name in ("_shared", "lj-search/scripts"):
+for name in ("_shared", "lj-fetch/scripts"):
     sys.path.insert(0, str(ROOT / name))
 
 import corpus_index as index
@@ -135,17 +135,21 @@ class WaveOne(unittest.TestCase):
         self.assertGreater(breaker.wait_hint(prefix), 0)
 
     def test_registry_batches_and_stage0_rejects_forged_receipt(self):
+        needs_registry = {"10.1000/99"}
+
         def responses(url, **kwargs):
             if "openalex" in url:
                 values = parse_qs(urlsplit(url).query)["filter"][0].removeprefix("doi:").split("|")
                 self.assertLessEqual(len(values), 75)
                 return 200, {"results": [{"doi": d, "id": "W1", "display_name": "Example",
-                                             "has_content": {"pdf": True}} for d in values]}, None
+                                             "has_content": {"pdf": d not in needs_registry},
+                                             "locations": [{"pdf_url": "https://example.org/paper.pdf", "is_oa": True}]}
+                                            for d in values]}, None
             if urlsplit(url).netloc == "pmc.ncbi.nlm.nih.gov":
                 query = parse_qs(urlsplit(url).query)
                 self.assertEqual(query["idtype"], ["doi"])
-                self.assertEqual(set(query["ids"][0].split(",")), {item["doi"] for item in items})
-                return 200, {"records": []}, None
+                self.assertEqual(set(query["ids"][0].split(",")), needs_registry)
+                return 200, {"records": [{"doi": "10.1000/99", "pmcid": "PMC123", "pmid": "123"}]}, None
             self.fail("Unexpected registry request for the fixture")
 
         items = [{"doi": f"10.1000/{i}"} for i in range(100)]
@@ -154,7 +158,8 @@ class WaveOne(unittest.TestCase):
                 patch.object(fetch, "http_get_json", side_effect=responses) as request:
             result = fetch.batch_enrich_items(items, "")
         self.assertEqual(request.call_count, 3)
-        self.assertTrue(all(i["discovery_hints"]["has_content"]["pdf"] for i in result))
+        self.assertTrue(all(i["discovery_hints"]["has_content"]["pdf"] for i in result[:-1]))
+        self.assertEqual(result[-1]["discovery_hints"]["pmcid"], "PMC123")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

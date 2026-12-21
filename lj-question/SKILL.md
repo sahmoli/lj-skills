@@ -5,6 +5,8 @@ description: "Frame questions, rivals and study design. 选题比较、撞库、
 
 # What observation would change the decision?
 
+Use `lj-search` to test novelty and find the closest precedents. Pass selected works to `lj-fetch` for source verification before relying on their results.
+
 Start with the puzzling observation in the researcher's terms. Separate observation, interpretation and stakes. Try a different scale, stakeholder or mechanism. In exploration, protect anomalies and leave candidates unranked. In selection, expose the trade-off that changes the choice. Ask only about uncertainty that changes the next inference.
 
 When comparing topics or revising one after criticism, keep the original observation and the scientific question visible across turns. Before screening feasibility, state a surprising possible answer and what it would change if known tomorrow. Contrast it with a genuinely different prediction. Do not rank open exploration.

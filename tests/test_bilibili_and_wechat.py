@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-for _rel in ("", "_shared", "lj-search/scripts"):
+for _rel in ("", "_shared", "lj-capture/scripts"):
     _p = str(ROOT / _rel) if _rel else str(ROOT)
     if _p not in sys.path:
         sys.path.insert(0, _p)

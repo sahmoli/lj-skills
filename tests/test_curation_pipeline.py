@@ -3,7 +3,7 @@
 
 Covers:
   - _shared/tabular_parse.py (XLSX, CSV/BOM/cp1252, DOCX gridSpan/vMerge/nested/w:del, ZIP depth/bomb, HTML disguise)
-  - lj-search/scripts/oa_assets.py + fetch_oa.py (PMC S3 supplementary_data allowlist, streaming cap, cross-host redirect)
+  - lj-fetch/scripts/oa_assets.py + fetch_oa.py (PMC S3 supplementary_data allowlist, streaming cap, cross-host redirect)
   - lj-read/scripts/preflight_work.py --paper-dir (unified paper_manifest.json with SHA-256)
   - lj-read/scripts/verify_dataset.py (duplicate counterexample, path traversal, symlinks, U+2212 minus, %/SI normalization,
     stale manifest hash, figure unverifiable, missing PyMuPDF fallback, ungrounded top-level field)
@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest import mock
 
 SUITE = Path(__file__).resolve().parents[1]
-for rel in ("_shared", "lj-search/scripts", "lj-read/scripts", "lj-synthesis/scripts"):
+for rel in ("_shared", "lj-fetch/scripts", "lj-read/scripts", "lj-synthesis/scripts"):
     p = str(SUITE / rel)
     if p not in sys.path:
         sys.path.insert(0, p)

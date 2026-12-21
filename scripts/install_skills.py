@@ -212,6 +212,13 @@ def selected_names(data: dict, profile: str, optional: list[str]) -> list[str]:
     return list(dict.fromkeys(data["profiles"][profile] + optional))
 
 
+def standalone_names(data: dict, names: list[str]) -> list[str]:
+    unknown = sorted(set(names) - set(data["profiles"]["full"]))
+    if unknown:
+        raise ValueError("--only on a fresh destination requires skill names: " + ", ".join(unknown))
+    return list(dict.fromkeys(names))
+
+
 def install_dest(dest: Path, names: list[str], mode: str, uninstall: bool, dry_run: bool,
                  data: dict, adopt_existing: bool = False, only: list[str] | None = None) -> None:
     if dest.resolve() == ROOT.resolve() or dest.resolve().is_relative_to(ROOT.resolve()):
@@ -226,6 +233,11 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
     state_digest = digest_or_missing(dest / STATE_NAME)
     state = read_state(dest) if dest.exists() else {"schema_version": 1, "managed": {}}
     managed = state["managed"]
+    if only and (uninstall or adopt_existing):
+        raise RuntimeError("--only cannot be combined with --uninstall or --adopt-existing")
+    refresh = bool(only and state_digest != "missing")
+    if only and not refresh:
+        names = standalone_names(data, only)
     # Old public inventories listed a now-private extension as retired.
     # Relinquish ownership without touching that extension's files.
     managed.pop("lj-sync", None)
@@ -243,9 +255,7 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
             if root_name not in names:
                 shadows.setdefault(root_name, []).append(relative)
     desired = [] if uninstall else names + data.get("shared", []) + sorted(shadows)
-    if only:
-        if uninstall or adopt_existing:
-            raise RuntimeError("--only cannot be combined with --uninstall or --adopt-existing")
+    if refresh:
         unavailable = sorted(set(only) - (set(desired) & managed.keys()))
         if unavailable:
             raise RuntimeError("--only requires directories already managed in this profile: "
@@ -280,7 +290,7 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
         safe_target(dest, name)
         if name not in known:
             raise RuntimeError(f"state contains a name outside inventory: {name}")
-    obsolete = [] if only else sorted(set(managed) - set(desired))
+    obsolete = [] if refresh else sorted(set(managed) - set(desired))
     # Preflight the complete operation before mutating any target.
     for name in obsolete:
         target = safe_target(dest, name)
@@ -367,7 +377,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profile", choices=("core", "full"), default="core")
     parser.add_argument("--optional", action="append", default=[], metavar="SKILL")
     parser.add_argument("--only", action="append", metavar="NAME",
-                        help="refresh only the named managed directories, without pruning the installation")
+                        help="install only the named skills on a fresh destination, or refresh named managed directories")
     parser.add_argument("--dest", action="append", default=[], type=Path)
     parser.add_argument("--with-agents", action="store_true")
     parser.add_argument("--uninstall", action="store_true")
@@ -386,6 +396,8 @@ def main(argv: list[str] | None = None) -> int:
     data = inventory()
     try:
         names = selected_names(data, args.profile, args.optional)
+        if args.list and args.only:
+            names = standalone_names(data, args.only)
     except ValueError as exc:
         parser.error(str(exc))
     if args.list:

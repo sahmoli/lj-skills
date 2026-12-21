@@ -1,4 +1,4 @@
-"""Unit tests for official DeepSeek Search/Fetch/Web-Tools integration across lj-search & lj-search."""
+"""Unit tests for official DeepSeek Search/Fetch/Web-Tools integration across discovery, acquisition and capture."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 SUITE = Path(__file__).resolve().parents[1]
-for _rel in ("_shared", "lj-search/scripts", "lj-search/scripts"):
+for _rel in ("_shared", "lj-search/scripts", "lj-fetch/scripts", "lj-capture/scripts"):
     _p = str(SUITE / _rel)
     if _p not in sys.path:
         sys.path.insert(0, _p)

@@ -15,7 +15,7 @@ Use this protocol when extracting quantitative measurements from a collection of
 
 ```sh
 # 1. Fetch verified OA PDFs + opt-in validated non-PDF data supplements (.xlsx/.csv/.tsv/.docx/.zip/.txt)
-python lj-search/scripts/fetch_oa.py --manifest manifest.json --out-dir papers --fetch-si --fetch-data-si --online --privacy public-candidate
+python lj-fetch/scripts/fetch_oa.py --manifest manifest.json --out-dir papers --fetch-si --fetch-data-si --online --privacy public-candidate
 
 # 2. Index a paper folder into a SHA-256-locked paper_manifest.json (PDFs, MDs, XLSX/CSV/TSV/DOCX/ZIP)
 python lj-read/scripts/preflight_work.py --paper-dir papers/<paper_id> --manifest-out papers/<paper_id>/paper_manifest.json

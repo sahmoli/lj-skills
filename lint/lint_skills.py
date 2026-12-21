@@ -32,7 +32,8 @@ def validate_skills(suite):
         if set(catalog["ops"].values()) != set(entries):
             issues.append(_fail("route.owners", "_lj", "operation owners disagree with inventory"))
         for alias, op in catalog["aliases"].items():
-            if alias in entries or op != "plan" and op not in catalog["ops"]:
+            owner = catalog["ops"].get(op)
+            if (alias in entries and owner != alias) or (op != "plan" and owner is None):
                 issues.append(_fail("route.alias", alias, "ambiguous or unresolved alias"))
         for recipe, steps in catalog["recipes"].items():
             seen = set()

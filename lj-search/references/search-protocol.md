@@ -2,7 +2,7 @@
 
 ## Choose a path
 
-A supplied PDF, recording or wanted list can go straight to [intake](fetch-protocol.md) or [transcription](transcribe-protocol.md). For a question that must remain local, use [local search](../../_shared/search_local_corpus.py). A corpus index can miss relevant sources. Inspect originals and check index coverage before reporting absence.
+For a question that must remain local, use [local search](../../_shared/search_local_corpus.py). A corpus index can miss relevant sources. Inspect originals and check index coverage before reporting absence.
 
 For a pivotal paper, trace premises, measurements, citation descendants, corrections and conflicting replications. For a new field, map bodies of evidence by measurement and mechanism. For a systematic review, freeze eligibility, databases, languages, time window and a rerunnable query history. Follow the same selection logic for inconvenient evidence.
 
@@ -25,4 +25,4 @@ python lj-search/scripts/analyze_landscape.py --ledger discovery.json --md-out l
 
 [Semantic screening](../scripts/semantic_screen.py) is optional. It requires an authorized backend, explicit `--model` and `--allow-agent` in addition to the public online scope. Prefer `--out` for a separate screened ledger. Inspect suggestions and recover excluded or failed batches before making any systematic claim. Keep relevance separate from validity, journal prestige and availability.
 
-Record the reason for consequential exclusions and inspect a sample of apparent negatives. Check resolutions for different titles, translations, corrections and preprint versions. Expose acquisition gaps to the researcher before moving to the [workflow](../../workflows/02-wide-search-to-synthesis.md).
+Record the reason for consequential exclusions and inspect a sample of apparent negatives. Check resolutions for different titles, translations, corrections and preprint versions. Use [PRISMA-S](https://doi.org/10.1186/s13643-020-01542-z) to document the complete search. Review `manifest.json` before handing selected works to `lj-fetch` in the [workflow](../../workflows/02-wide-search-to-synthesis.md). For an explicit media request, `--podcast-query` or `--sources podcasts` adds metadata queries. `--media-manifest-out` exports existing leads for `lj-capture` without adding queries.

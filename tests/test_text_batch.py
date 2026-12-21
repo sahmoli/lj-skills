@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "lj-search" / "scripts"))
+sys.path.insert(0, str(ROOT / "lj-fetch" / "scripts"))
 import fetch_text_batch as batch
 from text_batch_formats import Held, has_coordinates, parse_source
 from transport import Transport

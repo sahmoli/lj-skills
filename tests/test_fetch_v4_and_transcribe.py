@@ -21,8 +21,8 @@ import fitz
 
 SUITE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUITE / "_shared"))
-sys.path.insert(0, str(SUITE / "lj-search" / "scripts"))
-sys.path.insert(0, str(SUITE / "lj-search" / "scripts"))
+sys.path.insert(0, str(SUITE / "lj-fetch" / "scripts"))
+sys.path.insert(0, str(SUITE / "lj-capture" / "scripts"))
 
 import corpus_schema  # noqa: E402
 import fetch_audio  # noqa: E402

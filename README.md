@@ -1,6 +1,6 @@
 # lj-skills
 
-Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has eleven research entry points, four optional visual skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
+Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has twelve core research skills, five optional skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
 
 [中文速览](#中文速览) · [Host protocol](_lj/README.md) · [Migration](#migration-from-v41) · [Methods and test cases](evals/README.md)
 
@@ -10,7 +10,7 @@ Python 3.11 or later runs the planner, text anchors, bindings and numerical chec
 
 ```sh
 python -B _lj/lj.py plan WF02 --stop-after reconcile
-python -B _lj/lj.py route lj-fetch
+python -B _lj/lj.py route acquire
 python -B _lj/lj.py layout deep-read
 python -B _lj/lj.py hash README.md
 python -B scripts/install_skills.py --list --profile full
@@ -22,6 +22,8 @@ For an agent host, choose its **skills directory**. Keep the installed tree toge
 python scripts/install_skills.py copy --profile core --dest ../example-skills --dry-run
 python scripts/install_skills.py copy --profile core --dest ../example-skills
 python scripts/install_skills.py copy --profile core --optional lj-figure --dest ../example-skills
+python scripts/install_skills.py copy --profile core --optional lj-capture --dest ../example-skills
+python scripts/install_skills.py copy --only lj-search --dest ../search-only-skills
 python scripts/install_skills.py copy --profile full --dest ../example-skills
 ```
 
@@ -35,7 +37,8 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 |---|---|
 | [lj-question](lj-question/SKILL.md) | 选题、机制、竞争解释、判别式设计及流程调度 |
 | [lj-concept](lj-concept/SKILL.md) | 概念边界、反例和基础原理推导 |
-| [lj-search](lj-search/SKILL.md) | 主题检索、合法全文、已有 PDF 与音视频离线导入 |
+| [lj-search](lj-search/SKILL.md) | 学术发现、引文谱系、系统检索与候选清单 |
+| [lj-fetch](lj-fetch/SKILL.md) | 合法全文、PDF 核验与提取、公开文本和官方字幕批采 |
 | [lj-read](lj-read/SKILL.md) | 单篇精读、页码原句和统计复核 |
 | [lj-synthesis](lj-synthesis/SKILL.md) | 多源综合、证据矩阵、研究重叠和前沿变化 |
 | [lj-analyze](lj-analyze/SKILL.md) | 估计、底账、样本与独立复算核对 |
@@ -48,12 +51,13 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 | [lj-web](lj-web/SKILL.md) | 可选 · 图解、网页、概念卡和海报 |
 | [lj-slides](lj-slides/SKILL.md) | 可选 · 互动 HTML 课件与原生 PPTX |
 | [lj-explainer](lj-explainer/SKILL.md) | 可选 · 可回拖动画机制讲解与哈希锁 MP4 导出 |
+| [lj-capture](lj-capture/SKILL.md) | 可选 · 公开网页、微信公众号文章与音视频转写 |
 
-For local import, supply a local extraction engine and keep the originals. A PDF text extraction alone makes no identity claim. Transcription needs a local faster-whisper installation and a complete model directory. Remote discovery, OA, web and media requests require `--online` and either `--privacy published` or an authorized `--privacy public-candidate`. Optional external processors also require `--allow-agent` and a configured service. The citation tool has its own `--online` opt-in. Never grant it for private or referee material. The examples below refer to files in the researcher's project.
+Discovery uses the Python standard library and hands a reviewed `manifest.json` to `lj-fetch`. For local import, supply a local extraction engine and keep the originals. A PDF text extraction alone makes no identity claim. Transcription needs a local faster-whisper installation and a complete model directory. Remote discovery, OA, web and media requests require `--online` and either `--privacy published` or an authorized `--privacy public-candidate`. Optional external processors also require `--allow-agent` and a configured service. The citation tool has its own `--online` opt-in. Never grant it for private or referee material. The examples below refer to files in the researcher's project.
 
 ```sh
-python lj-search/scripts/pdf_to_md.py --pdf paper.pdf --ocr off
-python lj-search/scripts/fetch_audio.py --offline --audio-file talk.mp4 --model ./model --out-dir transcripts
+python lj-fetch/scripts/pdf_to_md.py --pdf paper.pdf --ocr off
+python lj-capture/scripts/fetch_audio.py --offline --audio-file talk.mp4 --model ./model --out-dir transcripts
 python lj-read/scripts/verify_numerics.py --input checks.json --fail-on-discrepancy
 python lj-cite/scripts/verify_claims.py refs.json --confidential --corpus-dir papers --out citations.json
 ```
@@ -77,13 +81,12 @@ Use `core` for WF01, WF02, WF04 and text-only WF03. Add `lj-figure` for the figu
 | Previous trigger | Current owner | Direct route |
 |---|---|---|
 | `lj-design` | `lj-question` | `design` |
-| `lj-fetch` | `lj-search` | `acquire` |
 | `lj-journal` | `lj-review` | `venue` |
 | `lj-workflow` | `lj-question` | `plan WF01` through `WF05` |
 
-Resolve the four historical names through [route aliases](_lj/recipes.json). Only current names have discoverable SKILL.md files. Host-specific slash aliases require a host mapping. Old extraction, design and guideline command paths forward to the current owners. Journal cards now live in [lj-review/journals](lj-review/journals/). The [workflow pages](workflows/) keep their previous filenames. Use [migration notes](revision-log.md) for compatibility and limits.
+Resolve the historical names through [route aliases](_lj/recipes.json). Host-specific slash aliases require a host mapping. `lj-fetch` is a core skill again. Move any v5 acquisition commands from `lj-search/scripts/` to `lj-fetch/scripts/`. The legacy `lj-fetch` web and audio commands forward when optional `lj-capture` is installed. Old design and guideline paths still forward. Journal cards live in [lj-review/journals](lj-review/journals/). See the [workflow pages](workflows/) and [migration notes](revision-log.md).
 
-Test in a separate directory before switching clients. Copy installs refuse to overwrite edited managed trees and foreign directories. `--adopt-existing` accepts exact links to this checkout. `--only NAME` refreshes an already managed directory without pruning, so use the complete profile when migrating. Profile changes can remove clean managed components. Keep `lj-figure` explicitly if your old core installation used it. Preview `--uninstall --dest DIR --dry-run` before uninstalling managed entries. No command here migrates a project or authorizes publishing.
+Test in a separate directory before switching clients. Copy installs refuse to overwrite edited managed trees and foreign directories. `--adopt-existing` accepts exact links to this checkout. On a fresh destination, `--only NAME` installs the named skill with shared resources. On a managed destination it refreshes named directories without pruning. Select a complete profile when migrating. Profile changes can remove clean managed components. Preview `--uninstall --dest DIR --dry-run` before uninstalling managed entries.
 
 ## Prerequisites and verification
 

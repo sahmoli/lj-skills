@@ -62,6 +62,9 @@ from console import console_print as print
 from url_policy import executable_url, redact_url as _redact_url, redact_urls
 from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper, strict_doi  # noqa: E402
 
+MEDIA_SOURCES = {"podcasts", "itunes"}
+MEDIA_WORK_TYPES = {"podcast-interview", "video-talk", "audio"}
+
 _ENV_EMAIL = (os.environ.get("UNPAYWALL_EMAIL") or os.environ.get("OPENALEX_EMAIL") or "").strip()
 USER_AGENT = f"lj-search-discover/4.1 (mailto:{_ENV_EMAIL})" if _ENV_EMAIL else "lj-search-discover/4.1"
 OPENALEX = "https://api.openalex.org"
@@ -1065,7 +1068,7 @@ def search_openlibrary(query: str, limit: int = 8, cache_dir: Path | None = None
 
 
 def search_itunes_podcasts(query: str, limit: int = 8, cache_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Query Apple iTunes Podcast Search API for interviews, lectures & episodes (routes to lj-fetch (Track B))."""
+    """Query Apple iTunes Podcast Search API for interviews, lectures & episodes (returns metadata only)."""
     params = {"media": "podcast", "entity": "podcastEpisode", "term": query, "limit": str(min(limit, 15))}
     url = f"{ITUNES_SEARCH}?{urllib.parse.urlencode(params)}"
     st, raw, err = _http_get(url, cache_dir=cache_dir)
@@ -1673,7 +1676,7 @@ def parse_seed_report(report_path: Path, *, for_remote: bool = False) -> tuple[l
 
 
 def build_media_manifest(records: list[dict[str, Any]], include_local: bool = False) -> dict[str, Any]:
-    """Build lj-fetch (Track B)-ready media-manifest.json for podcasts, interviews, and video/audio talks."""
+    """Build a media-lead manifest for explicit lj-capture follow-up."""
     media_items: list[dict[str, Any]] = []
     for r in records:
         if r.get("is_retracted") or r.get("is_noise"):
@@ -1681,7 +1684,7 @@ def build_media_manifest(records: list[dict[str, Any]], include_local: bool = Fa
         if r.get("in_local_corpus") and not include_local:
             continue
         wt = (r.get("work_type") or "").lower()
-        if wt not in ("podcast-interview", "video-talk", "audio"):
+        if wt not in MEDIA_WORK_TYPES:
             continue
         source_url = executable_url(r.get("source_url"))
         audio_url = executable_url(r.get("media_url"))
@@ -2077,7 +2080,7 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
         if r.get("in_local_corpus") and not include_local:
             continue
         wt = (r.get("work_type") or "").lower()
-        if wt in ("podcast-interview", "video-talk", "audio"):
+        if wt in MEDIA_WORK_TYPES:
             continue
         au_list = r.get("authors") or []
         au_yr = f"{au_list[0].split()[-1] if au_list else 'Anon'}{' et al.' if len(au_list) > 1 else ''} {r.get('year') or ''}".strip()
@@ -2145,7 +2148,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Active multi-database literature discovery, Multi-Search RRF fusion & manifest builder (`lj-search` v4.0).")
     ap.add_argument("--query", action="append", default=[], help="Topic search query (repeatable)")
     ap.add_argument("--topic", default="", help="Human-readable research topic title (used in Seed-First mode when --query-plan is omitted)")
-    ap.add_argument("--profile", choices=["auto", "seed-first", "wide-recall"], default="auto", help="seed-first skips noisy multi-DB keyword sweeps and runs Deep Research seeds + k>=2 intersection snowball + local/book/podcast alignment")
+    ap.add_argument("--profile", choices=["auto", "seed-first", "wide-recall"], default="auto", help="seed-first runs Deep Research seeds, intersection snowballing, and local and book alignment")
     ap.add_argument("--seed-intersection-min", type=int, default=2, help="Min distinct seeds (k>=2) required for co-referenced/co-citing intersection snowball (default: 2)")
     ap.add_argument("--query-plan", default="", help="Path to multi_frame.py compiled query-plan.json")
     ap.add_argument("--seed-doi", default="", help="Seed DOI(s), comma-separated, for snowballing & graph coupling")
@@ -2178,7 +2181,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="", help="Write structured JSON discovery ledger to path")
     ap.add_argument("--md-out", default="", help="Write Markdown table ledger to path")
     ap.add_argument("--manifest-out", default="", help="Write lj-fetch-ready manifest.json (excludes retracted, noise & already-local works)")
-    ap.add_argument("--media-manifest-out", default="", help="Write lj-fetch (Track B)-ready media-manifest.json for podcasts/interviews/talks")
+    ap.add_argument("--media-manifest-out", default="", help="Export media leads for lj-capture without adding media queries")
     external_args(ap, agents=True)
     args = ap.parse_args(argv)
     require_external(args)
@@ -2195,6 +2198,8 @@ def main(argv: list[str] | None = None) -> int:
     plan_meta: dict[str, Any] = {}
     planned_queries: list[dict[str, Any]] = []
     default_srcs = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
+    media_sources = MEDIA_SOURCES.intersection(default_srcs)
+    include_media = bool(media_sources or args.podcast_query or args.media_manifest_out or args.web_hits)
 
     if args.query_plan:
         plan_obj = public_json(Path(args.query_plan).read_bytes())
@@ -2286,7 +2291,7 @@ def main(argv: list[str] | None = None) -> int:
             return search_aminer(q_str, args.limit)
         if src_name == "openlibrary":
             return search_openlibrary(q_str, min(args.limit, 8), cache_dir=cache_dir)
-        if src_name in ("podcasts", "itunes"):
+        if src_name in MEDIA_SOURCES:
             return search_itunes_podcasts(q_str, min(args.limit, 8), cache_dir=cache_dir)
         if src_name in ("deepseek", "deepseek-search"):
             return search_deepseek_web(q_str, args.year_from, args.year_to, args.limit, lang_filter=lang)
@@ -2297,6 +2302,8 @@ def main(argv: list[str] | None = None) -> int:
     for q_idx, q_entry in enumerate(planned_queries):
         srcs = [s.strip().lower() for s in (q_entry.get("target_sources") or default_srcs) if s.strip()]
         for src in srcs:
+            if src in MEDIA_SOURCES and src not in media_sources:
+                continue
             if src in ("deepseek", "deepseek-search"):
                 require_external(args, agent=True)
             scheduled_jobs.append((q_idx, q_entry, src, _reserve_req_slot()))
@@ -2333,20 +2340,15 @@ def main(argv: list[str] | None = None) -> int:
         raise Denied() from None
     all_seed_dois: list[str] = list(dict.fromkeys(seed_doi_list + dr_seed_dois))[:40]
 
-    # Track 3 & Track 4: Parallel Open Library books + Apple iTunes Podcasts
+    # Book leads can come from the plan. Media search requires an explicit query or source.
     auto_books: list[str] = list(args.book_query or []) + dr_book_leads[:6]
     if not auto_books and plan_meta.get("book_or_primary_leads"):
         for lead in plan_meta["book_or_primary_leads"]:
             m_b = re.sub(r"^.*?\(\d{4}\)\s*", "", str(lead)).split("(")[0].strip()
             if 4 <= len(m_b) <= 75 and len(auto_books) < 4:
                 auto_books.append(m_b)
-    auto_pods: list[str] = list(args.podcast_query or [])
-    if not auto_pods and plan_meta.get("media_or_talk_leads"):
-        for lead in plan_meta["media_or_talk_leads"][:3]:
-            auto_pods.append(str(lead)[:80])
-
     dedup_books = list(dict.fromkeys(auto_books))
-    dedup_pods = list(dict.fromkeys(auto_pods))
+    dedup_pods = list(dict.fromkeys(args.podcast_query))
     aux_tasks: list[tuple[str, str]] = [("book", bq) for bq in dedup_books] + [("pod", pq) for pq in dedup_pods]
     def _run_aux(pair):
         kind, query = pair
@@ -2530,6 +2532,8 @@ def main(argv: list[str] | None = None) -> int:
     if seed_recs:
         all_recs.extend(seed_recs)
 
+    if not include_media:
+        all_recs = [r for r in all_recs if r.get("work_type") not in MEDIA_WORK_TYPES]
     deduped = deduplicate(all_recs)
     mark_local_holdings(deduped, Path(args.local_dir) if args.local_dir else None, raw_root)
     for record in deduped:
@@ -2614,7 +2618,7 @@ def main(argv: list[str] | None = None) -> int:
         mm_p.parent.mkdir(parents=True, exist_ok=True)
         mm = build_media_manifest(deduped)
         create_once(mm_p, json.dumps(mm, ensure_ascii=False, indent=2) + "\n")
-        print(f"Wrote media manifest: {mm_p} ({len(mm['items'])} media items queued for lj-fetch (Track B))")
+        print(f"Wrote media manifest: {mm_p} ({len(mm['items'])} leads for lj-capture)")
 
     md_text = render_markdown(payload)
     if args.md_out:

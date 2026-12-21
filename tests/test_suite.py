@@ -255,7 +255,7 @@ class OutputValidatorContracts(unittest.TestCase):
         resolve_script = os.path.join(SUITE, "_shared/resolve_citation.py")
         discover_script = os.path.join(SUITE, "lj-search/scripts/discover_sources.py")
         local_script = os.path.join(SUITE, "_shared/search_local_corpus.py")
-        pdf_script = os.path.join(SUITE, "lj-search/scripts/pdf_to_md.py")
+        pdf_script = os.path.join(SUITE, "lj-fetch/scripts/pdf_to_md.py")
 
         for sc in (discover_script, local_script, pdf_script):
             hr = subprocess.run([sys.executable, sc, "--help"], capture_output=True, text=True, check=False)
@@ -356,9 +356,9 @@ class OutputValidatorContracts(unittest.TestCase):
     def test_evidence_v21_verify_pdf_and_ingest_local(self):
         from pathlib import Path
 
-        verify_script = os.path.join(SUITE, "lj-search/scripts/verify_pdf.py")
-        fetch_script = os.path.join(SUITE, "lj-search/scripts/fetch_oa.py")
-        ingest_script = os.path.join(SUITE, "lj-search/scripts/ingest_local.py")
+        verify_script = os.path.join(SUITE, "lj-fetch/scripts/verify_pdf.py")
+        fetch_script = os.path.join(SUITE, "lj-fetch/scripts/fetch_oa.py")
+        ingest_script = os.path.join(SUITE, "lj-fetch/scripts/ingest_local.py")
 
         for sc in (verify_script, fetch_script, ingest_script):
             hr = subprocess.run([sys.executable, sc, "--help"], capture_output=True, text=True, check=False)
@@ -474,7 +474,7 @@ class OutputValidatorContracts(unittest.TestCase):
 
     def test_v3_dual_axis_pdf_and_fetch_state(self):
         from pathlib import Path
-        verify_script = os.path.join(SUITE, "lj-search/scripts/verify_pdf.py")
+        verify_script = os.path.join(SUITE, "lj-fetch/scripts/verify_pdf.py")
         spec = importlib.util.spec_from_file_location("verify_pdf_v3", verify_script)
         vmod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(vmod)

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for name in ("_shared", "lj-search/scripts"):
+for name in ("_shared", "lj-fetch/scripts"):
     sys.path.insert(0, str(ROOT/name))
 from pdf_facts import scan_stream
 from pdf_to_md import complete_markdown, convert_one, _convert_task, extract_pages_docling

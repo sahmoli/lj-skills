@@ -323,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, help="Override the portable worker default")
     ap.add_argument("--timeout", type=int, default=60)
     ap.add_argument("--manifest-out", default="", help="Optional: re-export candidate manifest.json after screening")
-    ap.add_argument("--media-manifest-out", default="", help="Optional: re-export candidate (Track B) media-manifest.json after screening")
+    ap.add_argument("--media-manifest-out", default="", help="Optional: re-export media-manifest.json for lj-capture after screening")
     external_args(ap, agents=True)
     args = ap.parse_args(argv)
 

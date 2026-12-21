@@ -5,6 +5,8 @@ description: "Interrogate one paper, book or recording. 单篇精读、定位原
 
 # What can this source actually establish?
 
+Use the source and receipt from `lj-fetch` for scholarly text or `lj-capture` for recordings and public web essays. Check the original page, section or time interval when a passage matters.
+
 Start from the reader's question. For one disputed sentence go straight to its source. For a full paper, use an **anti-IMRaD** pass. [Check completeness](scripts/preflight_work.py), inspect figures, tables and captions, recover methods, code, exclusions and denominators, then read results and finally the abstract and discussion. Missing appendices lower the claim ceiling. Distinguish prior work, author measurements and author inference.
 
 Apply the **Four Validities** where they change the answer. Does the proxy measure the construct? Do arithmetic, sampling and uncertainty support the statistical conclusion? Could selection, confounding, regression to the mean or pseudoreplication explain it? Across which sites, years or populations can it travel?

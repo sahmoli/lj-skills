@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "_shared")]
-for name in ("read", "cite", "synthesis", "search", "review", "question"):
+for name in ("read", "cite", "synthesis", "fetch", "review", "question"):
     sys.path.insert(0, str(ROOT / f"lj-{name}" / "scripts"))
 
 from _lj import store

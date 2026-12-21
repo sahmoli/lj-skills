@@ -2,7 +2,7 @@
 
 Start from an observation someone would actually find surprising. Preserve what was seen separately from the name of the presumed mechanism. Explore alternatives freely until a next observation could distinguish at least two of them. A conversation can end there.
 
-For a proposal, inspect the closest precedent and the strongest objection. The researcher chooses acquisition scope and then the question worth committing to. A precedent may change the estimand, reveal hidden reuse of a dataset or eliminate the supposed gap.
+For a proposal, use [scholarly discovery](../lj-search/SKILL.md) to find the closest precedent and the strongest objection. Send selected works to [acquisition](../lj-fetch/SKILL.md) before reading. The researcher chooses acquisition scope and then the question worth committing to. A precedent may change the estimand, reveal hidden reuse of a dataset or eliminate the supposed gap.
 
 Choose the cheapest observation where the rival predictions diverge. Identify the independent unit, detection or selection process, expected direction and a stopping observation. Use a real feasibility probe when possible. An unavailable pilot is a limitation. Document any justified exemption. Carry the resulting claim ceiling through writing and citation checks.
 

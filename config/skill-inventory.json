@@ -5,6 +5,7 @@
       "lj-question",
       "lj-concept",
       "lj-search",
+      "lj-fetch",
       "lj-read",
       "lj-synthesis",
       "lj-analyze",
@@ -18,6 +19,7 @@
       "lj-question",
       "lj-concept",
       "lj-search",
+      "lj-fetch",
       "lj-read",
       "lj-synthesis",
       "lj-analyze",
@@ -29,14 +31,16 @@
       "lj-figure",
       "lj-web",
       "lj-slides",
-      "lj-explainer"
+      "lj-explainer",
+      "lj-capture"
     ]
   },
   "optional": [
     "lj-figure",
     "lj-web",
     "lj-slides",
-    "lj-explainer"
+    "lj-explainer",
+    "lj-capture"
   ],
   "retired_names": [
     "_compat",
@@ -76,9 +80,6 @@
     "templates/references"
   ],
   "resource_closure": {
-    "lj-search": [
-      "lj-fetch/scripts"
-    ],
     "lj-review": [
       "lj-journal/scripts"
     ],

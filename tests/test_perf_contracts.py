@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for folder in ("_shared", "lj-search/scripts", "lj-synthesis/scripts"):
+for folder in ("_shared", "lj-fetch/scripts", "lj-synthesis/scripts"):
     sys.path.insert(0, str(ROOT / folder))
 import fetch_oa as fetch
 import batch_deep_read as batch

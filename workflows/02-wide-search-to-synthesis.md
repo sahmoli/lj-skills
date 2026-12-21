@@ -8,7 +8,7 @@ Inspect coverage by field, language, period, method and evidence type. Review su
 
 ## Before reading
 
-Use [legal retrieval or offline intake](../lj-search/SKILL.md) for the selected works. Each target belongs to exactly one of `obtained`, `missing`, `mismatched` or `unresolved`. Retain the original byte digest and whether the item is the correct version and document role. Metadata alone cannot fill a gap.
+Review the `manifest.json` from [discovery](../lj-search/SKILL.md) and use [legal retrieval or offline intake](../lj-fetch/SKILL.md) for selected works. Each target belongs to exactly one of `obtained`, `missing`, `mismatched` or `unresolved`. Retain the original byte digest and whether the item is the correct version and document role. Metadata alone cannot fill a gap.
 
 For an acquisition report use `python _lj/lj.py plan WF02 --stop-after reconcile` and pass the same stop to `status`. For a synthesis show gaps and systematic biases to the researcher. Resume only the approved, obtained subset. A newly supplied work changes the input digest.
 
