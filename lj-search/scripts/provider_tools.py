@@ -123,7 +123,8 @@ def is_forbidden_url(url: str) -> bool:
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         return True
     host = parsed.hostname.lower()
-    return any(bad in host for bad in FORBIDDEN_DOMAINS)
+    from url_policy import scholar_host
+    return scholar_host(host) or any(bad in host for bad in FORBIDDEN_DOMAINS)
 
 
 def is_candidate_repo_landing(url: str) -> bool:

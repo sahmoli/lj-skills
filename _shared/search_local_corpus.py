@@ -24,6 +24,7 @@ from typing import Any
 
 PAGE_ANCHOR_RE = re.compile(r"<!--\s*pdf-p(\d{4})\s*-->")
 JATS_ANCHOR_RE = re.compile(r"<!--\s*jats-([a-z0-9_.:-]+)\s*-->", re.IGNORECASE)
+TEXT_ANCHOR_RE = re.compile(r"<!-- text-(para|cue):(\d+) -->")
 
 
 def default_papers_dir() -> str:
@@ -53,6 +54,28 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 def split_sections(body: str) -> list[dict[str, Any]]:
     """Split body into anchored chunks without ever fabricating PDF page numbers."""
     pdf_matches = list(PAGE_ANCHOR_RE.finditer(body))
+    jats_matches = list(JATS_ANCHOR_RE.finditer(body))
+    text_matches = list(TEXT_ANCHOR_RE.finditer(body))
+    if text_matches:
+        markers = sorted([*pdf_matches, *jats_matches, *text_matches], key=lambda marker: marker.start())
+        out = []
+        native = None
+        for i, marker in enumerate(markers):
+            if marker.re != TEXT_ANCHOR_RE:
+                native = marker
+                continue
+            section = native[1] if native and native.re == JATS_ANCHOR_RE else ""
+            page = int(native[1]) if native and native.re == PAGE_ANCHOR_RE else None
+            end = markers[i + 1].start() if i + 1 < len(markers) else len(body)
+            out.append({
+                "locator_type": "caption-cue" if marker[1] == "cue" else "text-paragraph",
+                "page": page,
+                "section": section,
+                "anchor": marker[0],
+                "source_anchor": native[0] if native else "",
+                "text": body[marker.end():end].strip(),
+            })
+        return out
     if pdf_matches:
         out: list[dict[str, Any]] = []
         for idx, m in enumerate(pdf_matches):
@@ -68,7 +91,6 @@ def split_sections(body: str) -> list[dict[str, Any]]:
             })
         return out
 
-    jats_matches = list(JATS_ANCHOR_RE.finditer(body))
     if jats_matches:
         out = []
         for idx, m in enumerate(jats_matches):
@@ -187,6 +209,7 @@ def search_corpus(
     recursive: bool = False,
     use_qmd: bool = False,
     *, isolated: bool = False,
+    source_file: Path | None = None,
 ) -> list[dict[str, Any]]:
     phrase, terms = tokenize_query(query)
     if not terms:
@@ -198,7 +221,11 @@ def search_corpus(
     hits: list[dict[str, Any]] = []
     candidates = []
     # Confidential lookups must never refresh a shared database with corpus text.
-    if not isolated:
+    if source_file is not None:
+        if not isolated or source_file.resolve().parent != corpus_dir.resolve():
+            raise ValueError("exact file retrieval needs an isolated corpus path")
+        candidates = [source_file]
+    elif not isolated:
         import sqlite3
         from corpus_index import search_fts_pages
         try:
@@ -240,7 +267,7 @@ def search_corpus(
 
             pno = chunk["page"]
             pdf_link = f"[[{pdf_file}#page={pno}]]" if (chunk["locator_type"] == "pdf-page" and pno is not None and has_pdf) else ""
-            hits.append({
+            hit = {
                 "score": score,
                 "slug": slug,
                 "title": meta.get("title") or slug,
@@ -255,7 +282,10 @@ def search_corpus(
                 "md_path": str(md_path),
                 "matched_terms": matched_terms,
                 "snippet": make_snippet(chunk_text, matched_terms, phrase),
-            })
+            }
+            if chunk.get("source_anchor"):
+                hit["source_anchor"] = chunk["source_anchor"]
+            hits.append(hit)
     hits.sort(key=lambda h: (h["score"], len(h["matched_terms"])), reverse=True)
     return hits[:limit]
 

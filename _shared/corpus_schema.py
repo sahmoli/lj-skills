@@ -78,6 +78,42 @@ def clean_doi(doi: str | None) -> str:
     return s.strip().rstrip(".,;)>]")
 
 
+def strict_doi(value: str | None) -> str:
+    """Normalize a standalone DOI or a credential-free DOI resolver URL."""
+    from urllib.parse import unquote, urlsplit
+
+    if value is None or value == "":
+        return ""
+
+    def unsafe(text):
+        return any(ch in "?#\\" or ch.isspace() or unicodedata.category(ch) in {"Cc", "Cf"} for ch in text)
+
+    if not isinstance(value, str) or unsafe(value):
+        raise ValueError("Invalid DOI")
+    if re.match(r"^https?://", value, re.I):
+        parts = urlsplit(value)
+        standard_port = 443 if parts.scheme == "https" else 80
+        if (parts.hostname not in {"doi.org", "dx.doi.org"} or parts.username is not None
+                or parts.port not in (None, standard_port)):
+            raise ValueError("Invalid DOI resolver")
+        value = unquote(parts.path.removeprefix("/"), errors="strict")
+    else:
+        value = re.sub(r"^doi:", "", value, flags=re.I)
+    decoded = value
+    for _ in range(5):
+        if unsafe(decoded):
+            raise ValueError("Invalid DOI")
+        following = unquote(decoded, errors="strict")
+        if following == decoded:
+            break
+        decoded = following
+    else:
+        raise ValueError("Invalid DOI")
+    if not re.fullmatch(r"10\.[0-9]{4,9}/\S+", value):
+        raise ValueError("Invalid DOI")
+    return value
+
+
 def extract_arxiv_id(text: str | None) -> str | None:
     if not text:
         return None
@@ -171,6 +207,7 @@ class FetchStateStore:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, record TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS projection (mtime INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS cooldowns (scope TEXT PRIMARY KEY, next_retry_at TEXT NOT NULL)")
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 row = db.execute("SELECT mtime FROM projection").fetchone()
@@ -186,6 +223,14 @@ class FetchStateStore:
                             current = self._get(db, key)
                             if current is None or rec.get("updated_at", "") > current.get("updated_at", ""):
                                 self._put(db, key, rec)
+                    try:
+                        cooldowns = json.loads(path.read_text(encoding="utf-8-sig")).get("cooldowns", {})
+                    except (ValueError, AttributeError):
+                        cooldowns = {}
+                    if isinstance(cooldowns, dict):
+                        for scope, deadline in cooldowns.items():
+                            if isinstance(deadline, str):
+                                self._put_cooldown(db, scope, deadline)
                     self._mark_projection(db)
 
     def _connect(self):
@@ -202,7 +247,9 @@ class FetchStateStore:
 
     @staticmethod
     def _put(db, key, rec):
-        db.execute("INSERT OR REPLACE INTO items VALUES (?, ?)", (key, json.dumps(rec, ensure_ascii=False)))
+        from url_policy import redact_urls
+
+        db.execute("INSERT OR REPLACE INTO items VALUES (?, ?)", (key, json.dumps(redact_urls(rec), ensure_ascii=False)))
 
     def get(self, key: str) -> dict[str, Any] | None:
         with closing(self._connect()) as db:
@@ -216,7 +263,23 @@ class FetchStateStore:
     @staticmethod
     def _project(db):
         return {"schema_version": "lj-fetch-state/v3", "updated_at": utc_now_iso(),
-                "items": {key: json.loads(rec) for key, rec in db.execute("SELECT key,record FROM items ORDER BY key")}}
+                "items": {key: json.loads(rec) for key, rec in db.execute("SELECT key,record FROM items ORDER BY key")},
+                "cooldowns": dict(db.execute("SELECT scope,next_retry_at FROM cooldowns ORDER BY scope"))}
+
+    @staticmethod
+    def _put_cooldown(db, scope, deadline):
+        db.execute("INSERT INTO cooldowns VALUES (?,?) ON CONFLICT(scope) DO UPDATE "
+                   "SET next_retry_at = MAX(cooldowns.next_retry_at, excluded.next_retry_at)", (scope, deadline))
+
+    def record_cooldown(self, scopes, deadline):
+        with closing(self._connect()) as db, db:
+            for scope in scopes:
+                self._put_cooldown(db, scope, deadline)
+
+    def cooldown(self, scopes, now):
+        with closing(self._connect()) as db:
+            return max((row[0] for scope in scopes for row in db.execute(
+                "SELECT next_retry_at FROM cooldowns WHERE scope=? AND next_retry_at>?", (scope, now))), default="")
 
     def update(
         self,
@@ -232,12 +295,15 @@ class FetchStateStore:
         sha256: str = "",
         retry_count: int | None = None,
         detail: str = "",
+        outcome: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             prev = self._get(db, key) or {}
             rec = self._merge(prev, key, state, slug, doi, title, attempts, artifact_path,
                               si_paths, sha256, retry_count, detail)
+            if outcome:
+                rec.update(outcome)
             self._put(db, key, rec)
         if not self.defer_json_flush or time.monotonic() - self._last_flush >= 15:
             self.flush()
@@ -301,8 +367,19 @@ def parse_wanted_note(note_path: Path, *, for_remote: bool = False) -> list[dict
     """Parse unchecked `- [ ]` entries from house-format `*wanted*.md` notes."""
     text = note_path.read_text(encoding="utf-8-sig")
     if for_remote:
-        from _lj.policy import check_agent_source
+        from urllib.parse import urlsplit
+        from _lj.policy import Denied, check_agent_source
         check_agent_source(text)
+        for url in re.findall(r"""https?://[^\s<>`"'\]]+""", text, re.I):
+            try:
+                host = urlsplit(url).hostname
+            except ValueError:
+                continue
+            if host in {"doi.org", "dx.doi.org"}:
+                try:
+                    strict_doi(url)
+                except ValueError:
+                    raise Denied() from None
     lines = text.splitlines()
     items: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None

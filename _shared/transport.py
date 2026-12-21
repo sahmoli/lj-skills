@@ -7,7 +7,9 @@ import http.client
 import http.cookiejar
 import importlib
 import importlib.util
+import ipaddress
 import os
+import random
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,6 +27,7 @@ import urllib.response
 
 from cpu_guard import recommended_io_workers
 from pdf_facts import PdfFacts, scan_stream
+from url_policy import canonical_url, scholar_host
 
 
 HOST_POLICIES = {
@@ -37,6 +40,7 @@ HOST_POLICIES = {
     "api.semanticscholar.org": (1, 1.1),
     "export.arxiv.org": (1, 3.1),
     "arxiv.org": (1, 3.1),
+    "web.archive.org": (1, 1.5),
 }
 
 
@@ -49,20 +53,21 @@ def host_policy(host):
 
 
 class PublisherCircuitBreaker:
+    """Track cooldowns by legacy string key or (origin, service class)."""
     def __init__(self, cooldown=1800, threshold=3):
         self.cooldown = cooldown
         self.threshold = threshold
         self._states = {}
         self._lock = threading.Lock()
 
-    def wait_hint(self, key):
+    def wait_hint(self, key: str | tuple[str, str]):
         with self._lock:
             return max(0., self._states.get(key, (0, 0.))[1] - time.monotonic())
 
-    def available(self, key):
+    def available(self, key: str | tuple[str, str]):
         return self.wait_hint(key) == 0.
 
-    def record(self, key, status, is_primary=True):
+    def record(self, key: str | tuple[str, str], status, is_primary=True):
         if not is_primary:
             return
         with self._lock:
@@ -100,6 +105,71 @@ def retry_after(value, now=None):
         return max(0, (deadline - (now or dt.datetime.now(dt.timezone.utc))).total_seconds())
     except (TypeError, ValueError, OverflowError, AttributeError):
         return 0.0
+
+
+def retry_after_header(headers):
+    return next((retry_after(v) for k, v in (headers or {}).items() if k.lower() == "retry-after"), 0.0)
+
+
+def compute_retry_delay(attempt, retry_after_s=0.0, base_delay=0.5, max_delay=30.0):
+    """Apply full jitter to the capped backoff, then honor the server minimum."""
+    ceiling = min(max_delay, base_delay * 2 ** min(30, max(0, attempt - 1)))
+    return max(retry_after_s, random.uniform(0.0, ceiling))
+
+
+def public_ip_address(value):
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.is_site_local or address.scope_id is not None:
+            return False
+        if address.ipv4_mapped is not None:
+            return public_ip_address(address.ipv4_mapped)
+    return address.is_global and not (address.is_multicast or address.is_reserved or address.is_loopback
+                                      or address.is_link_local or address.is_private)
+
+
+def denial_outcome(status, headers, preview=b""):
+    """Classify a bounded challenge or paywall signal before selecting retries."""
+    low = preview[:16000].decode("utf-8", "replace").lower() if isinstance(preview, bytes) else preview[:16000].lower()
+    header = str(headers or "")[:16000].lower()
+    if any(key.lower() == "cf-mitigated" and str(value).lower() == "challenge"
+           for key, value in getattr(headers, "items", lambda: ())()):
+        return "waf-html"
+    if any(marker in low or marker in header for marker in (
+        "anubis", "making sure you're not a bot", "making sure you&#39;re not a bot",
+        "making sure you&rsquo;re not a bot", "cf-mitigated: challenge", "challenge-platform",
+    )) or any(marker in low for marker in (
+        "cf-mitigated", "just a moment", "enable javascript and cookies", "attention required",
+        "captcha", "slider verification", "滑块验证", "安全验证",
+    )) or (status in (403, 503) and "cloudflare" in low):
+        return "waf-html"
+    if status in (401, 402) or any(marker in low for marker in (
+        "institutional login", "sign in to access", "purchase pdf", "subscribe to read",
+        "buy this article", "access through your institution", "get access",
+    )):
+        return "paywall-html"
+    return "waf-html" if status == 403 else ""
+
+
+def resolve_public_addresses(url):
+    """Return only wholly public DNS answers, suitable for direct DNS pinning."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in {"https", "http"} or not parts.hostname or parts.username is not None:
+            return ()
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        infos = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
+        addresses = tuple(dict.fromkeys(info[4][0] for info in infos))
+    except socket.gaierror as exc:
+        if exc.errno in {socket.EAI_NONAME, 11001}:
+            raise
+        return ()
+    except (OSError, ValueError, UnicodeError):
+        return ()
+    return addresses if all(map(public_ip_address, addresses)) else ()
 
 
 class Connections:
@@ -165,7 +235,7 @@ class Connections:
             except (http.client.RemoteDisconnected, ConnectionResetError):
                 replayable = request.get_method() in {"GET", "HEAD"} or (
                     request.host == "api.semanticscholar.org" and request.selector.startswith("/graph/v1/paper/batch?"))
-                if not reused or not replayable:
+                if not reused or not replayable or getattr(request, "_lj_no_replay", False):
                     raise
                 conn.close()
                 conn = connect()
@@ -196,7 +266,8 @@ class Connections:
             result.msg = response.reason
             return result
         with self.response(request) as response:
-            body = response.read(32 * 1024 * 1024 + 1)
+            limit = 32 * 1024 * 1024 if response.status < 400 else 65536
+            body = response.read(limit + (response.status < 400))
             if len(body) > 32 * 1024 * 1024:
                 raise OSError("Metadata response exceeds size limit")
             result = urllib.response.addinfourl(io.BytesIO(body), response.headers, request.full_url, response.status)
@@ -216,22 +287,55 @@ class PooledHTTPS(urllib.request.HTTPSHandler):
         self.https_open = pool.open
 
 
+def _blocked_metadata_redirect_host(host):
+    host = (host or "").rstrip(".").lower()
+    return scholar_host(host) or any(host == name or host.endswith("." + name)
+                                     for name in ("localhost", "local", "internal", "web.archive.org", "wayback.archive.org"))
+
+
+class _MetadataProxyHandler(urllib.request.ProxyHandler):
+    def proxy_open(self, req, proxy, type):
+        if getattr(req, "_lj_addresses", ()):
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validator = getattr(req, "_lj_redirect_validator", None)
+        allowed = False
+        try:
+            old, new = map(urllib.parse.urlsplit, (req.full_url, newurl))
+            host = (new.hostname or "").rstrip(".").lower()
+            same_origin = (old.hostname == new.hostname and (443 if old.port is None else old.port)
+                           == (443 if new.port is None else new.port))
+            allowed = (
+                old.scheme == new.scheme == "https" and same_origin and new.username is None and bool(host)
+                and not _blocked_metadata_redirect_host(host)
+                and (validator is None or validator(newurl))
+            )
+            addresses = resolve_public_addresses(newurl) if allowed else ()
+        except (OSError, ValueError):
+            addresses = ()
+        if not addresses:
+            raise urllib.error.HTTPError(req.full_url, 403, "Blocked redirect", {}, None)
         target = super().redirect_request(req, fp, code, msg, headers, newurl)
-        old, new = map(urllib.parse.urlsplit, (req.full_url, newurl))
-        if target and (old.scheme, old.netloc) != (new.scheme, new.netloc):
-            for key in tuple(target.headers):
-                if key.lower() not in {"user-agent", "accept", "accept-language"}:
-                    target.remove_header(key)
+        if target:
+            # The follow-up is pinned and direct, so proxy credentials have no destination here.
+            target.remove_header("Proxy-authorization")
+            target._lj_redirect_validator = validator
+            target._lj_no_replay = getattr(req, "_lj_no_replay", False)
+            target._lj_addresses = addresses
         return target
 
 
 class Transport:
     def __init__(self):
         pool = Connections()
-        self.opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), SafeRedirect())
+        self.opener = urllib.request.build_opener(_MetadataProxyHandler(), PooledHTTP(pool), PooledHTTPS(pool), SafeRedirect())
         self.stream_opener = urllib.request.build_opener(PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
+        self.public_stream_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), PooledHTTP(pool), PooledHTTPS(pool), _NoRedirect())
         self.pacing_lock = threading.Lock()
         self.stream_hosts = {}
         self._http2_checked = False
@@ -250,12 +354,20 @@ class Transport:
         except urllib.error.HTTPError as exc:
             with exc:
                 req._lj_response_headers = exc.headers
+                try:
+                    preview = exc.read(16000) if exc.fp is not None else b""
+                except (OSError, http.client.HTTPException):
+                    preview = b""
+                req._lj_denial = denial_outcome(exc.code, exc.headers, preview)
                 return exc.code, None, retry_after(exc.headers.get("Retry-After"))
         except (OSError, http.client.HTTPException):
             return 0, None, 0
 
-    async def request(self, url, *, headers, timeout, retries, interval, data, response_headers=None):
+    async def request(self, url, *, headers, timeout, retries, interval, data, response_headers=None,
+                      redirect_validator=None):
         host = urllib.parse.urlsplit(url).hostname
+        if _blocked_metadata_redirect_host(host) or (redirect_validator and not redirect_validator(url)):
+            return 403, None, "forbidden-redirect"
         slots, default_interval = host_policy(host)
         interval = default_interval if interval is None else interval
         state = self.hosts.setdefault(host, {"ready": 0., "failures": 0, "until": 0., "cooldown": 0., "probe": False,
@@ -280,11 +392,15 @@ class Transport:
                     state["probe"] = True
                 try:
                     req = urllib.request.Request(url, data=data, headers=headers)
+                    req._lj_no_replay = retries == 0
+                    req._lj_redirect_validator = redirect_validator
                     status, body, wait = await self.loop.run_in_executor(self.workers, self.attempt, req, timeout)
                 finally:
                     state["probe"] = False
                 if response_headers is not None:
                     response_headers.update({k.lower(): v for k, v in getattr(req, "_lj_response_headers", {}).items()})
+                if denial := getattr(req, "_lj_denial", ""):
+                    return status, None, denial
                 if status and status not in (408, 425, 429) and status < 500:
                     state.update(failures=0, until=0.)
                     return status, body, None if status == 200 else f"HTTP {status}"
@@ -298,8 +414,10 @@ class Transport:
                     return status, None, "deferred"
         return 0, None, "deferred"
 
-    def get(self, url, *, headers=None, timeout=25, retries=2, interval=None, data=None, response_headers=None):
-        task = self.request(url, headers=headers or {}, timeout=timeout, retries=retries, interval=interval, data=data, response_headers=response_headers)
+    def get(self, url, *, headers=None, timeout=25, retries=2, interval=None, data=None, response_headers=None,
+            redirect_validator=None):
+        task = self.request(url, headers=headers or {}, timeout=timeout, retries=retries, interval=interval,
+                            data=data, response_headers=response_headers, redirect_validator=redirect_validator)
         return asyncio.run_coroutine_threadsafe(task, self.loop).result()
 
     @contextmanager
@@ -336,7 +454,8 @@ class Transport:
         # Use a private low-level pool so there is no global HTTPX cookie jar.
         # Configured proxies keep using the stdlib proxy manager and TLS tunnel.
         known_api = req.host in {"content.openalex.org", "api.elsevier.com", "api.wiley.com", "api.springernature.com"}
-        use_http2 = ((known_api or not getattr(req, "_lj_addresses", ()))
+        strict_public = getattr(req, "_lj_strict_public", False)
+        use_http2 = (not strict_public and (known_api or not getattr(req, "_lj_addresses", ()))
                      and req.host not in {"pmc-oa-opendata.s3.amazonaws.com", "storage.googleapis.com"})
         with self.pacing_lock:
             if use_http2 and not self._http2_checked:
@@ -356,9 +475,8 @@ class Transport:
                 request = mod.Request("GET", req.full_url, headers=dict(req.header_items()),
                                       extensions={"timeout": dict.fromkeys(("connect", "read", "write", "pool"), timeout)})
                 response = pool.handle_request(request)
-            except (mod.HTTPError, ValueError):
-                # Fall back on connection/protocol errors, never HTTP denials.
-                pass
+            except (mod.HTTPError, ValueError) as exc:
+                raise OSError("HTTP/2 stream failed") from exc
             else:
                 from email.message import Message
                 headers = Message()
@@ -372,20 +490,25 @@ class Transport:
                 return
         req._lj_stream = True
         try:
-            response = self.stream_opener.open(req, timeout=timeout)
+            opener = self.public_stream_opener if strict_public else self.stream_opener
+            response = opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             response = exc
         with response:
             yield response.code, response.headers, response
 
     def download_stream(self, url, *, dest_path=None, headers=None, timeout=35,
-                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6):
+                        max_bytes=80*1024*1024, url_validator=None, max_redirects=6, strict_public=False,
+                        cooldown_checker=None, accept_headers=None):
         """Stream a bounded response, with a separate ephemeral cookie jar per call.
 
         A validator returns True or vetted IPs for allowed URLs, before each hop.
+        The cooldown checker can defer a validated hop before any HTTP request.
+        An optional header gate rejects non-target representations before reading
+        their bodies and disables redirect/error body previews.
         The result retains only a bounded preview and the streaming content facts.
         """
-        jar = http.cookiejar.CookieJar()
+        jar = None if strict_public else http.cookiejar.CookieJar()
         outgoing = dict(headers or {})
         outgoing.setdefault("Accept-Encoding", "identity")
         deadline = time.monotonic() + timeout
@@ -393,29 +516,52 @@ class Transport:
         wrote = False
         try:
             for _ in range(max_redirects + 1):
+                if not canonical_url(url):
+                    return StreamResult(error="forbidden-redirect")
                 parsed = urllib.parse.urlsplit(url)
-                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+                if scholar_host(parsed.hostname):
                     return StreamResult(url=url, error="forbidden-redirect")
                 allowed = url_validator(url) if url_validator is not None else True
                 if not allowed:
                     return StreamResult(url=url, error="forbidden-redirect")
+                if strict_public:
+                    try:
+                        allowed = resolve_public_addresses(url)
+                    except socket.gaierror:
+                        return StreamResult(url=url, error="dns-not-found")
+                    if not allowed:
+                        return StreamResult(url=url, error="forbidden-redirect")
+                if cooldown_checker is not None and cooldown_checker(url):
+                    return StreamResult(url=url, error="cooldown")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError
                 req = urllib.request.Request(url, headers=outgoing)
+                req._lj_strict_public = strict_public
+                req._lj_no_replay = True
                 if isinstance(allowed, tuple):
                     req._lj_addresses = allowed
-                jar.add_cookie_header(req)
+                if jar is not None:
+                    jar.add_cookie_header(req)
                 with self.pace(url, timeout=remaining), self._stream_response(req, remaining) as (status, hdrs, raw):
-                    jar.extract_cookies(urllib.response.addinfourl(io.BytesIO(), hdrs, url), req)
+                    if jar is not None:
+                        jar.extract_cookies(urllib.response.addinfourl(io.BytesIO(), hdrs, url), req)
                     if status in {301, 302, 303, 307, 308} and hdrs.get("Location"):
-                        target = urllib.parse.urljoin(url, hdrs["Location"])
-                        next_hop = urllib.parse.urlsplit(target)
+                        try:
+                            target = urllib.parse.urljoin(url, hdrs["Location"])
+                            next_hop = urllib.parse.urlsplit(target)
+                        except ValueError:
+                            return StreamResult(error="forbidden-redirect")
                         if (parsed.scheme, parsed.netloc) != (next_hop.scheme, next_hop.netloc):
                             outgoing = {k: v for k, v in outgoing.items()
                                         if k.lower() in {"user-agent", "accept", "accept-language", "accept-encoding"}}
+                            if parsed.hostname == "content.openalex.org":
+                                query = urllib.parse.parse_qsl(next_hop.query, keep_blank_values=True)
+                                if any(k.lower() == "api_key" for k, _ in query):
+                                    target = urllib.parse.urlunsplit(next_hop._replace(query=urllib.parse.urlencode(
+                                        [(k, v) for k, v in query if k.lower() != "api_key"])))
                         length = hdrs.get("Content-Length", "")
-                        if length.isdigit() and int(length) <= 8192:
+                        if accept_headers is None and length.isdigit() and int(length) <= 8192:
                             try:
                                 raw.read(8192)
                             except (OSError, http.client.HTTPException):
@@ -429,11 +575,15 @@ class Transport:
                             state[1] = max(state[1], time.monotonic() + wait)
                     if status != 200:
                         # Keep explicit HTTP denials even if their body is truncated.
-                        try:
-                            preview = raw.read(min(max_bytes, 65536))
-                        except (OSError, http.client.HTTPException):
-                            preview = b""
+                        preview = b""
+                        if accept_headers is None:
+                            try:
+                                preview = raw.read(min(max_bytes, 65536))
+                            except (OSError, http.client.HTTPException):
+                                pass
                         return StreamResult(status, url, hdrs, preview=preview)
+                    if accept_headers is not None and not accept_headers(hdrs):
+                        return StreamResult(status, url, hdrs, error="response-type-rejected")
                     length = hdrs.get("Content-Length", "")
                     if length.isdigit() and int(length) > max_bytes:
                         raise ValueError
@@ -445,7 +595,8 @@ class Transport:
                         with dest.open("wb") as out:
                             wrote = True
                             facts = scan_stream(source, out, max_bytes, initial=preview)
-                    if length.isdigit() and not hdrs.get("Content-Encoding") and facts.size != int(length):
+                    encoding = hdrs.get("Content-Encoding", "").strip().lower()
+                    if length.isdigit() and encoding in {"", "identity"} and facts.size != int(length):
                         raise OSError("incomplete transfer")
                     return StreamResult(status, url, hdrs, facts, preview)
             return StreamResult(url=url, error="forbidden-redirect")

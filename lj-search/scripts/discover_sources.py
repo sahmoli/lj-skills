@@ -44,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.store import create_once, report_conflicts
-from _lj.policy import boundary, check_agent_source, external_args, public_json, require_external
+from _lj.policy import Denied, boundary, check_agent_source, external_args, public_json, require_external
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -58,7 +58,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from provider_tools import compress_search_query, deepseek_search, has_deepseek_api_key  # noqa: E402
 from local_cache import ENTITY_TTL, SEARCH_TTL, SampleCache, metadata_get
 from transport import transport
-from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper  # noqa: E402
+from console import console_print as print
+from url_policy import executable_url, redact_url as _redact_url, redact_urls
+from corpus_schema import clean_doi, compute_work_cluster_id, extract_arxiv_id, slugify_paper, strict_doi  # noqa: E402
 
 _ENV_EMAIL = (os.environ.get("UNPAYWALL_EMAIL") or os.environ.get("OPENALEX_EMAIL") or "").strip()
 USER_AGENT = f"lj-search-discover/4.1 (mailto:{_ENV_EMAIL})" if _ENV_EMAIL else "lj-search-discover/4.1"
@@ -85,11 +87,6 @@ _HOST_MIN_INTERVAL = {
 
 def _openalex_api_key() -> str:
     return (os.environ.get("OPENALEX_API_KEY") or "").strip()
-
-
-def _redact_url(url: str) -> str:
-    """Strip api_key query param before logging or caching URLs."""
-    return re.sub(r"([?&])api_key=[^&]+(&?)", lambda m: m.group(1) if m.group(2) else "", url).rstrip("?&")
 
 
 def _http_get(
@@ -164,15 +161,22 @@ def _openalex_to_record(w: dict[str, Any], route: str) -> dict[str, Any]:
     pl = w.get("primary_location") or {}
     venue = ((pl.get("source") or {}).get("display_name") or "").strip()
     best_oa = w.get("best_oa_location") or {}
-    oa_pdf = best_oa.get("pdf_url") or (w.get("open_access") or {}).get("oa_url") or None
+    locations = list(loc for loc in w.get("locations") or [] if isinstance(loc, dict))
+    for location in (pl, best_oa):
+        if location and location not in locations:
+            locations.append(location)
+    oa_locations = [loc for loc in locations if loc.get("is_oa") is True]
+    oa_pdf = next((loc["pdf_url"] for loc in [best_oa, *oa_locations]
+                   if loc.get("is_oa") is True and loc.get("pdf_url")
+                   and clean_doi(loc.get("doi")).lower() in {"", (doi or "").lower()}), None)
     arxiv_id = extract_arxiv_id(doi)
     published_doi = None
     wtype = (w.get("type") or "").lower()
     for loc in w.get("locations") or []:
         if isinstance(loc, dict) and wtype == "preprint":
             if (loc.get("version") or "").lower() == "publishedversion" and ((loc.get("source") or {}).get("type") or "").lower() == "journal":
-                published_doi = clean_doi(loc.get("doi")) or doi
-                break
+                if published_doi := clean_doi(loc.get("doi")):
+                    break
     topics = [
         (t.get("display_name") or "").strip()
         for t in (w.get("topics") or [])[:4]
@@ -193,11 +197,12 @@ def _openalex_to_record(w: dict[str, Any], route: str) -> dict[str, Any]:
         "doi_resolved_title": (w.get("display_name") or w.get("title") or "").strip(),
         "doi_resolved_authors": authors,
         "is_oa": (w.get("open_access") or {}).get("is_oa"),
-        "oa_locations": [loc for loc in (w.get("locations") or [])
-                         if isinstance(loc, dict) and loc.get("is_oa")],
+        "all_locations": locations,
+        "oa_locations": oa_locations,
         "oa_urls": [{"url": loc["pdf_url"], "license": loc.get("license"),
+                     "source_doi": clean_doi(loc.get("doi")) or doi or "",
                      "version": loc.get("version"), "pdf": True}
-                    for loc in [best_oa, *(w.get("locations") or [])] if isinstance(loc, dict) and loc.get("pdf_url")],
+                    for loc in oa_locations if loc.get("pdf_url")],
         "cited_by_count": w.get("cited_by_count") or 0,
         "is_retracted": bool(w.get("is_retracted")),
         "work_type": wtype,
@@ -1678,7 +1683,9 @@ def build_media_manifest(records: list[dict[str, Any]], include_local: bool = Fa
         wt = (r.get("work_type") or "").lower()
         if wt not in ("podcast-interview", "video-talk", "audio"):
             continue
-        url = r.get("media_url") or r.get("source_url") or r.get("oa_pdf_url") or ""
+        source_url = executable_url(r.get("source_url"))
+        audio_url = executable_url(r.get("media_url"))
+        url = audio_url or source_url or executable_url(r.get("oa_pdf_url"))
         if not url:
             continue
         media_items.append({
@@ -1687,9 +1694,9 @@ def build_media_manifest(records: list[dict[str, Any]], include_local: bool = Fa
             "title": r.get("title") or "",
             "show_or_speaker": ", ".join((r.get("authors") or [])[:3]) or r.get("venue") or "",
             "year": r.get("year"),
-            "url": r.get("source_url") or url,
-            "audio_url": r.get("media_url") or "",
-            "feed_url": r.get("feed_url") or "",
+            "url": source_url or url,
+            "audio_url": audio_url,
+            "feed_url": executable_url(r.get("feed_url")),
             "language": r.get("language") or "en",
         })
     return {
@@ -1808,25 +1815,36 @@ def deduplicate(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 break
         if matched_key:
             cur = by_key[matched_key]
+            leads = _manifest_retrieval_leads(cur) + _manifest_retrieval_leads(r)
+            keyed_leads = {}
+            for lead in leads:
+                keyed_leads.setdefault((lead["url"], lead["source_doi"]), lead)
+            cur["retrieval_leads"] = [keyed_leads[key] for key in sorted(keyed_leads)]
             cur["cited_by_count"] = max(cur.get("cited_by_count") or 0, r.get("cited_by_count") or 0)
             cur["is_retracted"] = bool(cur.get("is_retracted") or r.get("is_retracted"))
             if r.get("published_doi") and not cur.get("published_doi"):
                 cur["published_doi"] = r["published_doi"]
             registry_fields = ("openalex_id", "pmcid", "pmid", "has_content", "is_oa",
-                               "doi_resolved_title", "doi_resolved_authors", "oa_locations", "oa_urls")
+                               "doi_resolved_title", "doi_resolved_authors", "all_locations", "oa_locations", "oa_urls")
+            current_doi = clean_doi(cur.get("doi")).lower()
+            incoming_doi = clean_doi(r.get("doi")).lower()
+            prefer_incoming = not current_doi or (cur.get("work_type") == "preprint" and r.get("work_type") not in ("", "preprint"))
+            if incoming_doi and prefer_incoming and current_doi != incoming_doi:
+                # The original links are already in retrieval_leads with their original DOI (if any).
+                for field in (*registry_fields, "oa_pdf_url", "source_url", "arxiv_id"):
+                    cur.pop(field, None)
+                cur["doi"] = r["doi"]
             if cur.get("work_type") == "preprint" and r.get("work_type") not in ("", "preprint"):
                 cur["work_type"] = r["work_type"]
-                if r.get("doi"):
-                    if clean_doi(cur.get("doi")).lower() != clean_doi(r["doi"]).lower():
-                        for field in registry_fields:
-                            cur.pop(field, None)
-                    cur["doi"] = r["doi"]
                 if r.get("venue"):
                     cur["venue"] = r["venue"]
-            for field in ("doi", "arxiv_id", "venue", "oa_pdf_url", "source_url", "media_url", "feed_url", "local_path", "abstract_snippet", "language"):
+            for field in ("venue", "media_url", "feed_url", "local_path", "abstract_snippet", "language"):
                 if not cur.get(field) and r.get(field):
                     cur[field] = r[field]
             if clean_doi(cur.get("doi")).lower() == clean_doi(r.get("doi")).lower():
+                for field in ("oa_pdf_url", "source_url", "arxiv_id"):
+                    if not cur.get(field) and r.get(field):
+                        cur[field] = r[field]
                 for field in registry_fields:
                     if cur.get(field) in (None, "", []) and r.get(field) is not None:
                         cur[field] = r[field]
@@ -2015,6 +2033,42 @@ def render_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _manifest_retrieval_leads(record):
+    source_doi = clean_doi(record.get("doi"))
+    leads = {}
+
+    def add(url, kind, source_kind, version, doi, is_oa):
+        url = executable_url(url)
+        try:
+            doi = strict_doi(doi)
+        except ValueError:
+            return
+        if url and (url, doi) not in leads:
+            leads[url, doi] = dict(url=url, url_kind=kind, source_kind=source_kind,
+                                   version_hint=version or "", source_doi=doi, is_oa=is_oa)
+
+    for lead in record.get("retrieval_leads") or []:
+        if isinstance(lead, dict):
+            add(lead.get("url"), lead.get("url_kind") or "landing", lead.get("source_kind") or "registry_location",
+                lead.get("version_hint"), clean_doi(lead.get("source_doi")), lead.get("is_oa") is True)
+    for loc in record.get("all_locations") or record.get("oa_locations") or []:
+        if not isinstance(loc, dict):
+            continue
+        source = (loc.get("source") or {}).get("type") or ""
+        source_kind = "institutional_repository" if source == "repository" else "publisher" if source == "journal" else "registry_location"
+        doi = clean_doi(loc.get("doi")) if "doi" in loc else source_doi
+        version = loc.get("version") or ("submittedVersion" if record.get("work_type") == "preprint" else "")
+        for field, kind in (("pdf_url", "pdf_direct"), ("landing_page_url", "landing")):
+            add(loc.get(field), kind, source_kind, version, doi, loc.get("is_oa") is True)
+    for record_url in record.get("oa_urls") or []:
+        if isinstance(record_url, dict):
+            add(record_url.get("url"), "pdf_direct" if record_url.get("pdf") else "landing",
+                "registry_location", record_url.get("version"),
+                clean_doi(record_url["source_doi"]) if "source_doi" in record_url else source_doi, True)
+    add(record.get("oa_pdf_url"), "pdf_direct", "registry_location", "submittedVersion" if record.get("work_type") == "preprint" else "", source_doi, True)
+    return list(leads.values())
+
+
 def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = False) -> dict[str, Any]:
     papers: list[dict[str, Any]] = []
     for r in records:
@@ -2027,11 +2081,37 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
             continue
         au_list = r.get("authors") or []
         au_yr = f"{au_list[0].split()[-1] if au_list else 'Anon'}{' et al.' if len(au_list) > 1 else ''} {r.get('year') or ''}".strip()
-        target_doi = r.get("published_doi") or r.get("doi") or ""
+        try:
+            target_doi = strict_doi(r.get("published_doi") or r.get("doi"))
+        except ValueError:
+            continue
         # Do not attach a preprint's registry identity to a different VoR DOI.
         same_work = clean_doi(target_doi).lower() == clean_doi(r.get("doi")).lower()
-        hints = {k: r[k] for k in ("arxiv_id", "oa_urls") if r.get(k)}
+        leads = _manifest_retrieval_leads(r)
+        access = "unknown"
+        if any(lead["is_oa"] and lead["url_kind"] == "pdf_direct" for lead in leads):
+            access = "oa_pdf_direct"
+        elif any(lead["is_oa"] for lead in leads):
+            access = "oa_landing"
+        elif (r.get("has_content") or {}).get("grobid_xml"):
+            access = "xml_only"
+        elif any(lead["source_kind"] == "publisher" for lead in leads):
+            access = "closed_publisher_only"
+        hints = {}
         if same_work:
+            if r.get("arxiv_id"):
+                hints["arxiv_id"] = r["arxiv_id"]
+            if r.get("oa_urls"):
+                urls = []
+                for hint in r["oa_urls"]:
+                    if not isinstance(hint, dict) or not (url := executable_url(hint.get("url"))):
+                        continue
+                    try:
+                        hint_doi = strict_doi(hint.get("source_doi", r.get("doi")))
+                    except ValueError:
+                        continue
+                    urls.append({**hint, "url": url, "source_doi": hint_doi})
+                hints["oa_urls"] = urls
             hints.update({k: r[k] for k in ("openalex_id", "pmcid", "pmid", "has_content", "is_oa", "is_retracted")
                           if r.get(k) is not None})
             if r.get("openalex_id"):
@@ -2041,12 +2121,14 @@ def build_fetch_manifest(records: list[dict[str, Any]], include_local: bool = Fa
             "slug": r.get("slug") or slugify_paper(r.get("year"), au_list[0] if au_list else "anon", r.get("title") or ""),
             "kind": "book" if wt == "book" else ("web" if wt in ("talk-essay", "web-guide") else "paper"),
             "doi": target_doi,
-            "arxiv_id": r.get("arxiv_id") or "",
+            "arxiv_id": (r.get("arxiv_id") or "") if same_work else "",
             "title": r.get("title") or "",
             "authors_year": au_yr,
             "year": r.get("year"),
             "venue": r.get("venue") or "",
-            "known_oa_url": r.get("oa_pdf_url") or r.get("source_url") or "",
+            "known_oa_url": (executable_url(r.get("oa_pdf_url")) or executable_url(r.get("source_url"))) if same_work else "",
+            "retrieval_leads": leads,
+            "availability_state": access,
             "work_cluster_id": r.get("work_cluster_id") or "",
             "discovery_hints": hints,
         })
@@ -2100,6 +2182,11 @@ def main(argv: list[str] | None = None) -> int:
     external_args(ap, agents=True)
     args = ap.parse_args(argv)
     require_external(args)
+    try:
+        seed_doi_list = [strict_doi(s.strip()) for s in args.seed_doi.split(",") if s.strip()]
+    except ValueError:
+        raise Denied() from None
+    args.seed_doi = ",".join(seed_doi_list)
     if min(args.max_results, args.max_requests) <= 0 or (args.limit is not None and args.limit <= 0):
         ap.error("--limit, --max-results and --max-requests must be positive")
     systematic = args.mode == "systematic"
@@ -2240,7 +2327,10 @@ def main(argv: list[str] | None = None) -> int:
                 dr_doi_engines[dd.lower()].append(eng_k)
         dr_book_leads.extend(dbooks)
         report_logs.append({"source": "deep-research", "route": f"seed-report({rp.name})", "http_status": 200, "error": None, "count": len(drecs), "status": "ok"})
-    seed_doi_list = [clean_doi(s) for s in args.seed_doi.split(",") if clean_doi(s)] if args.seed_doi else []
+    try:
+        dr_seed_dois = [strict_doi(s) for s in dr_seed_dois]
+    except ValueError:
+        raise Denied() from None
     all_seed_dois: list[str] = list(dict.fromkeys(seed_doi_list + dr_seed_dois))[:40]
 
     # Track 3 & Track 4: Parallel Open Library books + Apple iTunes Podcasts
@@ -2486,15 +2576,15 @@ def main(argv: list[str] | None = None) -> int:
         "privacy": args.privacy,
         "query": primary_query_label,
         "seed_doi": args.seed_doi or None,
-        "seed_record": seed_recs[0] if seed_recs else None,
-        "seed_records": seed_recs,
+        "seed_record": redact_urls(seed_recs[0], url_redactor=executable_url) if seed_recs else None,
+        "seed_records": redact_urls(seed_recs, url_redactor=executable_url),
         "year_from": args.year_from,
         "year_to": args.year_to,
-        "plan_meta": plan_meta,
-        "query_ledger": query_ledger,
-        "global_landscape": global_landscape,
-        "search_log": search_log,
-        "results": deduped,
+        "plan_meta": redact_urls(plan_meta),
+        "query_ledger": redact_urls(query_ledger),
+        "global_landscape": redact_urls(global_landscape),
+        "search_log": redact_urls(search_log),
+        "results": redact_urls(deduped, url_redactor=executable_url),
     }
 
     if args.out:

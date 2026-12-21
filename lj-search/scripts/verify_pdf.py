@@ -42,7 +42,8 @@ for _p in (str(SCRIPT_DIR), str(SHARED_DIR)):
         sys.path.insert(0, _p)
 
 from pdf_facts import PdfFacts, scan_stream
-from corpus_schema import clean_doi
+from console import console_print as print
+from corpus_schema import clean_doi, strict_doi
 from cpu_guard import OCR_RUN_LOCK, apply_cpu_guard, get_shared_rapidocr  # noqa: E402
 
 STOPWORDS = {
@@ -138,7 +139,9 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
         "pages": 0,
         "head_text": "",
         "first_page_top": "",
+        "first_page_text": "",
         "tail_top": "",
+        "sampled_pages": [],
         "extracted_chars": 0,
         "detected_dois": [],
         "pdf_title_meta": "",
@@ -156,15 +159,26 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
         info["pages"] = n_pages
         meta = doc.metadata or {}
         info["pdf_title_meta"] = (meta.get("title") or "").strip()
-        meta_doi_str = " ".join(str(meta.get(k) or "") for k in ("subject", "doi", "keywords"))
+        meta_doi_str = " ".join(str(meta.get(k) or "") for k in ("title", "subject", "doi", "keywords"))
         chunks: list[str] = []
         for i in range(min(3, n_pages)):
             txt = doc[i].get_text("text") or ""
             chunks.append(txt)
             if i == 0:
                 info["first_page_top"] = txt[:900]
-        if n_pages > 4:
-            info["tail_top"] = (doc[-1].get_text("text") or "")[:600]
+                info["first_page_text"] = txt
+        if n_pages > 3:
+            tail = doc[-1].get_text("text") or ""
+            info["tail_top"] = tail[:600]
+        else:
+            tail = ""
+        interior_proofs = {}
+        for index in range(3, min(n_pages - 1, 53)):
+            for marker, evidence in _proof_evidence(doc[index].get_text("text") or "").items():
+                interior_proofs.setdefault(marker, evidence)
+            if len(interior_proofs) == len(PROOF_MARKERS):
+                break
+        info["interior_proofs"] = interior_proofs
         head = "\n".join(chunks)
         info["metadata_dois"] = [clean_doi(m.group()) for m in DOI_RE.finditer(meta_doi_str)]
         extracted_chars = len(re.sub(r"\s+", "", head))
@@ -173,7 +187,7 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
             try:
                 ocr = get_shared_rapidocr()
                 if ocr is not None:
-                    ocr_chunks: list[str] = []
+                    ocr_chunks: dict[int, str] = {}
                     for pi in range(min(2, n_pages)):
                         if not doc[pi].get_images():
                             continue
@@ -184,19 +198,21 @@ def extract_pdf_head_info(pdf: Path) -> dict[str, Any]:
                         if res:
                             ptxt = "\n".join(str(r[1]).strip() for r in res if len(r) >= 2 and str(r[1]).strip())
                             if ptxt:
-                                ocr_chunks.append(ptxt)
+                                ocr_chunks[pi] = ptxt
                                 if pi == 0 and not info["first_page_top"].strip():
                                     info["first_page_top"] = ptxt[:900]
-                                if len(re.sub(r"\s+", "", "\n".join(ocr_chunks))) >= 200:
+                                    info["first_page_text"] = ptxt
+                                if len(re.sub(r"\s+", "", "\n".join(ocr_chunks.values()))) >= 200:
                                     break
                     if ocr_chunks:
-                        head = (head + "\n" + "\n".join(ocr_chunks)).strip()
-                        if not info["first_page_top"].strip():
-                            info["first_page_top"] = ocr_chunks[0][:900]
+                        for page_index, text in ocr_chunks.items():
+                            chunks[page_index] = (chunks[page_index] + "\n" + text).strip()
+                        head = "\n".join(chunks)
                         extracted_chars = len(re.sub(r"\s+", "", head))
             except Exception:
                 pass
         doc.close()
+        info["sampled_pages"] = [*chunks, tail] if n_pages > 3 else chunks
         info["head_text"] = head
         info["extracted_chars"] = extracted_chars
         found_dois = [clean_doi(m.group(0)) for m in DOI_RE.finditer(head + "\n" + meta_doi_str)]
@@ -223,6 +239,61 @@ def classify_role(first_top: str, head_raw: str, tail_top: str, pages: int, targ
     if pages > 8 and bool(STANDALONE_SI_HEAD_RE.search(tail_top)) and has_main_cue:
         return "main_with_bound_si"
     return "main"
+
+
+PROOF_MARKERS = {
+    "uncorrected_proof": r"\bUNCORRECTED\s+PROOF\b",
+    "corrected_proof": r"\bCORRECTED\s+PROOF\b",
+    "journal_pre_proof": r"\bJournal\s+Pre[-\s]+proof\b",
+    "galley_proof": r"\bGALLEY\s+PROOF\b",
+    "author_query_form": r"\bAuthor\s+Query\s+Form\b",
+}
+VISIBLE_VERSIONS = {
+    "AO": r"(?im)^\s*(?:article version:\s*)?(?:author[’']?s original|submitted manuscript|preprint)\s*$",
+    "AM": r"(?im)^\s*(?:article version:\s*)?(?:author accepted manuscript|accepted manuscript)\s*$",
+    "VoR": r"(?im)^\s*(?:article version:\s*)?version of record\s*$",
+}
+
+
+REFERENCE_HEADING = r"(?im)^\s*(?:references|bibliography|literature cited)\b"
+_BODY_SECTIONS = ("abstract", "introduction", "summary", "background", "methods", "methodology",
+                  "materials and methods", "results", "discussion", "conclusion", "conclusions")
+_SECTION_LABEL = "|".join(r"\s+".join(r"\s*".join(word) for word in section.split())
+                          for section in _BODY_SECTIONS)
+_SECTION_NUMBER = r"[\[(]?(?:\d+(?:\.\d+)*|[ivxlcdm]+)[\])]?"
+_SECTION_PUNCTUATION = r".:|)\]/\u00b7\u2013\u2014\u2022-"
+_SECTION_SEPARATOR = rf"[\s{_SECTION_PUNCTUATION}]+"
+_BODY_HEADING = re.compile(
+    rf"^[\t ]*(?!{DOI_RE.pattern})(?:(?:{_SECTION_NUMBER}{_SECTION_SEPARATOR})?(?:{_SECTION_LABEL})\b"
+    rf"|\d+(?:\.\d+)+[\t {_SECTION_PUNCTUATION}]+\S)",
+    re.I | re.M,
+)
+_CITATION_CONTEXT = re.compile(r"^[\t ]*(?:\[\d+\][\t ]+|(?:we cite|as cited in|cited by|see also|see e\.g\.)\b)", re.I | re.M)
+_HEADER_DOI = re.compile(
+    r"^[\t ]*(?:[\w .,'’&()-]{1,100}\b(?:19|20)\d{2}\)?[ \t]+(?=(?:article[ \t]+)?doi\b))?"
+    r"(?:(?:article[\t ]+)?doi[\t ]*:[\t ]*)?(?:https?://(?:dx\.)?doi\.org/)?(" + DOI_RE.pattern + ")",
+    re.I | re.M,
+)
+
+
+def _article_header(text, title):
+    top = text[:900]
+    # Some short articles use Summary as a banner above the title and article DOI.
+    banner = re.match(
+        r"(?im)\s*summary[^\S\n]*\n([^\n]+)\n[^\S\n]*doi:[^\S\n]*" rf"{DOI_RE.pattern}[^\S\n]*$",
+        top,
+    )
+    if banner and title and normalize_text(banner[1]) == normalize_text(title):
+        return banner[0]
+    end = min((match.start() for pattern in (_BODY_HEADING, _CITATION_CONTEXT)
+               if (match := pattern.search(top))), default=len(top))
+    return top[:end]
+
+
+def _proof_evidence(text):
+    body = re.split(REFERENCE_HEADING, text, 1)[0]
+    return {marker: " ".join(match[0].split()) for marker, pattern in PROOF_MARKERS.items()
+            if (match := re.search(pattern, body, re.I))}
 
 
 def validate(
@@ -253,6 +324,18 @@ def validate(
         "possible_correction": False,
         "short_paper": False,
         "detected_dois": [],
+        "header_dois": [],
+        "metadata_dois": [],
+        "jav_scheme": "NISO-RP-8-2026",
+        "jav_version": "",
+        "coar_version": "",
+        "version_confidence": "unknown",
+        "version_evidence": [],
+        "proof_markers": [],
+        "text_layer_quality": "unknown",
+        "citation_ready": False,
+        "review_priority": "standard",
+        "role_warning": "",
         "reason": "",
     }
     if not pdf.exists():
@@ -296,6 +379,33 @@ def validate(
 
     head_raw = head_info["head_text"]
     first_top = head_info["first_page_top"]
+    first_page = head_info.get("first_page_text") or first_top
+    visible = re.split(REFERENCE_HEADING, first_page, 1)[0]
+    header = re.sub(r"-\s*\n\s*", "-", _article_header(visible, title))
+    primary = {clean_doi(m[1]).lower() for m in _HEADER_DOI.finditer(header)} - {""}
+    metadata = {d.lower() for d in head_info.get("metadata_dois", ()) if d}
+    target_doi = clean_doi(doi).lower()
+    result.update(header_dois=sorted(primary), primary_dois=sorted(primary), metadata_dois=sorted(metadata),
+                  doi_found=bool(target_doi and target_doi in primary),
+                  text_layer_quality="good" if result["extracted_chars"] >= 200 else "low")
+    sampled = head_info.get("sampled_pages") or [head_raw, head_info["tail_top"]]
+    proofs = dict(head_info.get("interior_proofs") or {})
+    for page in sampled:
+        proofs.update(_proof_evidence(page))
+    for marker in PROOF_MARKERS:
+        if marker in proofs:
+            result["proof_markers"].append(marker)
+            result["version_evidence"].append(proofs[marker])
+    if result["proof_markers"]:
+        result.update(jav_version="PF", coar_version="P", version_confidence="high")
+    else:
+        for version, pattern in VISIBLE_VERSIONS.items():
+            if match := re.search(pattern, header[:900]):
+                result.update(jav_version=version, coar_version=version, version_confidence="high",
+                              version_evidence=[match[0].strip()])
+                break
+    if "author_query_form" in result["proof_markers"]:
+        result["role_warning"] = "contains_author_query_form"
 
     if MEDIA_KIT_RE.search(first_top) and "media kit" not in (title or "").lower():
         result["reason"] = "wrong-article (publisher media kit)"
@@ -322,6 +432,8 @@ def validate(
         result["status"] = "needs-review"
         result["role"] = "low_text_scan"
         result["reason"] = f"needs-ocr-review (low text layer: {result['extracted_chars']} chars)"
+        if target_doi in metadata and target_doi not in primary:
+            result["reason"] += " (metadata-only-doi)"
         return result
 
     target_is_correction = bool(CORRECTION_RE.search(title or ""))
@@ -329,15 +441,6 @@ def validate(
         result["possible_correction"] = True
 
     hn = normalize_text(head_raw + " " + head_info["pdf_title_meta"])
-    target_doi = clean_doi(doi)
-    # Never use a bibliography or a title-overlap score as DOI identity.
-    header = re.split(r"(?im)^\s*(?:references|bibliography|literature cited)\b", first_top, 1)[0]
-    header = re.sub(r"-\s*\n\s*", "-", header)
-    primary = {clean_doi(m.group()).lower() for m in DOI_RE.finditer(header)}
-    primary.update(d.lower() for d in head_info.get("metadata_dois", ()) if d)
-    result["primary_dois"] = sorted(primary)
-    result["doi_found"] = bool(target_doi and target_doi.lower() in primary)
-
     toks = title_tokens(title)
     coverage: float | None = None
     if toks:
@@ -363,11 +466,18 @@ def validate(
     if not (target_doi or toks or surname):
         result.update(status="needs-review", reason="structure-only (no independent identity supplied)")
         return result
-    if target_doi and primary != {target_doi.lower()}:
-        result.update(status="needs-review" if not primary or result["doi_found"] else "rejected",
-                      reason="missing or conflicting primary DOI")
+    if target_doi and primary != {target_doi}:
+        metadata_only = target_doi in metadata and target_doi not in primary
+        result.update(status="needs-review" if not primary or result["doi_found"] or metadata_only else "rejected",
+                      reason="metadata-only-doi" if metadata_only else "missing or conflicting primary DOI")
+        visible = normalize_text(head_raw)
+        if (not primary and toks and sum(t in visible for t in toks) / len(toks) >= 0.85
+                and surname and surname in visible and yr and yr in visible
+                and result["text_layer_quality"] == "good"):
+            result["review_priority"] = "high_confidence_match"
         return result
-    doi_pass = result["doi_found"] and (coverage is None or coverage >= 0.55)
+    header_title = normalize_text(header)
+    doi_pass = result["doi_found"] and (not toks or sum(t in header_title for t in toks) / len(toks) >= 0.55)
     metadata_pass = (not target_doi and not primary and coverage is not None and coverage >= 0.90
                      and result["author_found"] and result["year_found"] and len(toks) >= 3)
 
@@ -385,6 +495,7 @@ def validate(
         result["ok"] = True
         result["status"] = "verified"
         result["reason"] = "ok"
+        result["citation_ready"] = result["jav_version"] not in {"PF", "AO"}
         return result
 
     if result["doi_found"] or (coverage is not None and coverage >= 0.30) or (result["author_found"] and result["year_found"]):
@@ -423,6 +534,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--kind", choices=["paper", "book"], default="paper")
     ap.add_argument("--json-out", type=Path)
     args = ap.parse_args(argv)
+    try:
+        args.doi = strict_doi(args.doi)
+    except ValueError:
+        ap.error("Invalid DOI")
 
     res = validate(
         args.pdf,
