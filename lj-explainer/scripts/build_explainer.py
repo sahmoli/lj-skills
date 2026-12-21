@@ -41,6 +41,7 @@ PUBLIC_NUMBER_KEYS = ("id", "value", "unit", "label", "source_loc", "exact_quote
 PUBLIC_CLAIM_KEYS = ("id", "text", "source_loc", "entity_ids", "evidence_type")
 PUBLIC_BEAT_KEYS = ("id", "title", "caption", "footer", "learning_purpose", "visual_mechanism", "entity_ids", "durationSec", "audioDurSec", "minHoldSec", "animDurationSec", "cueMarks", "audioDataUri")
 PUBLIC_ASSET_KEYS = ("asset", "license", "attribution", "source_url")
+PUBLIC_SERIES_KEYS = ("ep_label", "hub_url", "hub_label", "prev_url", "prev_label", "next_url", "next_label")
 
 
 def _no_duplicate_keys_pairs(pairs: list[tuple[str, object]]) -> dict:
@@ -202,6 +203,16 @@ def sanitize_public_manifest(manifest: dict) -> dict:
     }
     if "third_party_assets" in manifest:
         out["third_party_assets"] = _project_list(manifest.get("third_party_assets"), PUBLIC_ASSET_KEYS)
+    if isinstance(manifest.get("series"), dict):
+        s_clean = {}
+        for k in PUBLIC_SERIES_KEYS:
+            v = manifest["series"].get(k)
+            if isinstance(v, str) and v.strip():
+                if k.endswith("_url") and re.match(r"^(?:javascript:|data:|https?:|//|[A-Za-z]:\\|/)", v.strip(), re.I):
+                    continue
+                s_clean[k] = v.strip()
+        if s_clean:
+            out["series"] = s_clean
     if type(manifest.get("sandbox_from_beat")) is int and manifest["sandbox_from_beat"] >= 0:
         out["sandbox_from_beat"] = manifest["sandbox_from_beat"]
     return out

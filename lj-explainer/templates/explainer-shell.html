@@ -75,6 +75,29 @@
     letter-spacing: -0.01em;
     color: var(--ex-ink);
   }
+  .ex-header-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .ex-series-nav {
+    display: none;
+    align-items: baseline;
+    gap: 10px;
+    font-family: var(--ex-font-sans);
+    font-size: 13px;
+    color: var(--ex-subtle);
+  }
+  .ex-series-nav.visible { display: inline-flex; }
+  .ex-series-nav a {
+    color: var(--ex-muted);
+    text-decoration: none;
+    border-bottom: 1px dotted var(--ex-border);
+    white-space: nowrap;
+  }
+  .ex-series-nav a:hover { color: var(--ex-accent); border-bottom-color: var(--ex-accent); }
   .ex-mode-tag {
     font-family: var(--ex-font-mono);
     font-size: 12px;
@@ -361,6 +384,7 @@
     gap: 0;
   }
   html[data-capture="1"] .ex-header,
+  html[data-capture="1"] .ex-series-nav,
   html[data-capture="1"] .ex-controls,
   html[data-capture="1"] .ex-beat-strip,
   html[data-capture="1"] .ex-workbench,
@@ -416,7 +440,10 @@
 
   <header class="ex-header">
     <h1 class="ex-title" id="ex-title">__EX_TITLE__</h1>
-    <span class="ex-mode-tag" id="ex-mode-tag">__EX_MODE__</span>
+    <div class="ex-header-meta">
+      <nav class="ex-series-nav" id="ex-series-nav" aria-label="Series navigation"></nav>
+      <span class="ex-mode-tag" id="ex-mode-tag">__EX_MODE__</span>
+    </div>
   </header>
 
   <div id="capture-frame">
@@ -1077,6 +1104,30 @@
   const badgeEl = document.getElementById("ex-brand-badge");
   if (badgeEl && badgeEl.dataset.hasBadge === "1") {
     badgeEl.style.display = "block";
+  }
+  const seriesNavEl = document.getElementById("ex-series-nav");
+  if (seriesNavEl && manifest.series && typeof manifest.series === "object") {
+    const s = manifest.series;
+    const links = [];
+    const safeHref = (u) => typeof u === "string" && u.trim() && !/^(?:javascript:|data:|https?:|\/\/)/i.test(u.trim());
+    if (safeHref(s.prev_url)) links.push({ href: s.prev_url, text: `← ${s.prev_label || "上一集"}` });
+    if (safeHref(s.hub_url)) links.push({ href: s.hub_url, text: s.hub_label || "系列总目录" });
+    if (safeHref(s.next_url)) links.push({ href: s.next_url, text: `${s.next_label || "下一集"} →` });
+    if (links.length) {
+      seriesNavEl.textContent = "";
+      links.forEach((lk, i) => {
+        if (i > 0) {
+          const sep = document.createElement("span");
+          sep.textContent = "·";
+          seriesNavEl.appendChild(sep);
+        }
+        const a = document.createElement("a");
+        a.href = lk.href;
+        a.textContent = lk.text;
+        seriesNavEl.appendChild(a);
+      });
+      seriesNavEl.classList.add("visible");
+    }
   }
   if (manifest.mode === "film" && !(manifest.params || []).length) {
     workbench.classList.add("collapsed");
