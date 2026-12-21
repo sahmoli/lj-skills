@@ -294,6 +294,32 @@
     opacity: 0.8;
     pointer-events: none;
   }
+  .ex-audio-unlock {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    height: 36px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--ex-accent);
+    color: var(--ex-bg);
+    font-family: var(--ex-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 4px 16px rgba(46, 41, 38, 0.22);
+    z-index: 20;
+  }
+  .ex-audio-unlock.visible {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  html[data-capture="1"] .ex-audio-unlock { display: none !important; }
   .ex-help-modal {
     display: none;
     position: fixed;
@@ -406,6 +432,7 @@
         <g id="layer-titles" data-text-layer="true"></g>
       </svg>
       <div id="ex-brand-badge" class="ex-brand-badge" data-has-badge="__EX_HAS_BADGE__">__EX_BRAND_BADGE__</div>
+      <button type="button" id="ex-audio-unlock" class="ex-audio-unlock" aria-label="Enable narration audio">点击开启有声讲解</button>
     </section>
 
     <section class="ex-caption-dock" id="domCap" aria-live="polite" data-text-layer="true">
@@ -855,9 +882,21 @@
 
   const sandboxFromBeat = Number.isInteger(manifest.sandbox_from_beat) ? manifest.sandbox_from_beat : 0;
   const hasEmbeddedAudio = beats.some((b) => typeof b.audioDataUri === "string" && b.audioDataUri.startsWith("data:audio/"));
+  const audioUnlockBtn = document.getElementById("ex-audio-unlock");
+  const narratorEl = document.createElement("audio");
+  narratorEl.preload = "auto";
   let voiceEnabled = hasEmbeddedAudio;
+  let audioBlocked = false;
   let userToggledSandbox = false;
-  let activeAudio = null;
+
+  function setAudioBlocked(blocked) {
+    audioBlocked = Boolean(blocked);
+    if (audioUnlockBtn) {
+      audioUnlockBtn.textContent = manifest.lang === "zh" ? "点击开启有声讲解" : "Click to unmute narration";
+      audioUnlockBtn.classList.toggle("visible", audioBlocked && !qaMode && hasEmbeddedAudio);
+    }
+    syncVoiceButton();
+  }
 
   function findSpeechVoice() {
     if (!("speechSynthesis" in window) || typeof window.speechSynthesis.getVoices !== "function") return null;
@@ -867,10 +906,7 @@
   }
 
   function stopVoice() {
-    if (activeAudio) {
-      try { activeAudio.pause(); activeAudio.currentTime = 0; } catch (_) {}
-      activeAudio = null;
-    }
+    try { narratorEl.pause(); narratorEl.currentTime = 0; } catch (_) {}
     if ("speechSynthesis" in window) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
@@ -883,9 +919,19 @@
     if (!b) return;
     if (typeof b.audioDataUri === "string" && b.audioDataUri.startsWith("data:audio/")) {
       try {
-        activeAudio = new Audio(b.audioDataUri);
-        activeAudio.play().catch(() => {});
-      } catch (_) {}
+        if (narratorEl.src !== b.audioDataUri) narratorEl.src = b.audioDataUri;
+        narratorEl.currentTime = 0;
+        const pr = narratorEl.play();
+        if (pr && typeof pr.then === "function") {
+          pr.then(() => {
+            if (audioBlocked) setAudioBlocked(false);
+          }).catch(() => {
+            setAudioBlocked(true);
+          });
+        }
+      } catch (_) {
+        setAudioBlocked(true);
+      }
       return;
     }
     const text = (b.caption || "").trim();
@@ -913,11 +959,30 @@
       voiceBtn.title = manifest.lang === "zh"
         ? "当前沙箱/系统未安装中文语音；可用 TTS 内嵌配音轨或在 Edge 浏览器打开"
         : "No matching system voice in this viewer; embed beat audioDataUri or open in a browser with TTS";
+    } else if (audioBlocked) {
+      voiceBtn.title = manifest.lang === "zh" ? "浏览器拦截了自动发声，点此立即开启有声讲解" : "Browser blocked autoplay; click to unmute";
+      voiceBtn.setAttribute("aria-pressed", "false");
+      voiceBtn.textContent = manifest.lang === "zh" ? "点此出声" : "Unmute";
     } else {
       voiceBtn.title = "";
       voiceBtn.setAttribute("aria-pressed", String(voiceEnabled));
       voiceBtn.textContent = manifest.lang === "zh" ? (voiceEnabled ? "语音: 开" : "语音: 关") : (voiceEnabled ? "Voice On" : "Voice Off");
     }
+  }
+
+  function unlockAndPlayCurrent(restartFirstBeat = false) {
+    voiceEnabled = true;
+    setAudioBlocked(false);
+    const curBeat = clamp(lastCapBeat >= 0 ? lastCapBeat : 0, 0, Math.max(0, beats.length - 1));
+    if (restartFirstBeat && curBeat === 0 && beatStarts[0]) {
+      renderAtTime(0);
+    }
+    speakBeat(curBeat);
+    if (!clock.playing && !reducedMotion) play();
+  }
+
+  if (audioUnlockBtn) {
+    audioUnlockBtn.addEventListener("click", () => unlockAndPlayCurrent(true));
   }
 
   function setSandboxOpen(open) {
@@ -935,6 +1000,10 @@
     }
     voiceBtn.addEventListener("click", () => {
       if (voiceBtn.disabled) return;
+      if (audioBlocked) {
+        unlockAndPlayCurrent(true);
+        return;
+      }
       voiceEnabled = !voiceEnabled;
       syncVoiceButton();
       if (voiceEnabled) speakBeat(lastCapBeat >= 0 ? lastCapBeat : 0);
