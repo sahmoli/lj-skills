@@ -685,7 +685,7 @@ class OutputValidatorContracts(unittest.TestCase):
             mat_json = td / "matrix.json"
             r_mat = subprocess.run(
                 [sys.executable, os.path.join(SUITE, "lj-synthesis/scripts/build_matrix.py"), str(rcs_out), "--json-out", str(mat_json)],
-                capture_output=True, text=True,
+                capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(r_mat.returncode, 0, r_mat.stdout + r_mat.stderr)
             self.assertEqual(json.loads(mat_json.read_text(encoding="utf-8"))["unique_work_clusters"], 1)
@@ -1475,7 +1475,7 @@ class OutputValidatorContracts(unittest.TestCase):
             document.close()
             result = subprocess.run(
                 [sys.executable, os.path.join(SUITE, "lj-figure/scripts/audit_layout.py"), artifact],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, encoding="utf-8", check=False,
             )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("text overlap", result.stdout)
