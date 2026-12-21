@@ -563,6 +563,56 @@
      * Automatic WCAG ink deepening (PaperMotion heritage):
      * Deepens any text color along its hue family toward dark ink until contrast vs bgHex >= targetRatio.
      */
+    /**
+     * Bone-paper museum illustration layer (Seeing Ecology / ENV204 heritage):
+     * Renders an inline data:image/* plate from manifest.plates[key] with multiply blend and rack-focus opacity.
+     */
+    plateLayer(parent, key, cfg = {}) {
+      const uri = manifest.plates && manifest.plates[key];
+      const x = Number(cfg.x ?? 80), y = Number(cfg.y ?? 140);
+      const w = Number(cfg.w ?? 1440), h = Number(cfg.h ?? 710);
+      const opacity = clamp01(cfg.opacity ?? 0.94);
+      const entityId = cfg.entityId || `plate-${key}`;
+      const g = el("g", { "data-entity": entityId, opacity }, parent);
+      if (typeof uri === "string" && uri.startsWith("data:image/")) {
+        const imgAttrs = {
+          href: uri,
+          x, y, width: w, height: h,
+          preserveAspectRatio: cfg.preserveAspectRatio || "xMidYMid slice",
+          style: `mix-blend-mode:multiply;${cfg.saturate !== undefined ? `filter:saturate(${cfg.saturate});` : ""}`
+        };
+        if (cfg.rx) {
+          const cid = nextClipId(entityId);
+          const defs = el("defs", {}, g);
+          const cp = el("clipPath", { id: cid }, defs);
+          el("rect", { x, y, width: w, height: h, rx: Number(cfg.rx) }, cp);
+          imgAttrs["clip-path"] = `url(#${cid})`;
+        }
+        el("image", imgAttrs, g);
+      }
+      return g;
+    },
+
+    /**
+     * Bone-paper haloed direct label (guarantees >=7:1 legibility over watercolor plates & curves).
+     */
+    haloLabel(parent, x, y, text, cfg = {}) {
+      const fs = Math.max(22, Number(cfg.fontSize ?? 24));
+      const fill = ExStage.legible(cfg.fill || "#2E2926", cfg.halo || "#FBF9F6");
+      const attrs = {
+        x, y,
+        "font-size": fs,
+        fill,
+        "text-anchor": cfg.anchor || "start",
+        style: `paint-order:stroke fill;stroke:${cfg.halo || "#FBF9F6"};stroke-width:${Number(cfg.haloWidth ?? 7)}px;stroke-linejoin:round;`,
+      };
+      if (cfg.className) attrs.class = cfg.className;
+      if (cfg.opacity !== undefined) attrs.opacity = clamp01(cfg.opacity);
+      const node = el("text", attrs, parent);
+      node.textContent = String(text ?? "");
+      return node;
+    },
+
     legible(colorHex, bgHex = "#FBF9F6", targetRatio = 7.0) {
       const fg = _hexToRgb(colorHex);
       const bg = _hexToRgb(bgHex);

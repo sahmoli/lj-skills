@@ -182,6 +182,7 @@ def audit_html(
                         return op;
                     };
                     const isPainted = (node) => {
+                        if (node.tagName && node.tagName.toLowerCase() === 'image') return true;
                         const cs = getComputedStyle(node);
                         const hasFill = cs.fill && cs.fill !== 'none' && cs.fill !== 'transparent' && parseFloat(cs.fillOpacity || '1') > 0.01;
                         const hasStroke = cs.stroke && cs.stroke !== 'none' && cs.stroke !== 'transparent' && parseFloat(cs.strokeWidth || '0') > 0 && parseFloat(cs.strokeOpacity || '1') > 0.01;
@@ -193,11 +194,26 @@ def audit_html(
                         if (effOp(el) <= 0.05) return false;
                         const r = el.getBoundingClientRect();
                         if (r.width <= 0.5 || r.height <= 0.5) return false;
-                        const leaves = el.matches('path,rect,circle,ellipse,line,polygon,polyline,text')
+                        const leaves = el.matches('path,rect,circle,ellipse,line,polygon,polyline,text,image')
                             ? [el]
-                            : [...el.querySelectorAll('path,rect,circle,ellipse,line,polygon,polyline,text')];
+                            : [...el.querySelectorAll('path,rect,circle,ellipse,line,polygon,polyline,text,image')];
                         return leaves.some(isPainted);
                     }).map(el => el.getAttribute('data-entity'));
+                    const stageVisuals = (() => {
+                        const imgs = [...svg.querySelectorAll('image')].filter(n => effOp(n) > 0.05 && n.getBoundingClientRect().width > 40).length;
+                        const bigRects = [...svg.querySelectorAll('rect')].filter(n => {
+                            if (effOp(n) <= 0.05) return false;
+                            const r = n.getBoundingClientRect();
+                            const cs = getComputedStyle(n);
+                            return r.width >= 200 && r.height >= 95 && cs.fill && cs.fill !== 'none' && cs.fill !== 'transparent';
+                        }).length;
+                        const dataMarks = [...svg.querySelectorAll('path,circle,ellipse,polygon')].filter(n => {
+                            if (effOp(n) <= 0.05) return false;
+                            const r = n.getBoundingClientRect();
+                            return (r.width >= 28 || r.height >= 28) && r.top > sRect.top + sRect.height * 0.14;
+                        }).length;
+                        return { imgs, bigRects, dataMarks };
+                    })();
                     const texts = [...svg.querySelectorAll('text')].filter(t => {
                         const r = t.getBoundingClientRect();
                         return effOp(t) > 0.05 && r.width > 0.5 && r.height > 0.5;
@@ -225,11 +241,29 @@ def audit_html(
                             box: { x: r.x, y: r.y, w: r.width, h: r.height }
                         };
                     }).filter(x => x.text);
-                    return { ents: [...new Set(ents)], texts };
+                    return { ents: [...new Set(ents)], texts, stageVisuals };
                 }""")
 
                 non_dec = {e for e in info["ents"] if e in declared_non_dec}
                 beat_entities.append(non_dec)
+
+                # Cinema-grade visual-first mechanical gates (anti-PPT text-card wall & Mayer word budget)
+                vis = info.get("stageVisuals") or {}
+                if vis.get("bigRects", 0) >= 3 and vis.get("imgs", 0) == 0 and vis.get("dataMarks", 0) <= 2:
+                    err(
+                        "gcraft.text_card_wall",
+                        f"beat {b_idx} renders {vis['bigRects']} large card boxes with no plot, geometry, or museum plate (PPT text-card wall forbidden)",
+                    )
+                stage_body_chars = sum(
+                    len(re.findall(r"[\u3400-\u9FFF]", t["text"]))
+                    for t in info["texts"]
+                    if t["box"]["y"] > 135
+                )
+                if stage_body_chars > 220:
+                    err(
+                        "gcraft.stage_word_budget",
+                        f"beat {b_idx} has {stage_body_chars} CJK chars on stage (>220 budget); move narrative depth to narration/caption",
+                    )
 
                 stage_w = page.evaluate("() => document.getElementById('master-stage').getBoundingClientRect().width")
                 eff_floor = max(14.0, 21.5 * (stage_w / 1600.0))

@@ -203,6 +203,13 @@ def sanitize_public_manifest(manifest: dict) -> dict:
     }
     if "third_party_assets" in manifest:
         out["third_party_assets"] = _project_list(manifest.get("third_party_assets"), PUBLIC_ASSET_KEYS)
+    if isinstance(manifest.get("plates"), dict):
+        clean_plates = {}
+        for k, v in manifest["plates"].items():
+            if isinstance(k, str) and isinstance(v, str) and re.match(r"^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", v):
+                clean_plates[k] = v
+        if clean_plates:
+            out["plates"] = clean_plates
     if isinstance(manifest.get("series"), dict):
         s_clean = {}
         for k in PUBLIC_SERIES_KEYS:
