@@ -579,7 +579,7 @@
           href: uri,
           x, y, width: w, height: h,
           preserveAspectRatio: cfg.preserveAspectRatio || "xMidYMid slice",
-          style: `mix-blend-mode:multiply;${cfg.saturate !== undefined ? `filter:saturate(${cfg.saturate});` : ""}`
+          style: `mix-blend-mode:${cfg.blend || "multiply"};${cfg.saturate !== undefined ? `filter:saturate(${cfg.saturate});` : ""}`
         };
         if (cfg.rx) {
           const cid = nextClipId(entityId);
@@ -1001,12 +1001,33 @@
     });
   }
 
+  let audioEndTimer = null;
   narratorEl.addEventListener("timeupdate", () => {
     if (!voiceBtn || !voiceEnabled || audioBlocked || narratorEl.paused) return;
     const sec = Math.floor(narratorEl.currentTime || 0);
     voiceBtn.textContent = manifest.lang === "zh" ? `语音: 0:${String(sec).padStart(2, "0")}` : `Voice 0:${String(sec).padStart(2, "0")}`;
   });
-  narratorEl.addEventListener("ended", () => { syncVoiceButton(); });
+  narratorEl.addEventListener("ended", () => {
+    syncVoiceButton();
+    if (!clock.playing || !hasEmbeddedAudio || !voiceEnabled) return;
+    const curIdx = clamp(lastCapBeat >= 0 ? lastCapBeat : 0, 0, Math.max(0, beats.length - 1));
+    if (curIdx >= beats.length - 1) {
+      renderAtTime(beatStarts[curIdx].settledT, curIdx);
+      pause();
+      return;
+    }
+    if (audioEndTimer !== null) clearTimeout(audioEndTimer);
+    audioEndTimer = setTimeout(() => {
+      audioEndTimer = null;
+      if (!clock.playing) return;
+      const nextIdx = curIdx + 1;
+      if (beatStarts[nextIdx]) {
+        clock.t = beatStarts[nextIdx].start + 0.002;
+        clock.lastTs = 0;
+        renderAtTime(clock.t);
+      }
+    }, Math.round(320 / Math.max(1, playbackRate * 0.6)));
+  });
 
   function setAudioBlocked(blocked) {
     audioBlocked = Boolean(blocked);
@@ -1025,6 +1046,7 @@
   }
 
   function stopVoice() {
+    if (audioEndTimer !== null) { clearTimeout(audioEndTimer); audioEndTimer = null; }
     try { narratorEl.pause(); narratorEl.currentTime = 0; } catch (_) {}
     if ("speechSynthesis" in window) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
@@ -1242,7 +1264,11 @@
       idx = clamp(Math.floor(u), 0, Math.max(0, beats.length - 1));
     }
     const rawState = window.__EX_COMPUTE_STATE__(pOverride !== null ? idx + 0.999999 : u, frozenParams, manifest);
-    const state = pOverride !== null ? Object.assign({}, rawState, { beatIndex: idx, p: 1.0, settled: true }) : rawState;
+    const state = Object.assign(
+      { wallSec: pOverride !== null ? 0 : (clock.wallSec || 0) },
+      rawState,
+      pOverride !== null ? { beatIndex: idx, p: 1.0, settled: true } : {}
+    );
     const finalIdx = clamp(Number(state.beatIndex ?? idx), 0, Math.max(0, beats.length - 1));
     const b = beats[finalIdx] || { caption: "", footer: "" };
     const slot = beatStarts[finalIdx] || { start: 0, dur: 0 };
@@ -1361,15 +1387,30 @@
   buildWorkbench();
 
   /* ---------------- Playback Clock & Keyboard Navigation ---------------- */
-  const clock = { t: 0, playing: false, rafId: null, lastTs: 0 };
+  const clock = { t: 0, wallSec: 0, playing: false, rafId: null, lastTs: 0 };
 
   function tick(ts) {
     if (!clock.playing) return;
-    const dt = clock.lastTs ? (ts - clock.lastTs) / 1000 : 0;
+    const dt = clock.lastTs ? Math.min(0.1, (ts - clock.lastTs) / 1000) : 0;
     clock.lastTs = ts;
-    const next = clock.t + dt * playbackRate;
+    clock.wallSec += dt * playbackRate;
+    const curIdx = clamp(lastCapBeat >= 0 ? lastCapBeat : Math.floor(tToBeatU(clock.t)), 0, Math.max(0, beats.length - 1));
+    const curSlot = beatStarts[curIdx];
+    const audioMaster = hasEmbeddedAudio && voiceEnabled && !audioBlocked && beats[curIdx] && beats[curIdx].audioDataUri;
+    let next;
+    if (audioMaster && curSlot) {
+      if (!narratorEl.paused && !narratorEl.ended && Number.isFinite(narratorEl.duration) && narratorEl.duration > 0) {
+        const audioFrac = clamp01(narratorEl.currentTime / narratorEl.duration);
+        next = curSlot.start + audioFrac * Math.max(0.05, curSlot.dur - 0.02);
+      } else {
+        // Hold smoothly inside current beat while audio buffers or waits for ended->next transition
+        next = Math.min(clock.t + dt * playbackRate, curSlot.settledT);
+      }
+    } else {
+      next = clock.t + dt * playbackRate;
+    }
     try {
-      if (next >= totalDuration) {
+      if (!audioMaster && next >= totalDuration) {
         renderAtTime(beatStarts.length ? beatStarts[beatStarts.length - 1].settledT : 0);
         pause();
         return;
