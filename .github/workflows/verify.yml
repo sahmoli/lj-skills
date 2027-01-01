@@ -47,3 +47,4 @@ jobs:
           files = (Path('README.md'), Path('README.zh-CN.md'));
           bad = [f'{source}: {raw}' for source in files for raw in re.findall(r'!?\\[[^]]*\\]\\(([^)]+)\\)', source.read_text(encoding='utf-8')) if (lambda target: target and not target.startswith(('http://', 'https://', 'mailto:')) and not (source.parent / target).resolve().exists())(urllib.parse.unquote(raw.strip('<>')).split('#', 1)[0])];
           assert not bad, bad"
+
