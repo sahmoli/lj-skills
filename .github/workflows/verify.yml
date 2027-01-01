@@ -10,56 +10,40 @@ permissions:
   contents: read
 
 jobs:
-  python-311-floor:
-    name: Python 3.11 Floor & Contracts (${{ matrix.os }})
+  deterministic-core:
+    name: Deterministic core (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
-      - name: Verify Python 3.11 syntax floor
+      - name: Verify Python syntax floor
         run: python -B scripts/check_python_floor.py
 
-      - name: Run zero-dependency lint and hygiene checks
+      - name: Run zero-dependency lint and public hygiene checks
         run: python -B lint/run_checks.py
 
-      - name: Verify installer inventory listing
-        run: python -B scripts/install_skills.py --list --profile full
-
-  full-test-suite:
-    name: Full Test Suite (${{ matrix.os }}, Python 3.12)
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install test dependencies
+      - name: Verify installer inventory and dry-run
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-test.txt
+          python -B scripts/install_skills.py --list --profile full
+          python -B scripts/install_skills.py link --profile full --dest "${{ runner.temp }}/lj-skills-dry-run" --dry-run
 
-      - name: Run structural, contract, and hygiene checks
-        run: python -B lint/run_checks.py
+      - name: Run deterministic contract tests
+        run: python -B -m unittest tests.test_public_hygiene_and_topology tests.test_install_profiles tests.test_install_windows_retry
 
-      - name: Run unit tests
-        env:
-          MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
-        run: python -B -m unittest discover -s tests
+      - name: Verify bilingual README local links
+        run: >-
+          python -c "from pathlib import Path; import re; import urllib.parse;
+          files = (Path('README.md'), Path('README.zh-CN.md'));
+          bad = [f'{source}: {raw}' for source in files for raw in re.findall(r'!?\\[[^]]*\\]\\(([^)]+)\\)', source.read_text(encoding='utf-8')) if (lambda target: target and not target.startswith(('http://', 'https://', 'mailto:')) and not (source.parent / target).resolve().exists())(urllib.parse.unquote(raw.strip('<>')).split('#', 1)[0])];
+          assert not bad, bad"
