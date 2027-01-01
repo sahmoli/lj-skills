@@ -10,13 +10,13 @@
 | Skill / Carrier | Target Register | Layout & Lexical Delta |
 | :--- | :--- | :--- |
 | **`lj-web`** (`juanli.me`, `/notes/`, "一图读懂" panoramas, `Seeing Ecology`, portals) | **Public-Intellectual Classic Style** (Pinker "clear window onto concrete mechanisms"; warm, lucid, zero academic pomposity, zero literary purple prose) | Enforce strict per-slot char budgets (`SVG <text> ≤ 14` CJK / `≤ 32` EN chars; `.lede ≤ 2` lines), `17`-slice `LXGW WenKai` modern-glyph safety, and run **before** final SVG generation + `render_audit.py --release`. |
-| **`lj-synthesis`** ("一题一议卷宗", `CrossRead`, `waterline` briefs) | **Plain-Clarity Research Dossier** (`浅白明晰 · 零黑话`: concrete actors, numbers, anomalies, and rival premises) | Preserve `#page=K` / episode locators and `Juan Lock` sections; no SVG micro-label character cap. |
+| **`lj-synthesis`** ("一题一议卷宗", `CrossRead`, `waterline` briefs) | **Plain-Clarity Research Dossier** (`浅白明晰 · 零黑话`: concrete actors, numbers, anomalies, and rival premises) | Preserve `#page=K` / episode locators and `Author Lock` sections; no SVG micro-label character cap. |
 | **`lj-slides` / `lj-pptx`** (`1280×720` courseware & conference decks) | **Spoken-Cadence Pedagogical Clarity** (instant visual scan, verb-led takeaways) | Slide headline & callout brevity (`slide_text_gate.py`); zero nested clauses. |
 | **`lj-write`** (peer-reviewed journal manuscripts) | **Field-Natural IMRaD Scientific Prose** (governed by `lj-write/references/prose-engine.md` & `check_drift.py`) | **Do NOT flatten IMRaD Methods/Results into public-essay register.** Reference **§3 (`<locale_specific_anti_translationese>`)** only when eliminating ZH/EN syntactic calques. |
 
 ---
 
-## 2. Canonical `Gemini 4 Carbon (High)` Bilingual Prompt (`v1.0`)
+## 2. Canonical Bilingual Polishing Prompt (`v1.0`)
 
 `polish_bilingual_prose.py` extracts the block between `PROMPT_START` and `PROMPT_END` verbatim.
 
@@ -76,7 +76,7 @@
 1. **Order of Operations (`Prose Lock BEFORE Geometry Audit`)**:
    - In visual carriers (`lj-web`, `lj-slides`), rewriting even three words alters SVG `<text>` bounding boxes and card wrap heights.
    - Mandatory sequence:
-     `Source Evidence Lock` → `polish_bilingual_prose.py polish (--model gemini-4-carbon-high)` → `polish_bilingual_prose.py check (--wk-check)` → `Python SVG/HTML Builder` → `verify_deliverable.py` + `render_audit.py --release`.
+     `Source Evidence Lock` → `polish_bilingual_prose.py polish (--model <host-selected-model>)` → `polish_bilingual_prose.py check (--wk-check)` → `Python SVG/HTML Builder` → `verify_deliverable.py` + `render_audit.py --release`.
    - **Never** run freeform prose edits on production HTML after `render_audit.py` without re-running the builder and full visual audit.
 2. **Tight-Budget Qualifier Rule**:
    - When compressing an SVG micro-label (`≤ 14` CJK / `≤ 32` EN chars), cut abstract nouns (`过程`, `因素`, `现象`, `process`, `phenomenon`), **never** epistemic qualifiers (`约`, `或`, `可能`, `~`, `may`).

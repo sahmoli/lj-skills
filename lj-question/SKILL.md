@@ -1,6 +1,6 @@
 ---
 name: lj-question
-description: "Frame questions, rivals and study design. 选题比较、撞库、改题、防止过早收窄、机制、研究设计（原 lj-design）、WF01–05 /run-workflow（原 lj-workflow）。"
+description: "Frame research questions, rivals, mechanism chokepoints, hard constraints, low-inference reframing, study design, or WF01–WF05 plans. Skip for casual quick Q&A without question framing, constraint diagnosis, rival design or workflow planning. 选题比较、撞库、改题、跳出情绪标签与遗漏变量/机制卡点诊断、研究设计（原 lj-design）与 WF01–05 调度（纯漫谈快问免载）。"
 ---
 
 # What observation would change the decision?
@@ -11,7 +11,7 @@ Start with the puzzling observation in the researcher's terms. Separate observat
 
 When comparing topics or revising one after criticism, keep the original observation and the scientific question visible across turns. Before screening feasibility, state a surprising possible answer and what it would change if known tomorrow. Contrast it with a genuinely different prediction. Do not rank open exploration.
 
-For topic selection, evidence matching (撞库) or revision under criticism, read the [selection check](references/selection-check.md) before recommending a direction. Name what each objection actually rules out. If it only defeats the current measurement or design, try another source, comparison or scale that could still answer the question. Label a change of question explicitly. Separate the best long-term bet from the next affordable test, with a reason to reverse each judgment.
+For explicit topic selection, evidence matching (撞库) or revision under criticism, read the [selection check](references/selection-check.md) before locking a recommendation; do not preload references during open brainstorming. Name what each objection actually rules out. If it only defeats the current measurement or design, try another source, comparison or scale that could still answer the question. Label a change of question explicitly. Separate the best long-term bet from the next affordable test, with a reason to reverse each judgment.
 
 Match the design to the aim. Description needs a population, denominator and sampling window. Prediction needs a deployment population, baseline and genuine holdout. For intervention or explanation, steelman the rival, derive incompatible predictions and choose the cheapest discriminating observation. If both predict the same pattern, change the contrast. A null result can discriminate only when the study could detect the relevant difference.
 

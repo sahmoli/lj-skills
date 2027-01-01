@@ -11,8 +11,6 @@ from colour_accessibility import CVD_MATRICES, delta_e76
 from validate_manifest import load_manifest
 
 ASSET_DIR = Path(__file__).resolve().parents[1] / "assets"
-sys.path.insert(0, str(ASSET_DIR))
-from theme_publication import PALETTE_CRITICAL_PAIRS, PALETTE_PROFILES  # noqa: E402
 
 CVD_FAIL_DELTA_E = 12.0
 CVD_WARN_DELTA_E = 20.0
@@ -117,6 +115,8 @@ def audit(manifest: dict) -> tuple[list[str], list[str], list[str]]:
 
 
 def audit_builtins() -> tuple[list[str], list[str], list[str]]:
+    sys.path.insert(0, str(ASSET_DIR))
+    from theme_publication import PALETTE_CRITICAL_PAIRS, PALETTE_PROFILES
     errors: list[str] = []
     warnings: list[str] = []
     facts: list[str] = []

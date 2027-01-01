@@ -25,14 +25,14 @@ def launch_chromium(runtime):
 from _lj._pixels import composite_rgba, contrast_ratio, parse_rgba, sample_10_slice_contrast
 
 
-def view(browser, width, height, blocked, *, scale=1, online=False, entry_file=None):
+def view(browser, width, height, blocked, *, scale=1, online=False, entry_file=None, locale=None):
     """Constrain local audits before opening the first file. Keep URLs out of errors.
 
     When `entry_file` (Path) is supplied under `online=False`, only that exact file:// URI
     plus `data:` and `blob:` schemes are allowed (strict standalone single-file isolation).
     """
     ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=scale,
-                              offline=not online, service_workers="block")
+                              offline=not online, service_workers="block", **({"locale": locale} if locale else {}))
     if not online:
         target_uri = Path(entry_file).resolve().as_uri() if entry_file is not None else None
 
@@ -170,6 +170,7 @@ ISSUES = ("microText", "lowContrast", "clippedText", "overlaps", "svgTextOverlap
 
 def has_defects(result):
     return bool(result.get("missingRoot") or result.get("horizontalOverflow")
+                or result.get("chart_geometry", {}).get("findings")
                 or any(result.get(key) for key in ISSUES))
 
 

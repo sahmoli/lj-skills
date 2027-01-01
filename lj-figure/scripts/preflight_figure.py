@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import colorsys
 import io
 import re
@@ -18,6 +19,7 @@ from PIL import Image
 
 from audit_layout import check_pdf_layout
 from validate_manifest import load_manifest, manifest_project_root, validate
+from _lj.chart_geometry import findings_as_errors, inspect_vector
 
 MM_PER_POINT = 25.4 / 72.0
 
@@ -41,6 +43,88 @@ def expected_text_labels(manifest: dict | None) -> set[str]:
     return labels
 
 
+def _plain_svg_preview(path: Path) -> Image.Image | None:
+    """Allow only basic SVG primitives in MuPDF, which ignores some SVG/CSS hiding rules."""
+    raw = path.read_bytes()
+    if b"<?xml-stylesheet" in raw or b"<!" in raw or b"\0" in raw:
+        return None
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return None
+    ns = "{http://www.w3.org/2000/svg}"
+    shapes = {ns + name for name in ("g", "rect", "circle", "ellipse", "line", "polygon", "polyline", "path", "text")}
+    attrs = {"width", "height", "viewBox", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx",
+             "ry", "d", "points", "fill", "stroke", "stroke-width", "font-size", "font-family", "style"}
+    if root.tag != ns + "svg":
+        return None
+    for node in root.iter():
+        if (node is not root and node.tag not in shapes) or set(node.attrib) - attrs:
+            return None
+        if "style" in node.attrib and not re.fullmatch(r"\s*font-size\s*:\s*[\d.]+(?:pt|px)?\s*;?\s*", node.get("style")):
+            return None
+        if any(not re.fullmatch(r"(?:#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?|black|white|none)", node.get(key))
+               for key in ("stroke", "fill") if key in node.attrib):
+            return None
+    try:
+        with fitz.open(stream=raw, filetype="svg") as doc:
+            page = doc[0]
+            if page.rect.is_empty or page.rect.is_infinite:
+                return None
+            scale = 960 / max(page.rect.width, page.rect.height)
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+            return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    except (RuntimeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _svg_preview(path: Path) -> Image.Image | None:
+    """Decode a static SVG as image data on white paper, never as a document."""
+    try:
+        from playwright.sync_api import Error as PlaywrightError, sync_playwright
+    except ImportError:
+        return _plain_svg_preview(path)
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from _lj.browser import launch_chromium
+
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    try:
+        with sync_playwright() as runtime:
+            browser = launch_chromium(runtime)
+            try:
+                context = browser.new_context(offline=True, java_script_enabled=False, service_workers="block")
+                context.route("**/*", lambda route: route.abort())
+                page = context.new_page()
+                # Only this fixed drawing routine runs. SVG bytes are an argument to
+                # the browser's isolated image decoder, never markup or JS source.
+                png = page.evaluate("""async data => {
+                    const img = new Image();
+                    img.src = 'data:image/svg+xml;base64,' + data;
+                    await img.decode();
+                    const w = img.naturalWidth, h = img.naturalHeight;
+                    if (!w || !h) return null;
+                    const scale = 960 / Math.max(w, h);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(w * scale));
+                    canvas.height = Math.max(1, Math.round(h * scale));
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    return canvas.toDataURL('image/png').split(',')[1];
+                }""", data)
+            finally:
+                browser.close()
+    except (OSError, PlaywrightError):
+        return None
+    if not png:
+        return None
+    with Image.open(io.BytesIO(base64.b64decode(png))) as preview:
+        return preview.convert("RGB")
+
+
 def visual_craft_facts(path: Path) -> tuple[list[str], dict[str, object]]:
     """Return coarse rendered facts; never claim that these certify beauty."""
     suffix = path.suffix.lower()
@@ -49,9 +133,16 @@ def visual_craft_facts(path: Path) -> tuple[list[str], dict[str, object]]:
         pixmap = doc[0].get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
         image = Image.open(io.BytesIO(pixmap.tobytes("png"))).convert("RGB")
         doc.close()
+    elif suffix == ".svg":
+        image = _svg_preview(path)
+        if image is None:
+            return ["SVG pixel audit unavailable"], {"render_status": "UNVERIFIED"}
     elif suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
         with Image.open(path) as source:
-            image = source.convert("RGB")
+            # Transparent paint must not count as ink on a white journal page.
+            layer = source.convert("RGBA")
+            image = Image.new("RGB", layer.size, "white")
+            image.paste(layer, mask=layer.getchannel("A"))
     else:
         return [], {
             "visual_density": "not-inspected",
@@ -93,10 +184,24 @@ def visual_craft_facts(path: Path) -> tuple[list[str], dict[str, object]]:
         warnings.append(f"rendered visual density is very high ({density:.1%}); inspect hierarchy and gutters at final size")
     return warnings, {
         "visual_density": f"{density:.1%}",
+        "visible_pixels": sum(nonwhite),
+        "white_margin_pixels": sum(not nonwhite[index] for index in edge_indices),
         "edge_occupancy": f"{edge_occupancy:.1%}",
         "saturated_colour_clusters": len(clusters),
         "visual_craft_notice": "coarse facts only; hierarchy, spacing rhythm and icon meaning require visual review",
     }
+
+
+def printed_pixel_errors(facts: dict) -> list[str]:
+    if facts.get("render_status") == "UNVERIFIED":
+        return []
+    errors = []
+    if not facts.get("visible_pixels"):
+        errors.append("blank figure")
+    if not facts.get("white_margin_pixels"):
+        errors.append("journal-white margin missing")
+    return errors
+
 
 def pdf_checks(
     path: Path,
@@ -140,21 +245,31 @@ def pdf_checks(
     if stroke_widths and max(stroke_widths) > 1.01:
         errors.append(f"maximum observable vector stroke is {max(stroke_widths):.2f} pt (>1 pt)")
     doc.close()
+    embedded_fonts = []
+    embedding_complete = None
     if shutil.which("pdffonts"):
         result = subprocess.run(["pdffonts", str(path)], capture_output=True, text=True, check=False)
-        for line in result.stdout.splitlines()[2:]:
-            # pdffonts uses fixed-width columns, but font types such as "Type 3"
-            # contain spaces. Splitting on 2+ spaces preserves the emb/sub/uni
-            # flag group and avoids mistaking the object number for `emb`.
-            columns = re.split(r"\s{2,}", line.strip())
-            if len(columns) >= 4:
-                flags = columns[3].split()
-                if flags and flags[0].lower() == "no":
+        rows = result.stdout.splitlines()[2:]
+        # The font type may contain spaces. Anchor emb/sub/uni at the object ID.
+        if rows and not result.returncode:
+            embedding_complete = True
+            for line in rows:
+                columns = line.split()
+                if len(columns) < 8 or columns[-5] not in {"yes", "no"}:
+                    embedding_complete = None
+                    break
+                if columns[-5] == "yes":
+                    embedded_fonts.append(columns[0])
+                else:
+                    embedding_complete = False
                     warnings.append(f"font is not embedded: {columns[0]}")
     observed_labels = sorted((expected_labels or set()) & text_values)
     return errors, warnings, {
         "width_mm": round(width_mm, 2), "height_mm": round(height_mm, 2),
         "min_font_pt": round(min(font_sizes), 2) if font_sizes else "unknown",
+        "min_stroke_pt": min(stroke_widths, default=None),
+        "embedded_fonts": embedded_fonts,
+        "font_embedding_complete": embedding_complete,
         "vector_stroke_pt": (
             f"{min(stroke_widths):.2f}–{max(stroke_widths):.2f}" if stroke_widths else "not-observed"
         ),
@@ -164,17 +279,19 @@ def pdf_checks(
 
 def raster_checks(path: Path, manifest: dict | None) -> tuple[list[str], list[str], dict[str, object]]:
     warnings: list[str] = []
-    image = Image.open(path)
+    with Image.open(path) as image:
+        width, height = image.size
+        dpi, mode = image.info.get("dpi"), image.mode
     width_mm = ((manifest or {}).get("output") or {}).get("width_mm")
-    effective_dpi = image.width / (float(width_mm) / 25.4) if width_mm else None
+    effective_dpi = width / (float(width_mm) / 25.4) if width_mm else None
     if effective_dpi is not None and effective_dpi < 300:
         warnings.append(f"effective raster resolution is {effective_dpi:.0f} dpi at manifest width")
     if width_mm is None:
         warnings.append("manifest output.width_mm is needed to calculate effective DPI")
     return [], warnings, {
-        "pixels": f"{image.width}x{image.height}", "dpi_metadata": image.info.get("dpi") or "missing",
+        "pixels": f"{width}x{height}", "dpi_metadata": dpi or "missing",
         "effective_dpi_at_manifest_width": round(effective_dpi) if effective_dpi else "unknown",
-        "colour_mode": image.mode,
+        "colour_mode": mode,
     }
 
 def _svg_length_mm(value: str | None) -> float | None:
@@ -204,7 +321,12 @@ def _svg_font_size_pt(node: ET.Element, user_unit_pt: float) -> float | None:
 
 
 def svg_checks(path: Path, manifest: dict | None) -> tuple[list[str], list[str], dict[str, object]]:
-    root = ET.parse(path).getroot()
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError:
+        return ["malformed SVG"], [], {}
+    if root.tag not in ("{http://www.w3.org/2000/svg}svg", "svg"):
+        return ["invalid SVG root"], [], {}
     text_nodes = [node for node in root.iter() if node.tag.endswith("text")]
     values = {"".join(node.itertext()).strip() for node in text_nodes}
     expected_labels = expected_text_labels(manifest)
@@ -226,6 +348,14 @@ def svg_checks(path: Path, manifest: dict | None) -> tuple[list[str], list[str],
     ]
     errors: list[str] = []
     warnings: list[str] = []
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1] in {"script", "foreignObject", "animate", "set", "animateTransform", "animateMotion"}:
+            errors.append("static SVG required")
+            break
+        if any(key.rsplit("}", 1)[-1] == "href" and not ref.strip().startswith(("#", "data:image/"))
+               for key, ref in node.attrib.items()):
+            errors.append("external SVG references are not supported")
+            break
     expected = (manifest or {}).get("output") or {}
     for key, actual in (("width_mm", width_mm), ("height_mm", height_mm)):
         target = expected.get(key)
@@ -252,6 +382,7 @@ def svg_checks(path: Path, manifest: dict | None) -> tuple[list[str], list[str],
         "width": root.attrib.get("width", "unknown"), "height": root.attrib.get("height", "unknown"),
         "width_mm": round(width_mm, 2) if width_mm is not None else "unknown",
         "height_mm": round(height_mm, 2) if height_mm is not None else "unknown",
+        "user_unit_pt": user_unit_pt,
         "view_box": root.attrib.get("viewBox", "unknown"),
         "text_nodes": len(text_nodes), "min_font_pt": round(min(font_sizes), 2) if font_sizes else "unknown",
         "panel_labels_observed": ",".join(observed_labels) or "none",
@@ -304,11 +435,20 @@ def main() -> int:
     else:
         print(f"FAIL: unsupported artifact type: {suffix}")
         return 2
+    if suffix != ".pdf":
+        chart = inspect_vector(args.artifact)
+        facts["chart_geometry"] = chart
+        artifact_errors.extend(findings_as_errors(chart))
+        artifact_warnings.extend(f"chart geometry {chart['status']}: {gap}" for gap in chart["gaps"])
     errors.extend(artifact_errors)
     warnings.extend(artifact_warnings)
     craft_warnings, craft_facts = visual_craft_facts(args.artifact)
     warnings.extend(craft_warnings)
     facts.update(craft_facts)
+    if suffix == ".svg":
+        errors.extend(printed_pixel_errors(craft_facts))
+    elif craft_facts.get("visible_pixels") == 0:
+        errors.append("blank figure")
     if manifest and isinstance(facts.get("saturated_colour_clusters"), int):
         visual = manifest.get("visual_design") or {}
         palette = visual.get("palette") or {}
@@ -345,6 +485,12 @@ def main() -> int:
     if errors:
         print(f"RESULT: FAIL ({len(errors)} errors, {len(warnings)} warnings)")
         return 1
+    if facts.get("render_status") == "UNVERIFIED":
+        print("RESULT: UNVERIFIED (SVG pixel measurement requires a working local Chromium and decodable SVG)")
+        return 2
+    if suffix in {".pdf", ".svg"} and facts.get("chart_geometry", {}).get("status") in {"unverified", "partial"}:
+        print("RESULT: UNVERIFIED (vector chart geometry could not be measured)")
+        return 2
     print(f"RESULT: PASS ({len(warnings)} warnings)")
     return 0
 

@@ -33,8 +33,18 @@ def validate_skills(suite):
             issues.append(_fail("route.owners", "_lj", "operation owners disagree with inventory"))
         for alias, op in catalog["aliases"].items():
             owner = catalog["ops"].get(op)
-            if (alias in entries and owner != alias) or (op != "plan" and owner is None):
+            if (alias in entries and owner != alias) or owner is None:
                 issues.append(_fail("route.alias", alias, "ambiguous or unresolved alias"))
+        owners_path = root / "config/decision-owners.json"
+        if owners_path.is_file():
+            registry = json.loads(owners_path.read_bytes())
+            if registry.get("ops") != catalog["ops"]:
+                issues.append(_fail("route.owners", "config/decision-owners.json", "decision-owners ops disagree with recipes.json"))
+            if registry.get("profiles", {}).get("full") != full or set(registry.get("profiles", {}).get("core", [])) != set(core):
+                issues.append(_fail("skill.inventory", "config/decision-owners.json", "decision-owners profiles disagree with skill-inventory.json"))
+            clustered = [s for cluster in registry.get("human_clusters", {}).values() for s in cluster.get("skills", [])]
+            if len(clustered) != len(set(clustered)) or set(clustered) != set(full):
+                issues.append(_fail("skill.inventory", "config/decision-owners.json", "human_clusters must partition profiles.full without duplicates"))
         for recipe, steps in catalog["recipes"].items():
             seen = set()
             for node in steps:

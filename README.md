@@ -1,6 +1,8 @@
 # lj-skills
 
-Research skills for a single investigator or a host that coordinates independent agents. The v5 development line has twelve core research skills, five optional skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
+Research skills for a single investigator or a host that coordinates independent agents. The v5.0 release has twelve core research skills, four optional skills and five [workflow recipes](_lj/recipes.json). Use ordinary conversation for reasoning. Call a local check when the answer depends on bytes, counts, calculations or geometry. Keep scientific interpretation, use of confidential material and release under human control.
+
+> **Open-source release note (AS-IS):** This repository is shared open-source as-is under MIT + CC BY 4.0 as a methodological and reproducible-workflow reference. No 1-on-1 environment or setup troubleshooting is provided.
 
 [中文速览](#中文速览) · [Host protocol](_lj/README.md) · [Migration](#migration-from-v41) · [Methods and test cases](evals/README.md)
 
@@ -31,27 +33,29 @@ Replace `../example-skills` with an empty or managed destination **outside** thi
 
 ## 中文速览
 
-单次讨论直接使用对应技能。需要跨会话接力时，由宿主读取任务图、核对输入摘要、保存结果与人工决定。私密材料只在获准的隔离环境处理。公开核验工具不会替人批准科研结论或对外发布。
+**`0 + 5 + 1` 心智地图：** 默认从 **`0 · 普通对话`** 开始——早期灵感漫谈、常规概念问答、无源短文润色或一般方法讨论，直接用模型原生推理，不加载技能、不建卷宗。只有当任务涉及**本地资料、原文锚点、数值底账、盲审隔离、视觉验收或具体基金规则**时，再按下面 **`5 + 1`** 分组调用对应的原子技能（底层保持 16 个职责正交的薄契约，模型一步直达，无需二次跳转）。私密材料只在获准的隔离环境处理；公开核验工具不会替人批准科研结论或对外发布。
 
-| Entry | Use it for |
-|---|---|
-| [lj-question](lj-question/SKILL.md) | 选题、机制、竞争解释、判别式设计及流程调度 |
-| [lj-concept](lj-concept/SKILL.md) | 概念边界、反例和基础原理推导 |
-| [lj-search](lj-search/SKILL.md) | 学术发现、引文谱系、系统检索与候选清单 |
-| [lj-fetch](lj-fetch/SKILL.md) | 合法全文、PDF 核验与提取、公开文本和官方字幕批采 |
-| [lj-read](lj-read/SKILL.md) | 单篇精读、页码原句和统计复核 |
-| [lj-synthesis](lj-synthesis/SKILL.md) | 多源综合、证据矩阵、研究重叠和前沿变化 |
-| [lj-analyze](lj-analyze/SKILL.md) | 估计、底账、样本与独立复算核对 |
-| [lj-write](lj-write/SKILL.md) | 稿件、回复信、关键结果绑定与改稿差异 |
-| [lj-grant](lj-grant/SKILL.md) | 基金申报立意、资助规则、可行性与联署终审 |
-| [lj-cite](lj-cite/SKILL.md) | 引文身份、更新或撤稿、原文支撑与证据上限 |
-| [lj-review](lj-review/SKILL.md) | 自审、获准审稿、修回、选刊与[专刊征稿](lj-review/references/venues.md) |
-| [lj-panel](lj-panel/SKILL.md) | 可共享材料的独立交叉核查与证据裁决 |
-| [lj-figure](lj-figure/SKILL.md) | 可选 · 期刊静态图与实际导出检查 |
-| [lj-web](lj-web/SKILL.md) | 可选 · 图解、网页、概念卡和海报 |
-| [lj-slides](lj-slides/SKILL.md) | 可选 · 互动 HTML 课件与原生 PPTX |
-| [lj-explainer](lj-explainer/SKILL.md) | 可选 · 可回拖动画机制讲解与哈希锁 MP4 导出 |
-| [lj-capture](lj-capture/SKILL.md) | 可选 · 公开网页、微信公众号文章与音视频转写 |
+| 分组 (`0+5+1`) | Entry | Use it for |
+|---|---|---|
+| **0 · 直聊** | *(不加载技能)* | 开放脑暴、常识解释、一般方法讨论与无源文字润色 |
+| **1 · 资料 Corpus** | [lj-search](lj-search/SKILL.md) | 学术发现、引文谱系、系统检索与候选清单 |
+| **1 · 资料 Corpus** | [lj-fetch](lj-fetch/SKILL.md) | 合法全文、PDF 核验与提取、公开文本和官方字幕批采 |
+| **1 · 资料 Corpus** | [lj-capture](lj-capture/SKILL.md) | 可选 · 公开网页、微信公众号文章与音视频转写 |
+| **2 · 证据 Evidence** | [lj-read](lj-read/SKILL.md) | 单篇精读、页码原句和统计复核 |
+| **2 · 证据 Evidence** | [lj-synthesis](lj-synthesis/SKILL.md) | 多源综合、证据矩阵、研究重叠和前沿变化 |
+| **3 · 审计 Audit** | [lj-question](lj-question/SKILL.md) | 选题、机制、竞争解释、判别式设计及流程调度 |
+| **3 · 审计 Audit** | [lj-concept](lj-concept/SKILL.md) | 概念边界、反例和基础原理推导 |
+| **3 · 审计 Audit** | [lj-analyze](lj-analyze/SKILL.md) | 估计、底账、样本与独立复算核对 |
+| **3 · 审计 Audit** | [lj-write](lj-write/SKILL.md) | 稿件、回复信、关键结果绑定与改稿差异 |
+| **3 · 审计 Audit** | [lj-cite](lj-cite/SKILL.md) | 引文身份、更新或撤稿、原文支撑与证据上限 |
+| **4 · 评审 Review** | [lj-review](lj-review/SKILL.md) | 自审、获准审稿、修回、选刊与[专刊征稿](lj-review/references/venues.md) |
+| **4 · 评审 Review** | [lj-panel](lj-panel/SKILL.md) | 显式点名的多模型会诊、独立交叉核查与证据裁决（禁止隐式触发） |
+| **5 · 视觉 Studio** | [lj-figure](lj-figure/SKILL.md) | 可选 · 期刊静态图与实际导出检查 |
+| **5 · 视觉 Studio** | [lj-web](lj-web/SKILL.md) | 可选 · 图解、网页、概念卡和海报 |
+| **5 · 视觉 Studio** | [lj-slides](lj-slides/SKILL.md) | 可选 · 互动 HTML 课件与原生 PPTX |
+| **+1 · 基金 Grant** | [lj-grant](lj-grant/SKILL.md) | 基金申报立意、资助规则、可行性与联署终审（国自然专项在安装 `lj-nsfc` / `lj-nsfc-diagram` 时自动退让给后者） |
+
+Machine-readable ownership, profiles, cluster topology, and deprecation shims are defined in [config/decision-owners.json](config/decision-owners.json) alongside [config/skill-inventory.json](config/skill-inventory.json). Verify multi-client mounts on Windows/POSIX with `python scripts/install_skills.py --check-host-topology [--nsfc-root DIR] [--private-root DIR]`.
 
 Discovery uses the Python standard library and hands a reviewed `manifest.json` to `lj-fetch`. For local import, supply a local extraction engine and keep the originals. A PDF text extraction alone makes no identity claim. Transcription needs a local faster-whisper installation and a complete model directory. Remote discovery, OA, web and media requests require `--online` and either `--privacy published` or an authorized `--privacy public-candidate`. Optional external processors also require `--allow-agent` and a configured service. The citation tool has its own `--online` opt-in. Never grant it for private or referee material. The examples below refer to files in the researcher's project.
 
@@ -74,7 +78,7 @@ python lj-cite/scripts/verify_claims.py refs.json --confidential --corpus-dir pa
 | [WF04 · Review to submission](workflows/04-review-to-submission.md) | Processing permission before opening material, then disposition |
 | [WF05 · Knowledge to teaching](workflows/05-knowledge-to-teaching-and-web.md) | Authorship and medium before rendering |
 
-Use `core` for WF01, WF02, WF04 and text-only WF03. Add `lj-figure` for the figure branch or the selected renderer for WF05. The planner produces no external side effects. A host command such as `/run-workflow` must explicitly consume its JSON. The [protocol](_lj/README.md) describes state, receipts, gates, evidence anchors and exit codes. An answer in chat does not require a dossier.
+Use `core` for WF01, WF02, WF04 and text-only WF03. Add `lj-figure` for the WF03 figure branch or `lj-slides` / `lj-web` for WF05. The planner produces no external side effects. A host command such as `/run-workflow` must explicitly consume its JSON. The [protocol](_lj/README.md) describes state, receipts, gates, evidence anchors and exit codes. An answer in chat does not require a dossier.
 
 ## Migration from v4.1
 
@@ -96,4 +100,4 @@ Test in a separate directory before switching clients. Copy installs refuse to o
 
 ## License and citation
 
-Python and other code are [MIT licensed](LICENSES/MIT.txt). Prompts, references, workflows, recipes and metadata use [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Third-party materials retain their [notices](THIRD_PARTY.md). See [CITATION.cff](CITATION.cff) for the last published citation. This branch is a development snapshot.
+Python and other code are [MIT licensed](LICENSES/MIT.txt). Prompts, references, workflows, recipes and metadata use [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Third-party materials retain their [notices](THIRD_PARTY.md). See [CITATION.cff](CITATION.cff) for the v5.0.0 release citation.

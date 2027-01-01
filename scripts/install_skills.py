@@ -28,6 +28,86 @@ class ProfileUpgradeRequired(RuntimeError):
     """A partial refresh would mix incompatible installed resources."""
 
 
+def _resolve_nsfc_root(nsfc_root: Path) -> Path:
+    """Accept either the lj-nsfc repo root or its skills/ subdirectory."""
+    if (nsfc_root / "skills" / "lj-nsfc").is_dir():
+        return nsfc_root / "skills"
+    return nsfc_root
+
+
+def _discover_private_overlays(private_root: Path) -> dict[str, Path]:
+    """Discover private lj-* overlay skills dynamically without hardcoding names."""
+    overlays: dict[str, Path] = {}
+    if not private_root.is_dir():
+        return overlays
+    for child in sorted(private_root.iterdir()):
+        if child.is_dir() and child.name.startswith("lj-") and (child / "SKILL.md").is_file():
+            overlays[child.name] = child
+    return overlays
+
+
+def _safe_resolve(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except OSError:
+        return None
+
+
+def host_topology_status(host_roots: list[Path] | None = None,
+                         nsfc_root: Path | None = None,
+                         private_root: Path | None = None) -> int:
+    """Check managed host mounts across all clients without following or modifying them."""
+    roots = host_roots or [
+        Path.home() / ".agents" / "skills",
+        Path.home() / ".claude" / "skills",
+        Path.home() / ".codex" / "skills",
+        Path.home() / ".gemini" / "skills",
+        Path.home() / ".gemini" / "config" / "skills",
+    ]
+    data = inventory()
+    expected = {name: ROOT / name for name in data["profiles"]["full"]}
+    expected.update({
+        "_lj": ROOT / "_lj",
+        "_shared": ROOT / "_shared",
+        "workflows": ROOT / "workflows",
+        "templates": ROOT / "templates",
+    })
+    if nsfc_root:
+        nsfc_base = _resolve_nsfc_root(nsfc_root)
+        expected.update({"lj-nsfc": nsfc_base / "lj-nsfc",
+                         "lj-nsfc-diagram": nsfc_base / "lj-nsfc-diagram"})
+    if private_root:
+        expected.update(_discover_private_overlays(private_root))
+    errors = 0
+    for root in roots:
+        print(f"==> topology {root}")
+        for name, source in sorted(expected.items()):
+            target = root / name
+            if not target.exists() and not is_reparse(target):
+                print(f"  missing {name}")
+                errors += 1
+                continue
+            if not is_reparse(target):
+                print(f"  warning physical-copy {target}")
+                errors += 1
+                continue
+            try:
+                if target.resolve() != source.resolve():
+                    print(f"  drift {name}: {target.resolve()} != {source.resolve()}")
+                    errors += 1
+            except OSError as exc:
+                print(f"  unreadable {name}: {exc}")
+                errors += 1
+        if root.name == "skills" and root.parent.name == ".gemini":
+            for child in root.iterdir() if root.exists() else ():
+                if child.name.startswith("lj-") or child.name in {"_lj", "_shared", "workflows", "templates"}:
+                    if not is_reparse(child):
+                        print(f"  warning unmanaged physical duplicate {child}")
+                        errors += 1
+    print(f"TOPOLOGY_OK hosts={len(roots)} entries={len(expected)}" if not errors else f"TOPOLOGY_ERRORS={errors}")
+    return 0 if not errors else 2
+
+
 def replace_staged_directory(staged: Path, target: Path) -> None:
     """Allow a briefly locked Windows copy to settle; preserve other errors."""
     for attempt in range(6):
@@ -128,8 +208,10 @@ def remove_managed(dest: Path, name: str, record: dict, dry_run: bool) -> None:
     if not target.exists() and not is_reparse(target):
         return
     if is_reparse(target):
-        source = Path(record.get("source", ""))
-        if not source or target.resolve() != source.resolve():
+        raw_source = record.get("source", "")
+        resolved_target = _safe_resolve(target)
+        resolved_source = _safe_resolve(Path(raw_source)) if raw_source else None
+        if not raw_source or resolved_target is None or resolved_source is None or resolved_target != resolved_source:
             raise RuntimeError(f"refusing to remove retargeted link or junction: {target}")
         if not dry_run:
             target.unlink() if target.is_symlink() else os.rmdir(target)
@@ -252,13 +334,17 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
                 root_name = Path(relative).parts[0]
                 if root_name not in names:
                     shadows.setdefault(root_name, []).append(relative)
-        for relative in data.get("templates", []):
-            shadows.setdefault(Path(relative).parts[0], []).append(relative)
+        if mode != "link":
+            for relative in data.get("templates", []):
+                shadows.setdefault(Path(relative).parts[0], []).append(relative)
         for relative in data.get("template_closure", []):
             root_name = Path(relative).parts[0]
             if root_name not in names:
                 shadows.setdefault(root_name, []).append(relative)
-    desired = [] if uninstall else names + data.get("shared", []) + sorted(shadows)
+    linked_shared = list(data.get("shared", []))
+    if not uninstall and mode == "link" and data.get("templates") and "templates" not in linked_shared:
+        linked_shared.append("templates")
+    desired = [] if uninstall else names + linked_shared + sorted(shadows)
     if refresh:
         promoted = any(managed.get(name, {}).get("mode") == "resource" for name in names)
         needs_provider_tools = {"lj-search", "lj-fetch", "lj-capture"}.intersection(only)
@@ -297,11 +383,12 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
         elif not (ROOT / name).is_dir() or (name.startswith("lj-") and declared_name(ROOT / name) != name):
             raise RuntimeError(f"invalid inventoried source: {name}")
     if adopt_existing:
-        for name in sorted(known - {"_compat", "templates"}):
+        adopt_candidates = known - ({"_compat"} if mode == "link" else {"_compat", "templates"})
+        for name in sorted(adopt_candidates):
             target = safe_target(dest, name)
             source = ROOT / name
             if name not in managed and source.exists() and (target.exists() or is_reparse(target)):
-                if is_reparse(target) and target.resolve() == source.resolve():
+                if is_reparse(target) and _safe_resolve(target) == _safe_resolve(source):
                     managed[name] = {"mode": "junction" if not target.is_symlink() else "link",
                                      "source": str(source)}
     for name in list(managed):
@@ -315,7 +402,8 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
         record = managed[name]
         if target.exists() or is_reparse(target):
             if is_reparse(target):
-                if target.resolve() != Path(record.get("source", "")).resolve():
+                raw_source = record.get("source", "")
+                if not raw_source or _safe_resolve(target) != _safe_resolve(Path(raw_source)):
                     raise RuntimeError(f"refusing to remove retargeted link or junction: {target}")
                 continue
             if record.get("mode") not in {"copy", "resource"} or tree_digest(target) != record.get("digest"):
@@ -326,7 +414,7 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
             continue
         source = ROOT / name
         if (adopt_existing and name in known and source.exists() and is_reparse(target)
-                and target.resolve() == source.resolve()):
+                and _safe_resolve(target) == _safe_resolve(source)):
             managed[name] = {"mode": "junction" if not target.is_symlink() else "link",
                              "source": str(source)}
         else:
@@ -337,7 +425,8 @@ def _install(dest, names, mode, uninstall, dry_run, data, adopt_existing, only):
         if not record or not (target.exists() or is_reparse(target)):
             continue
         if is_reparse(target):
-            if target.resolve() != Path(record.get("source", "")).resolve():
+            raw_source = record.get("source", "")
+            if not raw_source or _safe_resolve(target) != _safe_resolve(Path(raw_source)):
                 raise RuntimeError(f"refusing to overwrite retargeted link or junction: {target}")
         elif record.get("mode") in {"copy", "resource"} and tree_digest(target) != record.get("digest"):
             raise RuntimeError(f"refusing to overwrite modified managed directory: {target}")
@@ -403,12 +492,22 @@ def build_parser() -> argparse.ArgumentParser:
                         help="adopt only known links/junctions that resolve to this repository")
     parser.add_argument("--dry-run", "-n", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--check-host-topology", action="store_true",
+                        help="check cross-client junctions and warn on physical copies")
+    parser.add_argument("--host-root", action="append", type=Path,
+                        help="host skills root to include in topology checks")
+    parser.add_argument("--nsfc-root", type=Path,
+                        help="optional root containing lj-nsfc and lj-nsfc-diagram")
+    parser.add_argument("--private-root", type=Path,
+                        help="optional root containing private overlay skills")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.check_host_topology:
+        return host_topology_status(args.host_root, args.nsfc_root, args.private_root)
     if args.only and (args.uninstall or args.adopt_existing):
         parser.error("--only cannot be combined with --uninstall or --adopt-existing")
     data = inventory()

@@ -66,7 +66,7 @@ class TestYourTest(unittest.TestCase):
                     "publish_target: none\n"
                     "---\n\n"
                     "## 我的判断 (My Take)\n"
-                    "<!-- 仅 Juan 可写 -->\n"
+                    "<!-- Author Lock -->\n"
                 )
             codes = {f.code for f in fails(lint_concept(fake))}
             self.assertIn("concept.fake_confirmed", codes)

@@ -40,7 +40,7 @@ class InstallProfileTests(unittest.TestCase):
     def test_inventory_profiles_are_exact_and_self_contained(self):
         data = installer.inventory()
         self.assertEqual(len(data["profiles"]["core"]), 12)
-        self.assertEqual(len(data["profiles"]["full"]), 17)
+        self.assertEqual(len(data["profiles"]["full"]), 16)
         self.assertEqual(set(data["profiles"]["full"]),
                          set(data["profiles"]["core"]) | set(data["optional"]))
         self.assertNotIn("legacy", data["profiles"])
@@ -82,7 +82,7 @@ class InstallProfileTests(unittest.TestCase):
             unknown = dest / "unrelated.txt"
             unknown.write_text("keep", encoding="utf-8")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 17)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), len(data["profiles"]["full"]))
             self.assertTrue((dest / "lj-concept/scripts/validate_foundations.py").is_file())
             installer.install_dest(dest, [], "copy", True, False, data)
             self.assertEqual(unknown.read_text(encoding="utf-8"), "keep")
@@ -97,7 +97,7 @@ class InstallProfileTests(unittest.TestCase):
             cache_dir.mkdir(parents=True, exist_ok=True)
             (cache_dir / "validate_manifest.cpython-312.pyc").write_bytes(b"bytecode")
             installer.install_dest(dest, data["profiles"]["full"], "copy", False, False, data)
-            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), 17)
+            self.assertEqual(len(list(dest.glob("lj-*/SKILL.md"))), len(data["profiles"]["full"]))
 
     def test_modified_managed_copy_is_not_overwritten(self):
         data = installer.inventory()
@@ -240,10 +240,13 @@ class InstallProfileTests(unittest.TestCase):
             dest = Path(temp) / "skills"
             dest.mkdir()
             installer.create_link(SUITE / "lj-question", dest / "lj-question")
+            installer.create_link(SUITE / "templates", dest / "templates")
             installer.install_dest(dest, data["profiles"]["core"], "link", False, False,
                                    data, adopt_existing=True)
             state = json.loads((dest / installer.STATE_NAME).read_text(encoding="utf-8"))
             self.assertIn("lj-question", state["managed"])
+            self.assertIn("templates", state["managed"])
+            self.assertTrue(installer.is_reparse(dest / "templates"))
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "skills"
             foreign = Path(temp) / "foreign"

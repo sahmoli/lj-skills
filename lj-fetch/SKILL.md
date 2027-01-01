@@ -1,6 +1,6 @@
 ---
 name: lj-fetch
-description: "Acquire and verify scholarly full text and batch public source text. 合法全文与专著获取、PDF 校验与 OCR、公开文本和官方字幕批采。"
+description: "Acquire and verify scholarly full text (DOI/arXiv/OA PDFs, OCR) and batch public source texts or official captions. Skip for metadata-only discovery (lj-search), single web/media capture (lj-capture), or private local book/ISBN/EPUB workflows (lj-book-local). 合法全文获取、PDF 校验与 OCR、公开文本与官方字幕批采。"
 ---
 
 # Scholarly full text and public text batches

@@ -144,7 +144,7 @@ class Execution(unittest.TestCase):
             self.assertEqual(owners["obtain"], "lj-fetch")
         self.assertEqual(lj.route("lj-design")["skill"], "lj-question")
         self.assertEqual(lj.route("lj-journal")["skill"], "lj-review")
-        self.assertEqual(lj.route("lj-workflow")["op"], "plan")
+        self.assertEqual(lj.route("lj-workflow")["op"], "frame")
         self.assertEqual(lj.route("grant"), {"op": "grant", "skill": "lj-grant"})
         self.assertEqual(lj.route("lj-grant"), {"skill": "lj-grant", "op": None})
         self.assertNotIn("figure", [n["id"] for n in planner.plan("WF03", text_only=True)])

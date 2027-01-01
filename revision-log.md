@@ -1,12 +1,36 @@
 # Changelog
 
+## v5.0.0 - 16 orthogonal public skills, 0+5+1 decision registry & host topology checks (2027-01-01)
+
+- Release 16 orthogonal public skills (12 core research skills + 4 optional visual/capture extensions: `lj-figure`, `lj-web`, `lj-slides`, `lj-capture`) with 5 stage-gated workflows (`WF01`–`WF05`).
+- Add machine-checked `config/decision-owners.json` aligned with `config/skill-inventory.json`, `_lj/recipes.json`, and the canonical `0 + 5 + 1` cluster map, documenting `v6.0` sunset metadata for `lj-design/scripts` and `lj-journal/scripts` forwarding shims.
+- Upgrade `scripts/install_skills.py --check-host-topology` to cover all five client skill roots, `workflows` and `templates` junctions, `--nsfc-root` auto-resolution, dynamic private overlay discovery, and broken-junction safety.
+- Harden public hygiene checks (`tests/test_public_hygiene_and_topology.py`), generalize `lj-panel` identity-receipt gating, enforce an explicit-only trigger guardrail in `lj-panel/SKILL.md`, clarify `lj-grant` companion handoff, and tighten `lj-question`/`lj-synthesis`/`lj-fetch` discovery boundaries.
+- Fix CRLF handling in `scripts/measure_context.py --profile host` and report signed `delta_percent` alongside `reduction_percent`.
+
+## Unreleased - ordinary-chat trigger boundaries and 0+5+1 mental map (2026-12-26)
+
+- Group the quick-reference index in `README.md` into a `0 + 5 + 1` mental map (`0` ordinary conversation by default, five research/visual clusters, and explicit `Grant`) while keeping all 18 atomic skill entry points intact for direct one-hop routing.
+- Add explicit negative trigger boundaries to `lj-question`, `lj-concept`, `lj-read`, and `lj-write` so open brainstorming, routine explanations, and plain copy-editing stay in ordinary conversation without unnecessary skill or reference loads.
+- Replace fixed word and paragraph count quotas in `lj-write/references/prose-engine.md` and `lj-read/references/paper-engine.md` with venue- and question-proportional guidance for frontier reasoning models.
+
+## Unreleased - visual-repair regression harness (2026-12-24)
+
+- Add local `visual-repair` manifests with explicit target defects, preservation lists, evidence references, repair scope and acceptance criteria.
+- Add executable figure and web sample checks with a documented same-construct-box allowlist, a source-level map whitespace heuristic and clean skips when external fixtures or Playwright are unavailable.
+
+## Unreleased - lj-studio visual contract layer (2026-12-24)
+
+- Add the thin `lj-studio` carrier x intent router, versioned manifest schema, local-only privacy and asset-rights gate, and `doctor`/`route`/`check` commands.
+- Pilot adapters document how `lj-web` and `lj-figure` retain renderer and scientific acceptance ownership. Three structural golden manifests cover a warm-paper visual note, print-profile poster and journal-white figure.
+
 ## Unreleased · Research core (development line, 2026-12-14)
 
 This is an upgrade path from the working v4.1 tree. Published releases and their citation metadata remain unchanged.
 
 ### Entry points and profiles
 
-- Twelve research skills form the core. The full profile adds `lj-figure`, `lj-web`, `lj-slides`, `lj-explainer` and `lj-capture`. Explicitly include `--optional lj-figure` when upgrading a core installation that needs figures.
+- Twelve research skills form the core. The full profile adds `lj-figure`, `lj-web`, `lj-slides`, `lj-explainer`, `lj-capture` and `lj-studio`. Explicitly include `--optional lj-figure` when upgrading a core installation that needs figures.
 - `lj-question` owns design and workflow planning, `lj-search` owns stdlib-only scholarly discovery, core `lj-fetch` owns scholarly acquisition and text batch intake, optional `lj-capture` owns public web capture and local transcription, and `lj-review` owns journal targeting. Keep `lj-concept` and `lj-panel` separate for their distinct decisions. See [aliases and migration](README.md#migration-from-v41).
 - Legacy design, journal and web/audio CLI shims forward to their active owners. Web and audio shims require optional `lj-capture`. Host-specific slash names require host mapping. The five workflow pages and the earlier shared handoff and note links remain available. A fresh `--only lj-search` installs discovery with its shared resources. Existing managed installations retain targeted refresh.
 - Checking out this branch leaves projects, private skills and client installations untouched. Preview changes against a separate destination. Retain the previous working checkout for rollback. If managed files have been edited, use a clean destination and review local changes separately.

@@ -24,6 +24,7 @@ CARRIERS = ("auto", "web", "card", "deck", "explainer", "poster")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _lj.browser import AUDIT_JS, ISSUES, has_defects, launch_chromium, view
+from _lj.chart_geometry import inspect_page
 from _lj.store import create_once, report_conflicts
 from _lj.policy import boundary, external_args, require_external
 
@@ -287,6 +288,8 @@ def main() -> int:
                             create_once(zr, page.screenshot(clip={"x": round(hero_box["x"] + hw, 1), "y": round(hero_box["y"], 1), "width": hw, "height": hh}))
                             report["screenshots"].extend([str(zl.resolve()), str(zr.resolve())])
                 audit = page.evaluate(AUDIT_JS, {"vw": vw, "checkOverflow": chk_ovf, "minFloorPx": min_px, "carrier": carrier, "rootSel": ""})
+                if carrier in {"web", "card", "poster"}:
+                    audit["chart_geometry"] = inspect_page(page)
 
                 if audit["scrollHeight"] > vh * 1.25:
                     max_y = max(0, audit["scrollHeight"] - vh)
@@ -333,10 +336,12 @@ def main() -> int:
 
         browser.close()
 
+    incomplete = any(v.get("chart_geometry", {}).get("gaps") for v in report["viewports"].values())
+    report["status"] = "failed" if report["errors"] else "unverified" if incomplete else "complete"
     audit_path = out_dir / "render-audit.json"
     create_once(audit_path, json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 1 if report["errors"] else 0
+    return 1 if report["errors"] else 2 if incomplete else 0
 
 
 if __name__ == "__main__":

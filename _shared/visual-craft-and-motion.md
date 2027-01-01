@@ -1,6 +1,6 @@
 # Shared Visual Craft, Representation & Motion Grammar
 
-Canonical visual reference shared by `lj-web`, `lj-slides`, and `lj-explainer`. Each carrier skill keeps only medium-specific deltas (`lj-figure` retains its `#FFFFFF` print rules independently).
+Canonical visual reference shared by `lj-web` and `lj-slides`. Each carrier skill keeps only medium-specific deltas (`lj-figure` retains its `#FFFFFF` print rules independently).
 
 ---
 

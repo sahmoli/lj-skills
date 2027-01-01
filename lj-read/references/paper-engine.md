@@ -59,7 +59,7 @@ Activate only the checklist matching the paper's actual design (never force irre
 
 ## 5. Conversation-First Output, Obsidian Formatting & Opt-In Companion Schema
 
-- **Default Human Reply (`<= 350–450` words):** Deliver a crisp, natural-prose answer tailored to `why_read` (no robotic headings parade, no translationese, no self-praise), embedding clickable `PDF++` verbatim clauses (`>= 5` words) or `#page=K&rect=x0,y0,x1,y1` region anchors.
+- **Default Human Reply (concise, scaled to question complexity rather than a fixed word cap):** Deliver a crisp, natural-prose answer tailored to `why_read` (no robotic headings parade, no translationese, no self-praise), embedding clickable `PDF++` verbatim clauses (`>= 5` words) or `#page=K&rect=x0,y0,x1,y1` region anchors.
 - **Obsidian Folding Rule:** Inside `obsidian-hub` vaults, fold secondary audit tables or extended red-team notes inside native **`> [!abstract]-`** collapsible callouts — NEVER wrap Markdown headings/lists inside raw HTML `<details>` in Obsidian (reserve `<details>` for `plain` Markdown repos).
 - **On-Demand Crystallization (`scripts/reading_surfaces.py`):**
   - Save a single high-signal finding without companion clutter: `reading_surfaces.py pin --md <slug.md> --pin-file <pins.md> --page K --quote "<>=5 verbatim words>" --note "..."`

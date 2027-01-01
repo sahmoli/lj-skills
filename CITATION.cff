@@ -10,11 +10,14 @@ authors:
 repository-code: "https://github.com/sahmoli/lj-skills"
 url: "https://juanli.me/resources/skills/"
 abstract: >-
-  An open-source suite of 15 orthogonal, epistemically grounded AI agent skills,
+  An open-source suite of 16 orthogonal, epistemically grounded AI agent skills
+  (12 core research skills + 4 optional visual and media-capture extensions),
   5 stage-gated research and teaching workflows, and deterministic verification
-  scripts for scientific discovery, legal OA corpus acquisition, accountable deep
-  reading, cluster-deduplicated synthesis, statistical ledger auditing, publication
-  figures, zero-drift prose, citation verification, peer review, concept/axiom
+  scripts for scientific question framing, multi-track literature discovery,
+  legal OA corpus acquisition, public web/audio capture, accountable deep reading,
+  overlap-deduplicated synthesis, sealed statistical ledger auditing, publication
+  figures, zero-drift prose, citation verification, peer review & offline venue fit,
+  explicit-only multi-model panel ruling, grant-call compliance, concept/axiom
   mapping, dual-engine teaching slides (interactive HTML & editable PPTX), and
   editorial visual web notes. Compatible with Google Antigravity, OpenAI Codex,
   Anthropic Claude Code, and OpenCode.
@@ -30,5 +33,5 @@ keywords:
 license:
   - MIT
   - CC-BY-4.0
-version: "4.0.0"
-date-released: "2026-12-03"
+version: "5.0.0"
+date-released: "2027-01-01"

@@ -1,6 +1,6 @@
 ---
 name: lj-concept
-description: "Dissect a concept or derive a field’s foundations. 概念辨析、学科原理与先修图。"
+description: "Dissect contested concepts, boundary counterexamples or typed field-foundation graphs. Skip for routine definitions or plain textbook explanations. 概念边界辨析、反例构造与学科先修图（普通名词解释免载）。"
 ---
 
 # Which distinction earns its keep?
@@ -11,4 +11,4 @@ For a formal proposition test the premises and try a countermodel. For an empiri
 
 For field foundations, work back from an important result. Mark commitments, definitions, principles and empirical anchors. Distinguish joint prerequisites from alternative derivations. Preserve contested branches and distinguish deduction from transport across populations. Acyclicity cannot establish truth.
 
-Use [lenses](references/lenses.md) for a difficult distinction or [the graph schema](references/foundations-schema.md) and [cycle checker](scripts/validate_foundations.py) for a saved graph. Return a tentative explanation or typed graph with open questions. Keep personal judgments verbatim and leave unprovided judgments blank.
+Load [lenses](references/lenses.md) only when a boundary distinction stalls, or [the graph schema](references/foundations-schema.md) and [cycle checker](scripts/validate_foundations.py) when saving a formal graph. Return a tentative explanation or typed graph with open questions. Keep personal judgments verbatim and leave unprovided judgments blank.

@@ -36,24 +36,24 @@ def _make_solid_png(w: int, h: int, rgb: tuple[int, int, int]) -> bytes:
 
 
 class TestVisualSharedCore(unittest.TestCase):
-    def test_wf05_supports_slides_web_and_explainer_via_cli(self):
+    def test_wf05_supports_slides_and_web_via_cli(self):
         # Default medium remains slides for backward compatibility
         nodes_default = plan("WF05")
         deliver_default = next(n for n in nodes_default if n["id"] == "deliver")
         self.assertEqual(deliver_default["skill"], "lj-slides")
 
-        # Explainer medium resolves cleanly via planner & CLI
-        nodes_exp = plan("WF05", medium="explainer")
-        deliver_exp = next(n for n in nodes_exp if n["id"] == "deliver")
-        self.assertEqual(deliver_exp["skill"], "lj-explainer")
+        # Web medium resolves cleanly via planner & CLI
+        nodes_web = plan("WF05", medium="web")
+        deliver_web = next(n for n in nodes_web if n["id"] == "deliver")
+        self.assertEqual(deliver_web["skill"], "lj-web")
 
         cp = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "_lj" / "lj.py"), "plan", "WF05", "--medium", "explainer"],
+            [sys.executable, "-B", str(ROOT / "_lj" / "lj.py"), "plan", "WF05", "--medium", "web"],
             capture_output=True, text=True, check=True,
         )
         out = json.loads(cp.stdout)
         self.assertEqual(out["status"], "ok")
-        self.assertEqual(next(n for n in out["nodes"] if n["id"] == "deliver")["skill"], "lj-explainer")
+        self.assertEqual(next(n for n in out["nodes"] if n["id"] == "deliver")["skill"], "lj-web")
 
         # Unrelated WF01 plan stays intact
         wf01 = plan("WF01")
@@ -81,8 +81,6 @@ class TestVisualSharedCore(unittest.TestCase):
         shared_ref = ROOT / "_shared" / "visual-craft-and-motion.md"
         self.assertTrue(shared_ref.is_file())
         self.assertLessEqual(shared_ref.stat().st_size, 6500, "shared visual reference should stay compact (<= 6.5 KB)")
-        explainer_skill = ROOT / "lj-explainer" / "SKILL.md"
-        self.assertLessEqual(explainer_skill.stat().st_size, 2500, "lj-explainer/SKILL.md should match lean v5 budget")
 
     @unittest.skipUnless(importlib.util.find_spec("playwright"), "optional playwright unavailable")
     def test_probe_controls_handles_symmetric_midpoint_and_cjk_audit(self):

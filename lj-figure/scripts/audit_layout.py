@@ -17,6 +17,9 @@ from pathlib import Path
 
 import fitz
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from _lj.chart_geometry import findings_as_errors, inspect_vector
+
 POINTS_PER_MM = 72 / 25.4
 
 
@@ -24,6 +27,8 @@ POINTS_PER_MM = 72 / 25.4
 class LabelBox:
     text: str
     rect: fitz.Rect
+    font: str = ""
+    origin: tuple[float, float] = (0, 0)
 
 
 def _area(rect: fitz.Rect) -> float:
@@ -48,8 +53,23 @@ def _line_boxes(page: fitz.Page) -> list[LabelBox]:
             for span in spans[1:]:
                 rect |= fitz.Rect(span["bbox"])
             if text and _area(rect) > 0:
-                boxes.append(LabelBox(text=text, rect=rect))
+                font = spans[0]["font"] if all(span["font"] == spans[0]["font"] for span in spans) else ""
+                boxes.append(LabelBox(text, rect, font, spans[0]["origin"]))
     return boxes
+
+
+def _halo_pair(first: LabelBox, second: LabelBox, pairs: list) -> bool:
+    """Exclude only the two paint layers identified as one rendered label."""
+    def matches(label, layer):
+        font, x, y = layer
+        # The SVG projection can use the family while extraction uses the
+        # PostScript face name, e.g. Arial and ArialMT. The Type3 ID is exact.
+        return label.font and font and label.font.startswith(font) and math.dist(label.origin, (x, y)) < .15
+
+    return any(first.text == second.text == text and
+               (matches(first, back) and matches(second, front) or
+                matches(second, back) and matches(first, front))
+               for text, back, front in pairs)
 
 
 def _small_image_boxes(page: fitz.Page) -> list[fitz.Rect]:
@@ -114,6 +134,8 @@ def check_pdf_layout(
     low_clearance = 0
     label_count = 0
     icon_count = 0
+    chart = inspect_vector(path, pages=selected)
+    halos = {page["page"]: page.get("pdfHaloPairs", []) for page in chart.get("pages", [])}
     for page_index in selected:
         page = document[page_index]
         prefix = f"page {page_index + 1}: " if len(document) > 1 else ""
@@ -127,7 +149,7 @@ def check_pdf_layout(
                 if intersection.is_empty:
                     continue
                 ratio = _area(intersection) / max(1e-9, min(_area(first.rect), _area(second.rect)))
-                if ratio >= 0.08:
+                if ratio >= 0.08 and not _halo_pair(first, second, halos.get(page_index + 1, [])):
                     overlap_pairs += 1
                     errors.append(
                         f"{prefix}text overlap ({ratio:.0%} of smaller box): "
@@ -162,6 +184,8 @@ def check_pdf_layout(
                         f"for icon {icon_index}: {label.text!r}"
                     )
     document.close()
+    errors.extend(findings_as_errors(chart))
+    warnings.extend(f"chart geometry {chart['status']}: {gap}" for gap in chart["gaps"])
     return errors, warnings, {
         "layout_pages_checked": ",".join(str(index + 1) for index in selected),
         "layout_text_lines": label_count,
@@ -171,7 +195,8 @@ def check_pdf_layout(
         "layout_low_clearance_pairs": low_clearance,
         "layout_edge_flags": clipped_or_edge,
         "layout_edge_clearance_mm": edge_clearance_mm,
-        "layout_notice": "geometry screen only; data-mark collisions and visual hierarchy still require pixel review",
+        "layout_notice": "geometry screen; inspect the final pixels and any unsupported artwork",
+        "chart_geometry": chart,
     }
 
 
@@ -207,6 +232,9 @@ def main() -> int:
     if errors:
         print(f"RESULT: FAIL ({len(errors)} errors, {len(warnings)} warnings)")
         return 1
+    if facts.get("chart_geometry", {}).get("status") in {"unverified", "partial"}:
+        print("RESULT: UNVERIFIED (vector chart geometry evidence is incomplete)")
+        return 2
     print(f"RESULT: PASS ({len(warnings)} warnings)")
     return 0
 

@@ -118,6 +118,17 @@ VERSION_RANK = {
 }
 
 
+def mark_conflict_review(state_store, *, state_key: str, slug: str, doi: str, title: str,
+                         pdf_path: Path, validation: dict[str, Any]) -> str:
+    """Persist a non-retryable identity conflict while preserving the existing bytes."""
+    digest = sha256_file(pdf_path)
+    detail = f"cached PDF failed identity checks: status={validation.get('status','unknown')} reason={validation.get('reason','')}"
+    state_store.update(state_key, "conflict_review", slug=slug, doi=doi, title=title,
+                       artifact_path=str(pdf_path), sha256=digest, detail=detail,
+                       outcome={"conflict_review": True, "retry_pending": False})
+    return detail
+
+
 def default_papers_dir() -> str:
     env_dir = os.environ.get("LJ_PAPERS_DIR", "").strip()
     if env_dir:
@@ -3103,8 +3114,13 @@ def _run_acquisition(args, email, items, out_dir, rejected_dir, review_dir, acq_
                 _cached_pdf({**item, "title": title, "doi": doi, "authors_year": authors_year, "year": year, "venue": venue},
                             pdf_path, state_key, title, doi, kind, v, state_store.get(state_key) or {})
                 return None
-            # Never relocate or replace an existing user file based on a classification.
-            raise RuntimeError("CAS 409: cached PDF failed identity checks")
+            # Preserve a byte-stable conflicting artifact and make the item terminal for
+            # this queue. A mismatched identity must be reviewed, never retried forever.
+            detail = mark_conflict_review(state_store, state_key=state_key, slug=slug, doi=doi,
+                                          title=title, pdf_path=pdf_path, validation=v)
+            digest = sha256_file(pdf_path)
+            print(f"[CONFLICT_REVIEW] {pdf_path.name} preserved (sha256={digest[:12]}): {detail}", file=sys.stderr)
+            return None
 
         external_leads = item.get("_external_leads") or []
         browser_leads = [lead for lead in external_leads if lead.get("url_kind") == "browser_only"]

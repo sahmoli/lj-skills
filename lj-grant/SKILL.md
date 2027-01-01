@@ -1,9 +1,11 @@
 ---
 name: lj-grant
-description: "Plan, draft where permitted, and audit grant proposals against funding calls. Use for strategic framing, eligibility and AI rules, assessment designs, budgets, endorsements, or submission gates. 用于基金申报立意、资格与合规、预算、配套信及终审。"
+description: "Plan and audit grant proposals against funding calls. For NSFC / 国自然 outline freeze, zero-authorship review, AI disclosure, or roadmap diagrams, yield to installed lj-nsfc and lj-nsfc-diagram (handling NSFC only when those companion skills are absent, or for an explicitly requested two-stage cold read)."
 ---
 
 # Grant Proposal Integrity · v0.3
+
+> **NSFC handoff contract.** Any request naming National Natural Science Foundation of China, NSFC, NSFC outline freeze, zero-authorship NSFC review, NSFC AI disclosure, or NSFC technical-route diagrams is owned by `lj-nsfc` or `lj-nsfc-diagram`. This skill yields the main route and must not draft NSFC body text. It may run only the explicitly requested two-stage cold read after the specialist skill has completed its checks.
 
 Write for the panel's decision under the active call. Use `lj-write` for sentence-level drift and protected author text, and `lj-search` / `lj-cite` for literature discovery and verification.
 

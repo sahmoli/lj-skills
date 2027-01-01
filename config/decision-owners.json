@@ -1,0 +1,418 @@
+{
+  "schema_version": 1,
+  "architecture": "Hybrid B*",
+  "source_of_truth": {
+    "inventory": "config/skill-inventory.json",
+    "recipes": "_lj/recipes.json"
+  },
+  "profiles": {
+    "core": [
+      "lj-question",
+      "lj-concept",
+      "lj-search",
+      "lj-fetch",
+      "lj-read",
+      "lj-synthesis",
+      "lj-analyze",
+      "lj-write",
+      "lj-grant",
+      "lj-cite",
+      "lj-review",
+      "lj-panel"
+    ],
+    "optional": [
+      "lj-figure",
+      "lj-web",
+      "lj-slides",
+      "lj-capture"
+    ],
+    "full": [
+      "lj-question",
+      "lj-concept",
+      "lj-search",
+      "lj-fetch",
+      "lj-read",
+      "lj-synthesis",
+      "lj-analyze",
+      "lj-write",
+      "lj-grant",
+      "lj-cite",
+      "lj-review",
+      "lj-panel",
+      "lj-figure",
+      "lj-web",
+      "lj-slides",
+      "lj-capture"
+    ]
+  },
+  "human_clusters": {
+    "ordinary": {
+      "label_zh": "普通对话",
+      "label_en": "Ordinary conversation",
+      "skills": [],
+      "default": "no skill load"
+    },
+    "corpus": {
+      "label_zh": "Corpus",
+      "label_en": "Corpus",
+      "skills": [
+        "lj-search",
+        "lj-fetch",
+        "lj-capture"
+      ],
+      "ops": [
+        "discover",
+        "acquire",
+        "capture"
+      ]
+    },
+    "evidence": {
+      "label_zh": "证据 Evidence",
+      "label_en": "Evidence",
+      "skills": [
+        "lj-read",
+        "lj-synthesis"
+      ],
+      "ops": [
+        "inspect",
+        "quote",
+        "synthesize",
+        "view"
+      ]
+    },
+    "audit": {
+      "label_zh": "审计 Audit",
+      "label_en": "Audit",
+      "skills": [
+        "lj-question",
+        "lj-concept",
+        "lj-analyze",
+        "lj-write",
+        "lj-cite"
+      ],
+      "ops": [
+        "frame",
+        "design",
+        "concept",
+        "ledger",
+        "numbers",
+        "write",
+        "bind",
+        "cite"
+      ]
+    },
+    "review": {
+      "label_zh": "评审 Review",
+      "label_en": "Review",
+      "skills": [
+        "lj-review",
+        "lj-panel"
+      ],
+      "ops": [
+        "review",
+        "venue",
+        "panel"
+      ]
+    },
+    "studio": {
+      "label_zh": "视觉 Studio",
+      "label_en": "Studio",
+      "skills": [
+        "lj-figure",
+        "lj-web",
+        "lj-slides"
+      ],
+      "ops": [
+        "figure",
+        "web",
+        "slides"
+      ]
+    },
+    "grant_nsfc": {
+      "label_zh": "基金 Grant (+1)",
+      "label_en": "Grant (+1)",
+      "skills": [
+        "lj-grant"
+      ],
+      "ops": [
+        "grant"
+      ],
+      "companion_extensions": [
+        "lj-nsfc",
+        "lj-nsfc-diagram"
+      ],
+      "handoff": "When lj-nsfc / lj-nsfc-diagram are installed, NSFC-specific outline freeze, zero-authorship review, AI disclosure, and roadmap diagrams yield to them; otherwise lj-grant handles general grant rules."
+    }
+  },
+  "ops": {
+    "frame": "lj-question",
+    "design": "lj-question",
+    "discover": "lj-search",
+    "acquire": "lj-fetch",
+    "capture": "lj-capture",
+    "inspect": "lj-read",
+    "quote": "lj-read",
+    "synthesize": "lj-synthesis",
+    "view": "lj-synthesis",
+    "ledger": "lj-analyze",
+    "numbers": "lj-analyze",
+    "write": "lj-write",
+    "bind": "lj-write",
+    "grant": "lj-grant",
+    "cite": "lj-cite",
+    "review": "lj-review",
+    "venue": "lj-review",
+    "panel": "lj-panel",
+    "concept": "lj-concept",
+    "figure": "lj-figure",
+    "slides": "lj-slides",
+    "web": "lj-web"
+  },
+  "skills": {
+    "lj-question": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "frame"
+    },
+    "lj-concept": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "concept"
+    },
+    "lj-search": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "discover"
+    },
+    "lj-fetch": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "acquire"
+    },
+    "lj-read": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "inspect"
+    },
+    "lj-synthesis": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "synthesize"
+    },
+    "lj-analyze": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "ledger"
+    },
+    "lj-write": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "write"
+    },
+    "lj-grant": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "grant"
+    },
+    "lj-cite": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "cite"
+    },
+    "lj-review": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "review"
+    },
+    "lj-panel": {
+      "tier": "core",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "panel"
+    },
+    "lj-figure": {
+      "tier": "optional",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "figure"
+    },
+    "lj-web": {
+      "tier": "optional",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "web"
+    },
+    "lj-slides": {
+      "tier": "optional",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "slides"
+    },
+    "lj-capture": {
+      "tier": "optional",
+      "public": true,
+      "offline_default": true,
+      "privacy_levels": [
+        "private",
+        "lab-internal",
+        "public-candidate",
+        "published"
+      ],
+      "decision_owner": "capture"
+    }
+  },
+  "retired_aliases": [
+    "_compat",
+    "lj-annotate",
+    "lj-ask",
+    "lj-backbone",
+    "lj-blindspot",
+    "lj-book",
+    "lj-citecheck",
+    "lj-constraint",
+    "lj-delegate",
+    "lj-dig",
+    "lj-evidence",
+    "lj-foundations",
+    "lj-paper",
+    "lj-pptx",
+    "lj-reframe",
+    "lj-roam",
+    "lj-sourcework",
+    "lj-talk",
+    "lj-transcribe",
+    "lj-viz",
+    "lj-weave",
+    "lj-wiki",
+    "lj-workflow",
+    "lj-design",
+    "lj-journal"
+  ],
+  "permissions": {
+    "external_transfer": "explicit human approval",
+    "private_material": "local-only unless explicitly approved",
+    "panel_trigger": "explicit user point-name required",
+    "nsfc_zero_authorship": "lj-nsfc and lj-nsfc-diagram own the main route"
+  },
+  "legacy_shims": {
+    "lj-design/scripts": {
+      "owner": "lj-question",
+      "status": "deprecated-forwarding-shim",
+      "sunset": "v6.0"
+    },
+    "lj-journal/scripts": {
+      "owner": "lj-review",
+      "status": "deprecated-forwarding-shim",
+      "sunset": "v6.0"
+    }
+  },
+  "extension_slots": {
+    "domain_packages": [
+      "lj-nsfc",
+      "lj-nsfc-diagram"
+    ],
+    "private_overlays": "host-discovered-local-only",
+    "rule": "Extensions register ownership locally without adding physical facade SKILL.md files or hardcoding private overlay names in public configs."
+  }
+}

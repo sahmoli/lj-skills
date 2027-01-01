@@ -14,3 +14,5 @@ When `LJ_STUDIO_BRAND_DIR` is configured, use its courseware references and star
 For editable talks and defenses, use native PowerPoint text, shapes and charts. Keep slide IDs, speaker notes and sources tied to the argument. [Build](scripts/deck.py), [render](scripts/render_deck.py) and inspect every slide. Test clipping, overlap, font fallback, color contrast and the pacing of reveals.
 
 Use [pedagogy](references/pedagogy-and-storytelling.md), [deck planning](references/deck-plan.md) or [acceptance](references/deck-acceptance.md) as relevant. Return the requested medium and identify any unrendered states. Keep the original author’s view separate from teaching examples.
+
+Preserve ordered step renders and speaker notes across edits. Apply the [mixed-script checks](../_shared/typography-contract.md) when relevant.

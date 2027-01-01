@@ -31,7 +31,6 @@
       "lj-figure",
       "lj-web",
       "lj-slides",
-      "lj-explainer",
       "lj-capture"
     ]
   },
@@ -39,7 +38,6 @@
     "lj-figure",
     "lj-web",
     "lj-slides",
-    "lj-explainer",
     "lj-capture"
   ],
   "retired_names": [
@@ -65,7 +63,9 @@
     "lj-viz",
     "lj-weave",
     "lj-wiki",
-    "lj-workflow"
+    "lj-workflow",
+    "lj-design",
+    "lj-journal"
   ],
   "shared": [
     "_lj",
@@ -76,14 +76,17 @@
     "templates/academic-talk.md",
     "templates/delegation.md",
     "templates/blindspot-audit.md",
+    "templates/evidence-prompts.md",
     "templates/lecture-design-zh.md",
     "templates/references"
   ],
   "resource_closure": {
     "lj-review": [
+      "lj-review/scripts",
       "lj-journal/scripts"
     ],
     "lj-question": [
+      "lj-question/scripts",
       "lj-design/scripts"
     ]
   }

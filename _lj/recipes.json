@@ -339,8 +339,7 @@
         "before": "authorship",
         "choices": [
           "slides",
-          "web",
-          "explainer"
+          "web"
         ],
         "checks": [
           "render",
@@ -384,13 +383,12 @@
     "concept": "lj-concept",
     "figure": "lj-figure",
     "slides": "lj-slides",
-    "web": "lj-web",
-    "explainer": "lj-explainer"
+    "web": "lj-web"
   },
   "aliases": {
     "lj-design": "design",
     "lj-fetch": "acquire",
     "lj-journal": "venue",
-    "lj-workflow": "plan"
+    "lj-workflow": "frame"
   }
 }

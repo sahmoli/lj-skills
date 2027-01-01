@@ -18,7 +18,7 @@ def route(name):
     """Resolve a named operation, skill default or legacy alias."""
     op = CATALOG["aliases"].get(name, name)
     if op == "plan":
-        return {"skill": "lj-question", "op": "plan"}
+        op = "frame"
     if op in CATALOG["ops"]:
         return {"skill": CATALOG["ops"][op], "op": op}
     if op in CATALOG["ops"].values():

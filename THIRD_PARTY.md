@@ -17,5 +17,5 @@
 - **`PyMuPDF` (`pymupdf`)** — used optionally in an isolated user virtual environment by `lj-fetch/scripts/verify_pdf.py`, `pdf_to_md.py`, and `lj-figure` preflight scripts. Licensed upstream by Artifex under **GNU AGPL-3.0** (or commercial license); `lj-skills` does not bundle or redistribute PyMuPDF.
 - **`Docling` (`docling`)** — optional high-fidelity table/equation/OCR parser invoked on demand via `pdf_to_md.py --engine docling`. Licensed upstream by IBM / LF AI & Data under **MIT License**.
 - **`python-pptx`, `matplotlib`, `Pillow`, `PyYAML`** — standard open-source Python packages (MIT / PSF / HPND) installed by the user when running figure, deck, or test suites.
-- **Node.js & Playwright (`playwright`)** — optional browser automation runtime used by `lj-annotate/scripts/browser_qa.sh` for geometry and fail-closed export verification (Apache-2.0).
+- **Node.js & Playwright (`playwright`)** — optional browser automation runtime used by `_shared/browser.py`, `_shared/chart_geometry.js`, and `lj-web`/`lj-figure` local visual QA scripts for geometry and fail-closed export verification (Apache-2.0).
 - **LibreOffice / Poppler (`soffice`, `pdftoppm`)** — optional system tools used when visually rendering `.pptx` slide decks in `lj-slides`.

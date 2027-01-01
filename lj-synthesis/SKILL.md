@@ -1,6 +1,6 @@
 ---
 name: lj-synthesis
-description: "Synthesize across works. 综述、证据矩阵、研究卷宗与前沿更新。"
+description: "Synthesize across multiple works into an evidence matrix, thematic dossier, or frontier update. Skip for single-source reading (use lj-read) or casual topic overviews. 多源综述、证据矩阵、研究卷宗与前沿更新（单篇精读用 lj-read，泛泛背景科普免载）。"
 ---
 
 # What survives across sources?

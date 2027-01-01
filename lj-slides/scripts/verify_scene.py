@@ -26,7 +26,7 @@ def playwright_audit(html_path: Path, out_dir: Path | None, max_steps=128):
     steps = []
     with sync_playwright() as p:
         browser = launch_chromium(p)
-        ctx = view(browser, 1280, 720, blocked)
+        ctx = view(browser, 1280, 720, blocked, entry_file=html_path)
         page = ctx.new_page()
         page.on("console", lambda msg: console.append("console error") if msg.type == "error" else None)
         page.on("pageerror", lambda _: errors.append("script error"))
@@ -72,6 +72,7 @@ def playwright_audit(html_path: Path, out_dir: Path | None, max_steps=128):
                 break
             first = first or signature
             steps.append(inspect(idx))
+            steps[-1]["screenshot_sha256"] = signature[0]
             if out_dir is not None:
                 create_once(out_dir / f"step_{idx:02d}.png", png)
             previous = signature
@@ -101,6 +102,7 @@ def playwright_audit(html_path: Path, out_dir: Path | None, max_steps=128):
     first_step = steps[0]
     return {
         "mode": "playwright", "file": html_path.name, "stepsWalked": len(steps),
+        "page_sha256": [step["screenshot_sha256"] for step in steps],
         "walkComplete": ended, "consoleErrors": console, "pageErrors": errors,
         "externalRequests": blocked, "backParity": back,
         "notesToggleWorks": notes, "anyPredictionButton": any(s["prediction"] for s in steps),
