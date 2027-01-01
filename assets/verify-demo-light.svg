@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="268" viewBox="0 0 1080 268" role="img" aria-labelledby="verify-light-title verify-light-desc">
+  <title id="verify-light-title">Deterministic Verification Demo: Natural-Language Ask to Local SHA-256 Receipt</title>
+  <desc id="verify-light-desc">Left panel compares unverified pure-chat AI risks against a natural-language verification ask; right panel shows real local outputs from verify_numerics.py, verify_claims.py --confidential, and _lj/lj.py hash.</desc>
+
+  <!-- W4 Porcelain Gallery Sheet -->
+  <rect x="0.5" y="0.5" width="1079" height="267" rx="10" fill="#FCFBF9" stroke="#E2DCD2" stroke-width="1"/>
+
+  <!-- Top Strip -->
+  <text x="40" y="33" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.4" fill="#1B4D52" letter-spacing="1.25">DETERMINISTIC LOCAL VERIFICATION · ZERO CLOUD UPLOADS</text>
+  <text x="1040" y="33" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#685F58" letter-spacing="0.2">Real Script Schemas · Python 3.11+ Stdlib</text>
+
+  <!-- Left Card: Chat Risk vs Your Prompt (x=40, y=48, w=448, h=200) -->
+  <g>
+    <rect x="40" y="48" width="448" height="200" rx="4" fill="#FCFBF9" stroke="#E6E0D6" stroke-width="1"/>
+    <rect x="40" y="48" width="448" height="2.6" rx="1" fill="#94501F"/>
+    <text x="58" y="72" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.8" fill="#94501F" letter-spacing="1.05">01 · UNVERIFIED CHAT RISK VS. YOUR PROMPT</text>
+    <text x="58" y="95" font-family="Georgia, 'Times New Roman', 'Songti SC', 'STSong', serif" font-size="17" font-weight="400" fill="#201D1B">Plain-Language Ask, Local Guardrails</text>
+    <line x1="58" y1="108" x2="470" y2="108" stroke="#EAE5DD" stroke-width="1"/>
+
+    <!-- Risk Row -->
+    <rect x="58" y="120" width="2.6" height="44" rx="1" fill="#94501F"/>
+    <text x="70" y="131" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#94501F">Pure-Chat Failure Modes <tspan font-weight="400" fill="#685F58">纯对话常见隐患</tspan></text>
+    <text x="70" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#4A433D">Silent p-value / N drift across edits · unanchored or retracted</text>
+    <text x="70" y="163" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#4A433D">citations · accidental cloud upload of referee manuscripts</text>
+
+    <!-- Natural Language Prompt Row -->
+    <rect x="58" y="178" width="2.6" height="54" rx="1" fill="#1B4D52"/>
+    <text x="70" y="189" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#1B4D52">Your Natural-Language Ask <tspan font-weight="400" fill="#685F58">自然语言指令</tspan></text>
+    <text x="70" y="206" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#2E2926">“Check reported stats in checks.json and audit refs.json against</text>
+    <text x="70" y="222" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#2E2926">local ./papers offline (--confidential). Hash the output.”</text>
+  </g>
+
+  <!-- Center Connector (x=488..544, center=516) -->
+  <g>
+    <text x="516" y="138" text-anchor="middle" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#7A7068" letter-spacing="0.8">LOCAL</text>
+    <line x1="494" y1="148" x2="534" y2="148" stroke="#C8BFB2" stroke-width="1.5"/>
+    <polyline points="528,143 536,148 528,153" fill="none" stroke="#1B4D52" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Right Card: Deterministic Catch & Receipt (x=544, y=48, w=496, h=200) -->
+  <g>
+    <rect x="544" y="48" width="496" height="200" rx="4" fill="#FCFBF9" stroke="#E6E0D6" stroke-width="1"/>
+    <rect x="544" y="48" width="496" height="2.6" rx="1" fill="#1B4D52"/>
+    <text x="562" y="72" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.8" fill="#1B4D52" letter-spacing="1.05">02 · LOCAL DETERMINISTIC OUTPUT &amp; RECEIPT</text>
+    <text x="562" y="95" font-family="Georgia, 'Times New Roman', 'Songti SC', 'STSong', serif" font-size="17" font-weight="400" fill="#201D1B">Caught Offline with SHA-256 Audit Trail</text>
+    <line x1="562" y1="108" x2="1022" y2="108" stroke="#EAE5DD" stroke-width="1"/>
+
+    <!-- Block 1: verify_numerics.py -->
+    <text x="562" y="127" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#1B4D52">$ lj-read/scripts/verify_numerics.py --input checks.json --fail-on-discrepancy</text>
+    <text x="562" y="143" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#94501F">  verdict: "confirmed_gross_decision_error" · gross_significance_flip: true</text>
+
+    <!-- Block 2: verify_claims.py -->
+    <text x="562" y="167" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#1B4D52">$ lj-cite/scripts/verify_claims.py refs.json --confidential --corpus-dir papers</text>
+    <text x="562" y="183" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#94501F">  support_status: "Unverified_No_Fulltext" · claim: "[REDACTED: --confidential]"</text>
+
+    <!-- Block 3: _lj/lj.py hash -->
+    <line x1="562" y1="198" x2="1022" y2="198" stroke="#EAE5DD" stroke-width="1"/>
+    <text x="562" y="216" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#275D46">$ _lj/lj.py hash citations.json</text>
+    <text x="562" y="233" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#5C524B">  {"exit": 0, "sha256": "8f3c...a91d", "status": "ok"}  ·  Human signs off</text>
+  </g>
+</svg>

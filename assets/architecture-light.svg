@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="286" viewBox="0 0 1080 286" role="img" aria-labelledby="arch-light-title arch-light-desc">
+  <title id="arch-light-title">lj-skills 0 + 5 + 1 Architecture</title>
+  <desc id="arch-light-desc">Three-stage architecture: Layer 0 Free Reasoning, Layer 5+1 Atomic Skills and Local Python Checks, and Human-Gated Workflows WF01 through WF05.</desc>
+
+  <!-- W4 Porcelain Gallery Sheet -->
+  <rect x="0.5" y="0.5" width="1079" height="285" rx="10" fill="#FCFBF9" stroke="#E2DCD2" stroke-width="1"/>
+
+  <!-- Top Strip -->
+  <text x="40" y="34" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" fill="#1B4D52" letter-spacing="1.3">0 + 5 + 1 ARCHITECTURE · EPISTEMICALLY GROUNDED EXECUTION</text>
+  <text x="1040" y="34" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#685F58" letter-spacing="0.2">Free Reasoning → Local Checks → Human Sign-Off</text>
+
+  <!-- Stage 01 Card (x=40, w=308, h=214) -->
+  <g>
+    <rect x="40" y="50" width="308" height="214" rx="4" fill="#FCFBF9" stroke="#E6E0D6" stroke-width="1"/>
+    <rect x="40" y="50" width="308" height="2.6" rx="1" fill="#94501F"/>
+    <text x="58" y="75" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#94501F" letter-spacing="1.1">01 · LAYER 0</text>
+    <text x="58" y="99" font-family="Georgia, 'Times New Roman', 'Songti SC', 'STSong', serif" font-size="17.5" font-weight="400" fill="#201D1B">Free Reasoning</text>
+    <text x="58" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.6" font-weight="400" fill="#5C524B">普通直聊 · 默认零技能开销</text>
+    <line x1="58" y1="132" x2="330" y2="132" stroke="#EAE5DD" stroke-width="1"/>
+
+    <circle cx="63" cy="151" r="2.4" fill="#94501F"/>
+    <text x="74" y="155" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.4" fill="#2E2926">Open brainstorming &amp; early framing</text>
+
+    <circle cx="63" cy="174" r="2.4" fill="#94501F"/>
+    <text x="74" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.4" fill="#2E2926">Routine textbook Q&amp;A &amp; copy-editing</text>
+
+    <circle cx="63" cy="197" r="2.4" fill="#94501F"/>
+    <text x="74" y="201" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.4" fill="#2E2926">No skill load · no dossier boilerplate</text>
+
+    <circle cx="63" cy="220" r="2.4" fill="#94501F"/>
+    <text x="74" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.4" fill="#2E2926">Escalate only when bytes/facts matter</text>
+
+    <text x="58" y="249" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#94501F">default: no skill load · chat stays fast</text>
+  </g>
+
+  <!-- Connector 01 -> 02 -->
+  <g>
+    <line x1="348" y1="157" x2="378" y2="157" stroke="#C8BFB2" stroke-width="1.4"/>
+    <polyline points="373,152 380,157 373,162" fill="none" stroke="#94501F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Stage 02 Card (x=386, w=308, h=214) -->
+  <g>
+    <rect x="386" y="50" width="308" height="214" rx="4" fill="#FCFBF9" stroke="#E6E0D6" stroke-width="1"/>
+    <rect x="386" y="50" width="308" height="2.6" rx="1" fill="#1B4D52"/>
+    <text x="404" y="75" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#1B4D52" letter-spacing="1.1">02 · LAYER 5+1</text>
+    <text x="404" y="99" font-family="Georgia, 'Times New Roman', 'Songti SC', 'STSong', serif" font-size="17.5" font-weight="400" fill="#201D1B">Atomic Skills &amp; Local Checks</text>
+    <text x="404" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.6" font-weight="400" fill="#5C524B">按需唤醒 · 16 项正交技能与本地校验</text>
+    <line x1="404" y1="132" x2="676" y2="132" stroke="#EAE5DD" stroke-width="1"/>
+
+    <text x="404" y="155" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#1B4D52">1–2 Intake</text>
+    <text x="676" y="155" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#5C524B">search · fetch · capture* · read · synth</text>
+
+    <text x="404" y="178" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#1B4D52">3   Audit</text>
+    <text x="676" y="178" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#5C524B">question · concept · analyze · write · cite</text>
+
+    <text x="404" y="201" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#1B4D52">4   Review</text>
+    <text x="676" y="201" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#5C524B">review (23 cards) · panel (explicit)</text>
+
+    <text x="404" y="224" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#1B4D52">5+1 Studio</text>
+    <text x="676" y="224" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#5C524B">figure* · web* · slides* · grant</text>
+
+    <text x="404" y="249" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.2" fill="#1B4D52">12 core + 4 optional (*) · _lj/lj.py</text>
+  </g>
+
+  <!-- Connector 02 -> 03 -->
+  <g>
+    <line x1="694" y1="157" x2="724" y2="157" stroke="#C8BFB2" stroke-width="1.4"/>
+    <polyline points="719,152 726,157 719,162" fill="none" stroke="#1B4D52" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Stage 03 Card (x=732, w=308, h=214) -->
+  <g>
+    <rect x="732" y="50" width="308" height="214" rx="4" fill="#FCFBF9" stroke="#E6E0D6" stroke-width="1"/>
+    <rect x="732" y="50" width="308" height="2.6" rx="1" fill="#275D46"/>
+    <text x="750" y="75" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#275D46" letter-spacing="1.1">03 · HUMAN GATES</text>
+    <text x="750" y="99" font-family="Georgia, 'Times New Roman', 'Songti SC', 'STSong', serif" font-size="17.5" font-weight="400" fill="#201D1B">Workflows WF01–WF05</text>
+    <text x="750" y="119" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.6" font-weight="400" fill="#5C524B">人类决策门禁 · 科研判断永不外包</text>
+    <line x1="750" y1="132" x2="1022" y2="132" stroke="#EAE5DD" stroke-width="1"/>
+
+    <!-- Block 1 -->
+    <rect x="750" y="144" width="2.4" height="27" rx="1" fill="#94501F"/>
+    <text x="761" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="600" fill="#201D1B">WF01–02  Discovery <tspan font-weight="400" fill="#685F58">立题与综述</tspan></text>
+    <text x="761" y="170" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.4" fill="#5C524B">gates: scope · question · corpus</text>
+
+    <!-- Block 2 -->
+    <rect x="750" y="182" width="2.4" height="27" rx="1" fill="#1B4D52"/>
+    <text x="761" y="192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="600" fill="#201D1B">WF03–04  Audit &amp; Review <tspan font-weight="400" fill="#685F58">成稿与审稿</tspan></text>
+    <text x="761" y="208" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.4" fill="#5C524B">gates: claim · permission · disposition</text>
+
+    <!-- Block 3 -->
+    <rect x="750" y="220" width="2.4" height="27" rx="1" fill="#275D46"/>
+    <text x="761" y="230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="600" fill="#201D1B">WF05  Teaching &amp; Web <tspan font-weight="400" fill="#685F58">课件与图解</tspan></text>
+    <text x="761" y="246" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.4" fill="#5C524B">gate: authorship · SHA-256 receipts</text>
+  </g>
+</svg>
